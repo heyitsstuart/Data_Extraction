@@ -6,6 +6,7 @@ import json
 import os
 from dotenv import load_dotenv
 from datetime import datetime
+import time
 
 # Load environment variables from .env file
 load_dotenv()
@@ -16,6 +17,7 @@ class NVDVulnExtractor:
         # If no API key is provided, try to get it from environment variables
         self.api_key = api_key or os.getenv("NVD_API_KEY")
         self.base_url = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+        self.disclaimer = "======================== DISCLAIMER ========================\nThis product uses the NVD API but is not endorsed or certified by the NVD.\n============================================================"
 
     def get_cves(
         self,
@@ -38,7 +40,7 @@ class NVDVulnExtractor:
         Returns:
             dict: JSON response from NVD API or None if error
         """
-        headers = {"User-Agent": "NVDVulnExtractor/1.0"}
+        headers = {"User-Agent": "NVDVulnExtractor/1.0", "Accept": "application/json"}
 
         if self.api_key:
             headers["apiKey"] = self.api_key
@@ -53,7 +55,11 @@ class NVDVulnExtractor:
             params["keywordSearch"] = keyword
 
         try:
+            print(f"Headers: {headers}")
             response = requests.get(self.base_url, headers=headers, params=params)
+            print(f"Response status code: {response.status_code}")
+            print(f"Response headers: {dict(response.headers)}")
+            print(f"Full URL: {response.url}")
 
             if response.status_code == 200:
                 return response.json()
@@ -89,10 +95,13 @@ class NVDVulnExtractor:
         Returns:
             list: List of all CVEs in the date range
         """
+        print(self.disclaimer)  # Required by NVD terms
+
         all_cves = []
         start_index = 0
 
         while True:
+            print(f"Fetching CVEs with startIndex={start_index}")
             cve_data = self.get_cves(
                 results_per_page=results_per_page,
                 start_date=start_date,
@@ -103,21 +112,28 @@ class NVDVulnExtractor:
             if not cve_data:
                 break
 
-            all_cves.extend(cve_data.get("vulnerabilities", []))
+            vulnerabilities = cve_data.get("vulnerabilities", [])
+            all_cves.extend(vulnerabilities)
+            print(f"Total results: {len(all_cves)}")
 
             # Check if we've retrieved all results
             total_results = cve_data.get("totalResults", 0)
-            start_index += results_per_page
+            start_index += len(vulnerabilities)  # Use actual returned count
 
-            if start_index >= total_results:
+            # If we didn't get any new results
+            if len(vulnerabilities) == 0:
                 break
+
+            # Rate limiting - sleep between requests
+            print("Rate limiting - sleeping for 6 seconds...")
+            time.sleep(6)
 
         return all_cves
 
 
 def main():
     """Example usage of the NVDVulnExtractor class"""
-
+    print("================================")
     try:
         extractor = NVDVulnExtractor()
 
@@ -125,27 +141,31 @@ def main():
         if extractor.api_key:
             print("Using API key - higher rate limits")
         else:
-            print("No API key - lower rate limits")
+            print(
+                "No API key - lower rate limits (sleeping 6 seconds between requests)"
+            )
+            print(extractor.disclaimer)  # Required by NVD terms
+        print()
 
         # Example 1: Get recent CVEs
         print("Fetching recent CVEs...")
         recent_cves = extractor.get_cves(results_per_page=5)
         if recent_cves:
             extractor.save_to_file(recent_cves, "recent_cves.json")
+            print(f"Total results: {recent_cves.get('totalResults', 0)}")
+        else:
+            print("Failed to fetch recent CVEs")
+
+        print("\n" + "=" * 50 + "\n")
 
         # Example 2: Search for CVEs with specific keyword
         print("Searching for Microsoft CVEs...")
         keyword_cves = extractor.get_cves(keyword="Microsoft", results_per_page=5)
         if keyword_cves:
             extractor.save_to_file(keyword_cves, "microsoft_cves.json")
-
-        # Example 3: Get CVEs in a date range (uncomment to use)
-        # print("Fetching CVEs from the last 7 days...")
-        # end_date = datetime.now()
-        # start_date = datetime.now().replace(day=end_date.day-7)
-        # cves_in_range = extractor.get_all_cves_in_date_range(start_date, end_date)
-        # print(f"Found {len(cves_in_range)} vulnerabilities")
-        # extractor.save_to_file({'vulnerabilities': cves_in_range}, 'cves_in_range.json')
+            print(f"Total results: {keyword_cves.get('totalResults', 0)}")
+        else:
+            print("Failed to fetch Microsoft CVEs")
 
     except Exception as e:
         print(f"An error occurred: {e}")
