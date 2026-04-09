@@ -1,10 +1,10 @@
 {
   "resultsPerPage": 5,
   "startIndex": 0,
-  "totalResults": 7831,
+  "totalResults": 7832,
   "format": "NVD_CVE",
   "version": "2.0",
-  "timestamp": "2026-04-07T16:04:27.215",
+  "timestamp": "2026-04-08T14:49:45.920",
   "vulnerabilities": [
     {
       "cve": {
