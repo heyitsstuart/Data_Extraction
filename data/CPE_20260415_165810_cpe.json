@@ -1,0 +1,952 @@
+[
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:a:3com:3cdaemon:-:*:*:*:*:*:*:*",
+            "cpeNameId": "BAE41D20-D4AF-4AF0-AA7D-3BD04DA402A7",
+            "lastModified": "2011-01-12T14:35:43.723",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com 3CDaemon",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 3CDaemon",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3crwe454g72:-:*:*:*:*:*:*:*",
+            "cpeNameId": "DFB483A6-4F16-4B87-A385-F1D25796E5E3",
+            "lastModified": "2011-01-12T14:36:06.600",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com 3Com OfficeConnect Wireless11g Access Point",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 3Com OfficeConnect Wireless11g Access Point",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:webbngss3nbxnts:-:*:*:*:*:*:*:*",
+            "cpeNameId": "D76DE3F0-1884-4065-939F-DF41DFE1B08B",
+            "lastModified": "2011-01-12T14:36:10.007",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com 3Com SuperStack 3 NBX",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 3Com SuperStack 3 NBX",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:a:3com:3cserver:-:*:*:*:*:*:*:*",
+            "cpeNameId": "FFADC2E2-6888-490E-98CB-6D86D2E893A6",
+            "lastModified": "2011-01-12T14:35:43.867",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com 3CServer",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 3CServer",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:a:3com:3ctftpsvc:-:*:*:*:*:*:*:*",
+            "cpeNameId": "70541E97-4633-4EAF-8A65-82B9A844FBF5",
+            "lastModified": "2011-01-12T14:35:44.163",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com 3CTftpSvc",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 3CTftpSvc",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3crwe747a:-:*:*:*:*:*:*:*",
+            "cpeNameId": "45F867C2-CAC8-43D3-83CC-838B7E00B9B5",
+            "lastModified": "2011-01-12T14:36:07.537",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 AirConnect AP-4111",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com AirConnect AP-4111",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c16485:-:*:*:*:*:*:*:*",
+            "cpeNameId": "D532BD9F-F7F3-41AA-B46C-5AA25D596DCC",
+            "lastModified": "2011-01-12T14:36:02.490",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com Baseline Switch 2816",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Baseline Switch 2816",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c16479:-:*:*:*:*:*:*:*",
+            "cpeNameId": "4C504D50-7EC4-4C97-A09B-EFBC2BB8CA56",
+            "lastModified": "2011-01-12T14:36:02.397",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Baseline Switch 2824",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com Baseline Switch 2824",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c16486:-:*:*:*:*:*:*:*",
+            "cpeNameId": "A1693403-114E-4942-A635-D77039926791",
+            "lastModified": "2011-01-12T14:36:02.583",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Baseline Switch 2848-SFP Plus",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com Baseline Switch 2848-SFP Plus",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3cb9e16:-:*:*:*:*:*:*:*",
+            "cpeNameId": "5937FAFD-44DD-4218-B1B0-7BD29CD0D7B9",
+            "lastModified": "2011-01-12T14:36:05.553",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 CoreBuilder 9000",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com CoreBuilder 9000",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:141701:-:*:*:*:*:*:*:*",
+            "cpeNameId": "C1310E7E-0C86-4183-B4B2-18A8303C6B99",
+            "lastModified": "2011-01-12T14:36:01.397",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com Hiper ARC",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Hiper ARC",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3cr29223:-:*:*:*:*:*:*:*",
+            "cpeNameId": "78569149-A1DA-4C20-B72E-B32DDE22B668",
+            "lastModified": "2011-01-12T14:36:06.223",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 HomeConnect Cable Modem External with USB",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com HomeConnect Cable Modem External with USB",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3cnj220:-:*:*:*:*:*:*:*",
+            "cpeNameId": "EAD764F7-6E03-430A-A703-9601C32912CC",
+            "lastModified": "2011-01-12T14:36:05.647",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 IntelliJack Switch NJ220",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com IntelliJack Switch NJ220",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:nbx_1000:-:*:*:*:*:*:*:*",
+            "cpeNameId": "C1E2F4B9-646C-43F3-A461-CF7EA8D5A550",
+            "lastModified": "2011-01-12T14:36:08.303",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com NBX 1000",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 NBX 1000",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:netbuilder_2_bridge_router:-:*:*:*:*:*:*:*",
+            "cpeNameId": "458F1FC3-7514-4EAE-9E5D-3F973019C041",
+            "lastModified": "2011-01-12T14:36:08.397",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Netbuilder II Router",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com Netbuilder II Router",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:a:3com:3c15100d:-:*:*:*:*:*:*:*",
+            "cpeNameId": "78E49997-705F-4877-901D-85725D2B02DC",
+            "lastModified": "2011-01-12T14:35:43.020",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com Network Supervisor",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Network Supervisor",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3cp4144:-:*:*:*:*:*:*:*",
+            "cpeNameId": "A27DD7AB-702A-4474-9868-4D8BE5574FBC",
+            "lastModified": "2011-01-12T14:36:05.850",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com OfficeConnect ADSL Router 812",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 OfficeConnect ADSL Router 812",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c840-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "565BD4F0-AD6C-4F3D-AC85-693381266E76",
+            "lastModified": "2011-01-12T14:36:05.193",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com OfficeConnect ADSL Router 840",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 OfficeConnect ADSL Router 840",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3crwe754g72-a:-:*:*:*:*:*:*:*",
+            "cpeNameId": "8B54CF6C-082C-4A61-A918-E7D36401D84E",
+            "lastModified": "2011-01-12T14:36:07.630",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com OfficeConnect ADSL Wireless 11g Firewall Router",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 OfficeConnect ADSL Wireless 11g Firewall Router",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3cr860-95:-:*:*:*:*:*:*:*",
+            "cpeNameId": "7BF31D6A-02A4-4D78-912D-FC1685A07901",
+            "lastModified": "2011-01-12T14:36:06.317",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 OfficeConnect Secure Router",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com OfficeConnect Secure Router",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c16450-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "0988AD94-8B2A-4C13-8E78-41CFF037B85F",
+            "lastModified": "2011-01-12T14:36:02.117",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com PS Hub 50",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 PS Hub 50",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c13612:-:*:*:*:*:*:*:*",
+            "cpeNameId": "DA942789-2035-47D1-90F6-05DDF57DED44",
+            "lastModified": "2011-01-12T14:36:01.490",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com Router 3012",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Router 3012",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c13613:-:*:*:*:*:*:*:*",
+            "cpeNameId": "2C1C29BC-4A0A-4094-B164-FD414F5B41AC",
+            "lastModified": "2011-01-12T14:36:01.567",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com Router 3013",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Router 3013",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c13616:-:*:*:*:*:*:*:*",
+            "cpeNameId": "5E47C766-CC90-4185-BC77-4A9E8281D667",
+            "lastModified": "2011-01-12T14:36:01.663",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com Router 3016",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Router 3016",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c13700:-:*:*:*:*:*:*:*",
+            "cpeNameId": "006E9345-1B41-4ADB-A6F3-99E9A53F954B",
+            "lastModified": "2011-01-12T14:36:01.757",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Router 5009",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com Router 5009",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c13750:-:*:*:*:*:*:*:*",
+            "cpeNameId": "AB51275C-8B0B-43C5-995E-7ECC82A8DCE1",
+            "lastModified": "2011-01-12T14:36:01.850",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Router 5231",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com Router 5231",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c13754:-:*:*:*:*:*:*:*",
+            "cpeNameId": "3DDEFD37-177D-42EC-A4B5-B9C39664A530",
+            "lastModified": "2011-01-12T14:36:01.927",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com Router 5640",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Router 5640",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c13758:-:*:*:*:*:*:*:*",
+            "cpeNameId": "8872913B-D7C5-44A2-B5C9-86F32C874678",
+            "lastModified": "2011-01-12T14:36:02.020",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com Router 5680",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 Router 5680",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c16988a-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "A8F3D7AD-B54F-46DA-95C5-9D9B882BAE38",
+            "lastModified": "2011-01-12T14:36:03.303",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 3300 MM",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 3300 MM",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c16987a-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "E1195C0D-A174-4B66-8AEE-661CC06C3323",
+            "lastModified": "2011-01-12T14:36:03.223",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 3300 SM",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 3300 SM",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c16986a-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "77C1A0DA-6D1D-45D6-899C-4445C39FB6BE",
+            "lastModified": "2011-01-12T14:36:03.130",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 3300 TM",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack 3 Switch 3300 TM",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17401:-:*:*:*:*:*:*:*",
+            "cpeNameId": "A7717763-CC8B-4F84-84CD-D9564F3D75F8",
+            "lastModified": "2011-01-12T14:36:04.207",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 3812",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack 3 Switch 3812",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17400:-:*:*:*:*:*:*:*",
+            "cpeNameId": "D9E25266-9EBC-4F46-831E-A63F02146516",
+            "lastModified": "2011-01-12T14:36:04.117",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 3824",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 3824",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17300:-:*:*:*:*:*:*:*",
+            "cpeNameId": "F166C858-A511-41B6-8EB0-93D3E69F6345",
+            "lastModified": "2011-01-12T14:36:03.850",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 4226T",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4226T",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17304:-:*:*:*:*:*:*:*",
+            "cpeNameId": "379D2A66-F9E1-46B9-8238-FA8CD183C2F7",
+            "lastModified": "2011-01-12T14:36:04.020",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 4228G",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4228G",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17302:-:*:*:*:*:*:*:*",
+            "cpeNameId": "FE816980-505D-41FA-A998-98A7E3234FFF",
+            "lastModified": "2011-01-12T14:36:03.927",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 4250T",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4250T",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17100-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "03C44588-71F9-48C8-8A03-795AFB3FE373",
+            "lastModified": "2011-01-12T14:36:03.397",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4300",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack 3 Switch 4300",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17203-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "496AAFE8-C9C2-4B3D-B801-9DC68D907680",
+            "lastModified": "2011-01-12T14:36:03.490",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 4400 24-Port",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4400 24-Port",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17204-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "E79D7925-5009-4C12-B6ED-A1915E38F14B",
+            "lastModified": "2011-01-12T14:36:03.583",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 4400 48-Port",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4400 48-Port",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17210-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "EFA6BF89-F088-4672-96D7-34A58D7B4993",
+            "lastModified": "2011-01-12T14:36:03.757",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4400 FX",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack 3 Switch 4400 FX",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17205-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "DB39AC4B-B09F-4BDD-AE4F-0256F680C3BF",
+            "lastModified": "2011-01-12T14:36:03.663",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 4400 PWR",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4400 PWR",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17702-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "46D544F7-2C2D-46F4-A060-0956C51D1D14",
+            "lastModified": "2011-01-12T14:36:04.380",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4900 SX",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack 3 Switch 4900 SX",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17701-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "84544947-CFCA-47C2-8B0C-2D67EEC2F3F2",
+            "lastModified": "2011-01-12T14:36:04.287",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4924",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack 3 Switch 4924",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:superstack_3_switch_4924:-:*:*:*:*:*:*:*",
+            "cpeNameId": "EA3C5D8F-9153-4596-A49E-77D46CC8F054",
+            "lastModified": "2011-01-12T14:36:08.490",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 4924d",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4924d",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c17706-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "7507A84D-BC30-450E-9A67-0A5D2B79961B",
+            "lastModified": "2011-01-12T14:36:04.473",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack 3 Switch 4950",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack 3 Switch 4950",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:superstack_ii_2000:-:*:*:*:*:*:*:*",
+            "cpeNameId": "C2EF596E-1975-48C6-B607-6461835736FD",
+            "lastModified": "2011-01-12T14:36:08.583",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack II 200",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack II 200",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c39024-us:-:*:*:*:*:*:*:*",
+            "cpeNameId": "909DCEF6-3D4C-4708-AD5D-6527C8F88000",
+            "lastModified": "2011-01-12T14:36:04.927",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack II 3900",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack II 3900",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c8432:-:*:*:*:*:*:*:*",
+            "cpeNameId": "89DE098D-E9B1-49E8-8D09-06B23F00A2F4",
+            "lastModified": "2011-01-12T14:36:05.287",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "3Com SuperStack SI 432 Router",
+                    "lang": "en"
+                },
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack SI 432 Router",
+                    "lang": "ja"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c8462:-:*:*:*:*:*:*:*",
+            "cpeNameId": "A081AD92-4672-4CAD-927D-49CD531A73E6",
+            "lastModified": "2011-01-12T14:36:05.367",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack SI 462 Router",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack SI 462 Router",
+                    "lang": "en"
+                }
+            ]
+        }
+    },
+    {
+        "cpe": {
+            "deprecated": false,
+            "cpeName": "cpe:2.3:h:3com:3c8532:-:*:*:*:*:*:*:*",
+            "cpeNameId": "F0769C40-71DB-4121-BCD4-3CECE7DFCCD7",
+            "lastModified": "2011-01-12T14:36:05.457",
+            "created": "2007-08-23T21:05:57.937",
+            "titles": [
+                {
+                    "title": "\u30b9\u30ea\u30fc\u30b3\u30e0 SuperStack SI 532 Router",
+                    "lang": "ja"
+                },
+                {
+                    "title": "3Com SuperStack SI 532 Router",
+                    "lang": "en"
+                }
+            ]
+        }
+    }
+]
