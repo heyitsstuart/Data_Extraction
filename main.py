@@ -38,13 +38,13 @@ def main():
         "--cve-date",
         type=str,
         default="",
-        help="Date range for CVEs (YYYY-MM-DD,YYYY-MM-DD)",
+        help="Date range for CVEs published date (YYYY-MM-DD,YYYY-MM-DD)",
     )
     parser.add_argument(
         "--cpe-date",
         type=str,
         default="",
-        help="Date range for CPEs (YYYY-MM-DD,YYYY-MM-DD)",
+        help="Date range for CPEs created/published date (YYYY-MM-DD,YYYY-MM-DD)",
     )
     parser.add_argument(
         "--venv-upgrade", action="store_true", help="Create/update virtual environment"

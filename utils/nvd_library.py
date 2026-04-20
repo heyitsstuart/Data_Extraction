@@ -45,8 +45,8 @@ class NVDExtractor:
     def get_cves(self, limit=50, date_range=None):
         params = {"resultsPerPage": limit}
         if date_range:
-            params["lastModStartDate"] = date_range[0]
-            params["lastModEndDate"] = date_range[1]
+            params["pubStartDate"] = date_range[0]
+            params["pubEndDate"] = date_range[1]
 
         print("Fetching CVE data...")
         response = self.make_request("cves/2.0", params)
@@ -72,8 +72,8 @@ class NVDExtractor:
             params["matchCriteriaId"] = cpe_criteria
 
         if date_range:
-            params["lastModStartDate"] = date_range[0]
-            params["lastModEndDate"] = date_range[1]
+            params["pubStartDate"] = date_range[0]
+            params["pubEndDate"] = date_range[1]
 
         print("Fetching CPE data...")
         response = self.make_request("cpes/2.0", params)
