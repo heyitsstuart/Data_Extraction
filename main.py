@@ -1,6 +1,7 @@
 import argparse
 from utils.nvd_library import NVDExtractor
 from utils.file_operations import generate_timestamp
+from datetime import datetime, timedelta
 from config.app_config import AppConfig  # <-- now imported and used
 
 
@@ -66,7 +67,7 @@ def main():
     extractor = NVDExtractor()
 
     # --------------------------------------------------------------------
-    # Process optional date‑range arguments
+    # Process optional date‑range arguments (default last 30 days)
     # --------------------------------------------------------------------
     cve_date_range = None
     cpe_date_range = None
@@ -82,6 +83,17 @@ def main():
         if len(cpe_date_range) != 2:
             print("Invalid CPE date range format. Use YYYY-MM-DD,YYYY-MM-DD")
             return
+
+    # Set default to last 30 days if no date specified
+    if cve_date_range is None:
+        end_date = datetime.now()
+        start_date = end_date - timedelta(days=30)
+        cve_date_range = [start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")]
+
+    if cpe_date_range is None:
+        end_date = datetime.now()
+        start_date = end_date - timedelta(days=30)
+        cpe_date_range = [start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")]
 
     # --------------------------------------------------------------------
     # Extract CVE data -----------------------------------------------------

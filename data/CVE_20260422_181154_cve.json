@@ -4,8 +4,8 @@
             "id": "CVE-1999-0095",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1988-10-01T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -122,8 +122,8 @@
             "id": "CVE-1999-0082",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1988-11-11T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -209,8 +209,8 @@
             "id": "CVE-1999-1471",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1989-01-01T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -330,8 +330,8 @@
             "id": "CVE-1999-1122",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1989-07-26T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -457,8 +457,8 @@
             "id": "CVE-1999-1467",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1989-10-26T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -593,8 +593,8 @@
             "id": "CVE-1999-1506",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-01-29T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -724,8 +724,8 @@
             "id": "CVE-1999-0084",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-05-01T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -838,8 +838,8 @@
             "id": "CVE-2000-0388",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-05-09T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -948,8 +948,8 @@
             "id": "CVE-1999-0209",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-08-14T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -1060,8 +1060,8 @@
             "id": "CVE-1999-1198",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-10-03T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -1185,8 +1185,8 @@
             "id": "CVE-1999-1391",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-10-03T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -1314,8 +1314,8 @@
             "id": "CVE-1999-1392",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-10-03T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -1455,8 +1455,8 @@
             "id": "CVE-1999-1057",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-10-25T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -1580,8 +1580,8 @@
             "id": "CVE-1999-1554",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-10-31T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -1701,8 +1701,8 @@
             "id": "CVE-1999-1197",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-12-20T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -1809,8 +1809,8 @@
             "id": "CVE-1999-1115",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1990-12-31T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -1931,8 +1931,8 @@
             "id": "CVE-1999-1258",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-01-15T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2035,8 +2035,8 @@
             "id": "CVE-1999-1438",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-02-22T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2162,8 +2162,8 @@
             "id": "CVE-1999-1211",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-03-27T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2263,8 +2263,8 @@
             "id": "CVE-1999-1212",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-03-27T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2368,8 +2368,8 @@
             "id": "CVE-1999-1194",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-05-01T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2485,8 +2485,8 @@
             "id": "CVE-1999-1193",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-05-14T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2594,8 +2594,8 @@
             "id": "CVE-1999-1123",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-05-20T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2736,8 +2736,8 @@
             "id": "CVE-1999-1034",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-05-23T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2860,8 +2860,8 @@
             "id": "CVE-1999-1415",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-08-23T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -2961,8 +2961,8 @@
             "id": "CVE-1999-1090",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-09-10T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3061,8 +3061,8 @@
             "id": "CVE-1999-0498",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-09-27T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3126,8 +3126,8 @@
             "id": "CVE-1999-1468",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-10-22T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3338,8 +3338,8 @@
             "id": "CVE-1999-0167",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-12-06T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3420,8 +3420,8 @@
             "id": "CVE-1999-1493",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-12-18T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3529,8 +3529,8 @@
             "id": "CVE-1999-1032",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1991-12-31T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3658,8 +3658,8 @@
             "id": "CVE-1999-1059",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-02-25T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3766,8 +3766,8 @@
             "id": "CVE-1999-0627",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-03-01T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3855,8 +3855,8 @@
             "id": "CVE-1999-1121",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-03-19T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -3972,8 +3972,8 @@
             "id": "CVE-1999-0117",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-03-31T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4059,8 +4059,8 @@
             "id": "CVE-1999-1119",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-04-27T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4167,8 +4167,8 @@
             "id": "CVE-1999-1142",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-05-27T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4276,8 +4276,8 @@
             "id": "CVE-1999-0168",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-06-04T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4363,8 +4363,8 @@
             "id": "CVE-1999-0214",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-07-21T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4455,8 +4455,8 @@
             "id": "CVE-1999-1396",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-07-21T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4573,8 +4573,8 @@
             "id": "CVE-1999-1395",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-11-17T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4777,8 +4777,8 @@
             "id": "CVE-1999-1306",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-12-10T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4870,8 +4870,8 @@
             "id": "CVE-1999-1466",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-12-10T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -4993,8 +4993,8 @@
             "id": "CVE-1999-1021",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1992-12-30T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -5151,8 +5151,8 @@
             "id": "CVE-1999-0312",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1993-01-13T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -5233,8 +5233,8 @@
             "id": "CVE-1999-1507",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1993-02-03T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -5381,8 +5381,8 @@
             "id": "CVE-1999-1218",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1993-02-18T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -5482,8 +5482,8 @@
             "id": "CVE-1999-1312",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1993-02-24T05:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {
@@ -5588,8 +5588,8 @@
             "id": "CVE-1999-1216",
             "sourceIdentifier": "cve@mitre.org",
             "published": "1993-04-22T04:00:00.000",
-            "lastModified": "2025-04-03T01:03:51.193",
-            "vulnStatus": "Deferred",
+            "lastModified": "2026-04-16T00:27:16.627",
+            "vulnStatus": "Modified",
             "cveTags": [],
             "descriptions": [
                 {

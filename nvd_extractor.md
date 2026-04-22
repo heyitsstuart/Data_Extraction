@@ -126,7 +126,7 @@ This object contains a boolean flag indicating whether the CPE is deprecated, th
 The CPE API uses a single JSON schema to define the structure of the response data while the more complex CVE API response may contain up to four schemas. 
 Each of the documents below describe a different aspect of the response but all include information on data types, regex patterns, maximum character length, and similar information that can support developers and database administrators looking to create their own local repository.
 
-### CVE API schema
+### CPE API schema
 ```json
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
