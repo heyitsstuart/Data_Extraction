@@ -15,12 +15,6 @@ def main():
         help="Number of CVE entries to extract per page (default: 50)",
     )
     parser.add_argument(
-        "--cpe-limit",
-        type=int,
-        default=50,
-        help="Number of CPE entries to extract per page (default: 50)",
-    )
-    parser.add_argument(
         "--keywords",
         type=str,
         default="",
@@ -30,22 +24,10 @@ def main():
         "--exact-match", action="store_true", help="Require exact keyword match"
     )
     parser.add_argument(
-        "--cpe-criteria",
-        type=str,
-        default="",
-        help="Filter CPE using CPE Match Criteria UUID",
-    )
-    parser.add_argument(
         "--cve-date",
         type=str,
         default="",
-        help="Date range for CVEs published date (YYYY-MM-DD,YYYY-MM-DD)",
-    )
-    parser.add_argument(
-        "--cpe-date",
-        type=str,
-        default="",
-        help="Date range for CPEs created/published date (YYYY-MM-DD,YYYY-MM-DD)",
+        help="Date range for CVEs published date (YYYY-MM-DD,YYYY-MM-DD) (default: last 30 days)",
     )
     parser.add_argument(
         "--venv-upgrade", action="store_true", help="Create/update virtual environment"
@@ -56,6 +38,11 @@ def main():
     if args.venv_upgrade:
         NVDExtractor.create_venv_if_not_exists()
         return
+
+    # --------------------------------------------------------------------
+    # CPE date range is automatically derived from CVE date range
+    # No need for separate CPE date validation
+    # --------------------------------------------------------------------
 
     # Validate API key ----------------------------------------------------
     # Using AppConfig guarantees the key is read from .env and is accessible
@@ -78,11 +65,6 @@ def main():
             print("Invalid CVE date range format. Use YYYY-MM-DD,YYYY-MM-DD")
             return
 
-    if args.cpe_date:
-        cpe_date_range = args.cpe_date.split(",")
-        if len(cpe_date_range) != 2:
-            print("Invalid CPE date range format. Use YYYY-MM-DD,YYYY-MM-DD")
-            return
 
     # Set default to last 30 days if no date specified
     if cve_date_range is None:
@@ -108,19 +90,18 @@ def main():
         cve_file = None
 
     # --------------------------------------------------------------------
-    # Extract CPE data -----------------------------------------------------
+    # Extract CPE data from CVE data (not direct API) ---------------------
     # --------------------------------------------------------------------
-    cpe_data = extractor.get_cpes(
-        args.cpe_limit,
-        keywords=args.keywords,
-        exact_match=args.exact_match,
-        cpe_criteria=args.cpe_criteria,
-        date_range=cpe_date_range,
-    )
-    if cpe_data:
-        timestamp_cpe = generate_timestamp("_cpe")
-        cpe_file = extractor.save_data(cpe_data, "CPE", timestamp_cpe)
-        # cpe_file now holds the path of the written file (accessed above)
+    cpe_data = []
+    if cve_file:
+        print("Extracting CPE data from CVE records...")
+        cpe_data = NVDExtractor.extract_cpes_from_cve_file(cve_file)
+        if cpe_data:
+            timestamp_cpe = generate_timestamp("_cpe")
+            cpe_file = extractor.save_data(cpe_data, "CPE", timestamp_cpe)
+        else:
+            print("No CPE data found in CVE records.")
+            cpe_file = None
     else:
         cpe_file = None
 

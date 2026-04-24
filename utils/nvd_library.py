@@ -22,26 +22,46 @@ class NVDExtractor:
             headers["apiKey"] = self.api_key
         return headers
 
+    def _request_with_retry(self, endpoint, params=None, max_retries=3):
+        """Make HTTP request with retry logic for rate limits and transient errors."""
+        for attempt in range(max_retries):
+            try:
+                response = requests.get(
+                    f"{self.base_url}{endpoint}", headers=self.headers, params=params
+                )
+
+                # 200 OK - success
+                if response.status_code == 200:
+                    return response.json()
+
+                # 403 - Authentication required
+                elif response.status_code == 403:
+                    print("Authentication required. Check your API key in .env file")
+                    return None
+
+                # 429 - Rate limiting
+                elif response.status_code == 429:
+                    retry_after = int(response.headers.get("Retry-After", 10))
+                    print(f"Rate limit hit. Waiting {retry_after} seconds... (Attempt {attempt+1}/{max_retries})")
+                    time.sleep(min(retry_after, 5))  # Cap wait time to avoid long delays
+                    continue  # Retry
+
+                # Other HTTP errors
+                else:
+                    print(f"Error {response.status_code}: {response.text}")
+                    return None
+
+            except Exception as e:
+                print(f"Request failed: {str(e)} (Attempt {attempt+1}/{max_retries})")
+                if attempt == max_retries - 1:
+                    return None
+                time.sleep(2 ** attempt)  # Exponential backoff
+
+        return None
+
     def make_request(self, endpoint, params=None):
-        try:
-            response = requests.get(
-                f"{self.base_url}{endpoint}", headers=self.headers, params=params
-            )
-            if response.status_code == 200:
-                return response.json()
-            elif response.status_code == 403:
-                print("Authentication required. Check your API key in .env file")
-            elif response.status_code == 429:
-                retry_after = int(response.headers.get("Retry-After", 10))
-                print(f"Rate limit hit. Waiting {retry_after} seconds...")
-                time.sleep(retry_after)
-                return self.make_request(endpoint, params)
-            else:
-                print(f"Error {response.status_code}: {response.text}")
-            return None
-        except Exception as e:
-            print(f"Request failed: {str(e)}")
-            return None
+        """Wrapper for make_request that uses retry logic."""
+        return self._request_with_retry(endpoint, params)
 
     def get_cves(self, limit=50, date_range=None):
         params = {"resultsPerPage": limit}
@@ -86,6 +106,93 @@ class NVDExtractor:
         write_json(data, data_type, timestamp)
 
     @staticmethod
+    def _normalize_cpe_component(component: str) -> str:
+        """Normalize a single CPE component according to CPEs.md rules.
+        - '*'  -> 'ANY'
+        - '-'  -> 'NA'
+        - '_'  -> ' ' (space)
+        """
+        if component == "*":
+            return "ANY"
+        if component == "-":
+            return "NA"
+        return component.replace("_", " ")
+
+    @staticmethod
+    def parse_cpe_string(cpe_str: str) -> dict:
+        """Parse a CPE 2.3 string into a dictionary of fields.
+        Returns a dict with keys: part, vendor, product, version, update,
+        edition, target_software, target_hardware.
+        """
+        parts = cpe_str.split(":")
+        # Expected at least 13 parts (cpe,2.3,part,...)
+        if len(parts) < 13:
+            return {}
+        # Indexes per CPE spec
+        part = NVDExtractor._normalize_cpe_component(parts[2])
+        vendor = NVDExtractor._normalize_cpe_component(parts[3])
+        product = NVDExtractor._normalize_cpe_component(parts[4])
+        version = NVDExtractor._normalize_cpe_component(parts[5])
+        update = NVDExtractor._normalize_cpe_component(parts[6])
+        edition = NVDExtractor._normalize_cpe_component(parts[7])
+        # parts[8] and [9] are language and sw_edition – skipped per guidelines
+        target_software = NVDExtractor._normalize_cpe_component(parts[10])
+        target_hardware = NVDExtractor._normalize_cpe_component(parts[11])
+        return {
+            "part": part,
+            "vendor": vendor,
+            "product": product,
+            "version": version,
+            "update": update,
+            "edition": edition,
+            "target_software": target_software,
+            "target_hardware": target_hardware,
+        }
+
+    @staticmethod
+    def extract_cpes_from_cve(cve_item: dict) -> list:
+        """Given a single CVE vulnerability entry, extract all CPE records.
+        Returns a list of dicts, each containing cve_id and parsed CPE fields.
+        A CVE with no vulnerable CPEs returns an empty list.
+        """
+        cve_id = cve_item.get("cve", {}).get("id")
+        if not cve_id:
+            return []
+        cpes = []
+        # configurations is a LIST of configuration objects
+        configurations = cve_item.get("cve", {}).get("configurations", [])
+        for config in configurations:
+            nodes = config.get("nodes", [])
+            for node in nodes:
+                cpe_matches = node.get("cpeMatch", [])
+                for match in cpe_matches:
+                    if match.get("vulnerable"):
+                        cpe_str = match.get("criteria")  # API uses "criteria" key
+                        if not cpe_str:
+                            continue
+                        parsed = NVDExtractor.parse_cpe_string(cpe_str)
+                        if not parsed:
+                            continue
+                        parsed["cve_id"] = cve_id
+                        cpes.append(parsed)
+        return cpes
+
+    @staticmethod
+    def extract_cpes_from_cve_file(filepath: str) -> list:
+        """Read a CVE JSON file and extract all CPE records from all CVEs.
+        Returns a list of CPE dicts (one per CPE entry across all CVEs).
+        """
+        import json
+
+        with open(filepath, "r") as f:
+            cve_data = json.load(f)
+        all_cpes = []
+        for cve_item in cve_data:
+            cpes = NVDExtractor.extract_cpes_from_cve(cve_item)
+            all_cpes.extend(cpes)
+        return all_cpes
+
+    @staticmethod
     def create_venv_if_not_exists():
         if not os.path.exists("venv"):
             print("Creating virtual environment...")
@@ -98,6 +205,7 @@ class NVDExtractor:
             )  # Fixed os.system
 
 
+'''
 def display_help():
     print("""
   NVD Data Extractor Help
@@ -114,3 +222,4 @@ def display_help():
       --help                Show this help message
       --venv-upgrade       Create/update virtual environment
   """)
+'''
