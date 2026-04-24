@@ -8,11 +8,21 @@ def generate_timestamp(filename_suffix=""):
 
 
 def write_json(data, data_type, timestamp):
-    if not os.path.exists("data"):
-        os.makedirs("data")
+    # Determine subdirectory based on data_type
+    if data_type.upper() == "CVE":
+        subdir = "CVEs"
+    elif data_type.upper() == "CPE":
+        subdir = "CPEs"
+    else:
+        subdir = ""
+
+    # Create full directory path
+    dir_path = os.path.join("data", subdir)
+    if not os.path.exists(dir_path):
+        os.makedirs(dir_path)
 
     filename = f"{data_type}_{timestamp}.json"
-    filepath = os.path.join("data", filename)
+    filepath = os.path.join(dir_path, filename)
 
     with open(filepath, "w") as f:
         json.dump(data, f, indent=4)
