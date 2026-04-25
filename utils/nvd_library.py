@@ -16,7 +16,8 @@ class NVDExtractor:
 
     def _get_headers(self):
         headers = {
-            "User-Agent": "NVD-Extractor/1.0 (https://example.com; contact@example.com)"
+            "User-Agent": "NVD-Extractor/1.0 (https://example.com; contact@example.com)",
+            "Accept": "application/json"
         }
         if self.api_key:
             headers["apiKey"] = self.api_key
