@@ -70,12 +70,12 @@ def main():
     if cve_date_range is None:
         end_date = datetime.now()
         start_date = end_date - timedelta(days=30)
-        cve_date_range = [start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")]
+        cve_date_range = [start_date.strftime("%Y-%m-%dT%H:%M:%S"), end_date.strftime("%Y-%m-%dT%H:%M:%S")]
 
     if cpe_date_range is None:
         end_date = datetime.now()
         start_date = end_date - timedelta(days=30)
-        cpe_date_range = [start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")]
+        cpe_date_range = [start_date.strftime("%Y-%m-%dT%H:%M:%S"), end_date.strftime("%Y-%m-%dT%H:%M:%S")]
 
     # --------------------------------------------------------------------
     # Extract CVE data -----------------------------------------------------
