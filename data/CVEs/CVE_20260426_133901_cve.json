@@ -1,0 +1,528 @@
+[
+    {
+        "cve": {
+            "id": "CVE-2025-13478",
+            "sourceIdentifier": "security@opentext.com",
+            "published": "2026-03-27T14:16:07.450",
+            "lastModified": "2026-03-30T13:26:29.793",
+            "vulnStatus": "Awaiting Analysis",
+            "cveTags": [],
+            "descriptions": [
+                {
+                    "lang": "en",
+                    "value": "Cache misconfiguration vulnerability in OpenText Identity Manager on Windows, Linux allows remote authenticated users to obtain another user's session data via insecure application cache handling. This issue affects Identity Manager: 25.2(v4.10.1)."
+                }
+            ],
+            "metrics": {
+                "cvssMetricV40": [
+                    {
+                        "source": "security@opentext.com",
+                        "type": "Secondary",
+                        "cvssData": {
+                            "version": "4.0",
+                            "vectorString": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:L/VA:N/SC:H/SI:L/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+                            "baseScore": 8.4,
+                            "baseSeverity": "HIGH",
+                            "attackVector": "NETWORK",
+                            "attackComplexity": "LOW",
+                            "attackRequirements": "NONE",
+                            "privilegesRequired": "LOW",
+                            "userInteraction": "NONE",
+                            "vulnConfidentialityImpact": "HIGH",
+                            "vulnIntegrityImpact": "LOW",
+                            "vulnAvailabilityImpact": "NONE",
+                            "subConfidentialityImpact": "HIGH",
+                            "subIntegrityImpact": "LOW",
+                            "subAvailabilityImpact": "NONE",
+                            "exploitMaturity": "NOT_DEFINED",
+                            "confidentialityRequirement": "NOT_DEFINED",
+                            "integrityRequirement": "NOT_DEFINED",
+                            "availabilityRequirement": "NOT_DEFINED",
+                            "modifiedAttackVector": "NOT_DEFINED",
+                            "modifiedAttackComplexity": "NOT_DEFINED",
+                            "modifiedAttackRequirements": "NOT_DEFINED",
+                            "modifiedPrivilegesRequired": "NOT_DEFINED",
+                            "modifiedUserInteraction": "NOT_DEFINED",
+                            "modifiedVulnConfidentialityImpact": "NOT_DEFINED",
+                            "modifiedVulnIntegrityImpact": "NOT_DEFINED",
+                            "modifiedVulnAvailabilityImpact": "NOT_DEFINED",
+                            "modifiedSubConfidentialityImpact": "NOT_DEFINED",
+                            "modifiedSubIntegrityImpact": "NOT_DEFINED",
+                            "modifiedSubAvailabilityImpact": "NOT_DEFINED",
+                            "Safety": "NOT_DEFINED",
+                            "Automatable": "NOT_DEFINED",
+                            "Recovery": "NOT_DEFINED",
+                            "valueDensity": "NOT_DEFINED",
+                            "vulnerabilityResponseEffort": "NOT_DEFINED",
+                            "providerUrgency": "NOT_DEFINED"
+                        }
+                    }
+                ]
+            },
+            "weaknesses": [
+                {
+                    "source": "security@opentext.com",
+                    "type": "Primary",
+                    "description": [
+                        {
+                            "lang": "en",
+                            "value": "CWE-522"
+                        }
+                    ]
+                }
+            ],
+            "references": [
+                {
+                    "url": "https://docs.microfocus.com/doc/2159/25.2/cvesecurityfix",
+                    "source": "security@opentext.com"
+                },
+                {
+                    "url": "https://docs.microfocus.com/doc/2159/25.2/releasenotesidentitymanager4101patch01",
+                    "source": "security@opentext.com"
+                }
+            ]
+        }
+    },
+    {
+        "cve": {
+            "id": "CVE-2026-32695",
+            "sourceIdentifier": "security-advisories@github.com",
+            "published": "2026-03-27T14:16:08.537",
+            "lastModified": "2026-04-03T17:22:01.283",
+            "vulnStatus": "Analyzed",
+            "cveTags": [],
+            "descriptions": [
+                {
+                    "lang": "en",
+                    "value": "Traefik is an HTTP reverse proxy and load balancer. Prior to versions 3.6.11 and 3.7.0-ea.2, Traefik's Knative provider builds router rules by interpolating user-controlled values into backtick-delimited rule expressions without escaping. In live cluster validation, Knative `rules[].hosts[]` was exploitable for host restriction bypass (for example `tenant.example.com`) || Host(`attacker.com`), producing a router that serves attacker-controlled hosts. Knative `headers[].exact` also allows rule-syntax injection and proves unsafe rule construction. In multi-tenant clusters, this can route unauthorized traffic to victim services and lead to cross-tenant traffic exposure. Versions 3.6.11 and 3.7.0-ea.2 patch the issue."
+                }
+            ],
+            "metrics": {
+                "cvssMetricV40": [
+                    {
+                        "source": "security-advisories@github.com",
+                        "type": "Secondary",
+                        "cvssData": {
+                            "version": "4.0",
+                            "vectorString": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:N/SC:H/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+                            "baseScore": 6.3,
+                            "baseSeverity": "MEDIUM",
+                            "attackVector": "NETWORK",
+                            "attackComplexity": "LOW",
+                            "attackRequirements": "NONE",
+                            "privilegesRequired": "LOW",
+                            "userInteraction": "NONE",
+                            "vulnConfidentialityImpact": "NONE",
+                            "vulnIntegrityImpact": "NONE",
+                            "vulnAvailabilityImpact": "NONE",
+                            "subConfidentialityImpact": "HIGH",
+                            "subIntegrityImpact": "NONE",
+                            "subAvailabilityImpact": "NONE",
+                            "exploitMaturity": "NOT_DEFINED",
+                            "confidentialityRequirement": "NOT_DEFINED",
+                            "integrityRequirement": "NOT_DEFINED",
+                            "availabilityRequirement": "NOT_DEFINED",
+                            "modifiedAttackVector": "NOT_DEFINED",
+                            "modifiedAttackComplexity": "NOT_DEFINED",
+                            "modifiedAttackRequirements": "NOT_DEFINED",
+                            "modifiedPrivilegesRequired": "NOT_DEFINED",
+                            "modifiedUserInteraction": "NOT_DEFINED",
+                            "modifiedVulnConfidentialityImpact": "NOT_DEFINED",
+                            "modifiedVulnIntegrityImpact": "NOT_DEFINED",
+                            "modifiedVulnAvailabilityImpact": "NOT_DEFINED",
+                            "modifiedSubConfidentialityImpact": "NOT_DEFINED",
+                            "modifiedSubIntegrityImpact": "NOT_DEFINED",
+                            "modifiedSubAvailabilityImpact": "NOT_DEFINED",
+                            "Safety": "NOT_DEFINED",
+                            "Automatable": "NOT_DEFINED",
+                            "Recovery": "NOT_DEFINED",
+                            "valueDensity": "NOT_DEFINED",
+                            "vulnerabilityResponseEffort": "NOT_DEFINED",
+                            "providerUrgency": "NOT_DEFINED"
+                        }
+                    }
+                ],
+                "cvssMetricV31": [
+                    {
+                        "source": "nvd@nist.gov",
+                        "type": "Primary",
+                        "cvssData": {
+                            "version": "3.1",
+                            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N",
+                            "baseScore": 7.7,
+                            "baseSeverity": "HIGH",
+                            "attackVector": "NETWORK",
+                            "attackComplexity": "LOW",
+                            "privilegesRequired": "LOW",
+                            "userInteraction": "NONE",
+                            "scope": "CHANGED",
+                            "confidentialityImpact": "HIGH",
+                            "integrityImpact": "NONE",
+                            "availabilityImpact": "NONE"
+                        },
+                        "exploitabilityScore": 3.1,
+                        "impactScore": 4.0
+                    }
+                ]
+            },
+            "weaknesses": [
+                {
+                    "source": "security-advisories@github.com",
+                    "type": "Primary",
+                    "description": [
+                        {
+                            "lang": "en",
+                            "value": "CWE-74"
+                        }
+                    ]
+                }
+            ],
+            "configurations": [
+                {
+                    "nodes": [
+                        {
+                            "operator": "OR",
+                            "negate": false,
+                            "cpeMatch": [
+                                {
+                                    "vulnerable": true,
+                                    "criteria": "cpe:2.3:a:traefik:traefik:*:*:*:*:*:*:*:*",
+                                    "versionEndExcluding": "3.6.11",
+                                    "matchCriteriaId": "A2129522-D064-4BF1-84ED-6B70629E4F6C"
+                                },
+                                {
+                                    "vulnerable": true,
+                                    "criteria": "cpe:2.3:a:traefik:traefik:3.7.0:ea1:*:*:*:*:*:*",
+                                    "matchCriteriaId": "7881B288-5141-4508-AB71-3F7586168437"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "references": [
+                {
+                    "url": "https://github.com/traefik/traefik/releases/tag/v3.6.11",
+                    "source": "security-advisories@github.com",
+                    "tags": [
+                        "Product",
+                        "Release Notes"
+                    ]
+                },
+                {
+                    "url": "https://github.com/traefik/traefik/releases/tag/v3.7.0-ea.2",
+                    "source": "security-advisories@github.com",
+                    "tags": [
+                        "Product",
+                        "Release Notes"
+                    ]
+                },
+                {
+                    "url": "https://github.com/traefik/traefik/security/advisories/GHSA-67jx-r9pv-98rj",
+                    "source": "security-advisories@github.com",
+                    "tags": [
+                        "Exploit",
+                        "Patch",
+                        "Vendor Advisory"
+                    ]
+                }
+            ]
+        }
+    },
+    {
+        "cve": {
+            "id": "CVE-2026-32859",
+            "sourceIdentifier": "disclosure@vulncheck.com",
+            "published": "2026-03-27T14:16:08.703",
+            "lastModified": "2026-03-30T13:26:29.793",
+            "vulnStatus": "Awaiting Analysis",
+            "cveTags": [],
+            "descriptions": [
+                {
+                    "lang": "en",
+                    "value": "ByteDance Deer-Flow versions prior to commit 5dbb362\u00a0contain a stored cross-site scripting vulnerability in the artifacts API that allows attackers to execute arbitrary scripts by uploading malicious HTML or script content as artifacts. Attackers can store malicious content that executes in the browser context when users view artifacts, leading to session compromise, credential theft, and arbitrary script execution."
+                }
+            ],
+            "metrics": {
+                "cvssMetricV40": [
+                    {
+                        "source": "disclosure@vulncheck.com",
+                        "type": "Secondary",
+                        "cvssData": {
+                            "version": "4.0",
+                            "vectorString": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+                            "baseScore": 5.1,
+                            "baseSeverity": "MEDIUM",
+                            "attackVector": "NETWORK",
+                            "attackComplexity": "LOW",
+                            "attackRequirements": "NONE",
+                            "privilegesRequired": "LOW",
+                            "userInteraction": "PASSIVE",
+                            "vulnConfidentialityImpact": "NONE",
+                            "vulnIntegrityImpact": "NONE",
+                            "vulnAvailabilityImpact": "NONE",
+                            "subConfidentialityImpact": "LOW",
+                            "subIntegrityImpact": "LOW",
+                            "subAvailabilityImpact": "NONE",
+                            "exploitMaturity": "NOT_DEFINED",
+                            "confidentialityRequirement": "NOT_DEFINED",
+                            "integrityRequirement": "NOT_DEFINED",
+                            "availabilityRequirement": "NOT_DEFINED",
+                            "modifiedAttackVector": "NOT_DEFINED",
+                            "modifiedAttackComplexity": "NOT_DEFINED",
+                            "modifiedAttackRequirements": "NOT_DEFINED",
+                            "modifiedPrivilegesRequired": "NOT_DEFINED",
+                            "modifiedUserInteraction": "NOT_DEFINED",
+                            "modifiedVulnConfidentialityImpact": "NOT_DEFINED",
+                            "modifiedVulnIntegrityImpact": "NOT_DEFINED",
+                            "modifiedVulnAvailabilityImpact": "NOT_DEFINED",
+                            "modifiedSubConfidentialityImpact": "NOT_DEFINED",
+                            "modifiedSubIntegrityImpact": "NOT_DEFINED",
+                            "modifiedSubAvailabilityImpact": "NOT_DEFINED",
+                            "Safety": "NOT_DEFINED",
+                            "Automatable": "NOT_DEFINED",
+                            "Recovery": "NOT_DEFINED",
+                            "valueDensity": "NOT_DEFINED",
+                            "vulnerabilityResponseEffort": "NOT_DEFINED",
+                            "providerUrgency": "NOT_DEFINED"
+                        }
+                    }
+                ],
+                "cvssMetricV31": [
+                    {
+                        "source": "disclosure@vulncheck.com",
+                        "type": "Primary",
+                        "cvssData": {
+                            "version": "3.1",
+                            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N",
+                            "baseScore": 5.4,
+                            "baseSeverity": "MEDIUM",
+                            "attackVector": "NETWORK",
+                            "attackComplexity": "LOW",
+                            "privilegesRequired": "LOW",
+                            "userInteraction": "REQUIRED",
+                            "scope": "CHANGED",
+                            "confidentialityImpact": "LOW",
+                            "integrityImpact": "LOW",
+                            "availabilityImpact": "NONE"
+                        },
+                        "exploitabilityScore": 2.3,
+                        "impactScore": 2.7
+                    }
+                ]
+            },
+            "weaknesses": [
+                {
+                    "source": "disclosure@vulncheck.com",
+                    "type": "Secondary",
+                    "description": [
+                        {
+                            "lang": "en",
+                            "value": "CWE-79"
+                        }
+                    ]
+                }
+            ],
+            "references": [
+                {
+                    "url": "https://github.com/bytedance/deer-flow/commit/5dbb3623b2f0e490c8bb3cd81b1e3b1b12eae1a6",
+                    "source": "disclosure@vulncheck.com"
+                },
+                {
+                    "url": "https://github.com/bytedance/deer-flow/pull/1389",
+                    "source": "disclosure@vulncheck.com"
+                },
+                {
+                    "url": "https://www.vulncheck.com/advisories/bytedance-deerflow-stored-xss-via-inline-artifact-rendering",
+                    "source": "disclosure@vulncheck.com"
+                }
+            ]
+        }
+    },
+    {
+        "cve": {
+            "id": "CVE-2024-11604",
+            "sourceIdentifier": "security@opentext.com",
+            "published": "2026-03-27T15:16:42.807",
+            "lastModified": "2026-03-30T13:26:29.793",
+            "vulnStatus": "Awaiting Analysis",
+            "cveTags": [],
+            "descriptions": [
+                {
+                    "lang": "en",
+                    "value": "Insertion of Sensitive Information into Log File vulnerability in the SCIM Driver module in OpenText IDM Driver and Extensions on Windows, Linux, 64 bit allows authenticated local users to obtain sensitive information via access to log files. This issue affects IDM SCIM Driver: 1.0.0.0000 through 1.0.1.0300 and 1.1.0.0000."
+                }
+            ],
+            "metrics": {
+                "cvssMetricV40": [
+                    {
+                        "source": "security@opentext.com",
+                        "type": "Secondary",
+                        "cvssData": {
+                            "version": "4.0",
+                            "vectorString": "CVSS:4.0/AV:L/AC:L/AT:P/PR:H/UI:A/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:N/R:U/V:C/RE:M/U:Red",
+                            "baseScore": 7.3,
+                            "baseSeverity": "HIGH",
+                            "attackVector": "LOCAL",
+                            "attackComplexity": "LOW",
+                            "attackRequirements": "PRESENT",
+                            "privilegesRequired": "HIGH",
+                            "userInteraction": "ACTIVE",
+                            "vulnConfidentialityImpact": "HIGH",
+                            "vulnIntegrityImpact": "HIGH",
+                            "vulnAvailabilityImpact": "HIGH",
+                            "subConfidentialityImpact": "HIGH",
+                            "subIntegrityImpact": "HIGH",
+                            "subAvailabilityImpact": "HIGH",
+                            "exploitMaturity": "NOT_DEFINED",
+                            "confidentialityRequirement": "NOT_DEFINED",
+                            "integrityRequirement": "NOT_DEFINED",
+                            "availabilityRequirement": "NOT_DEFINED",
+                            "modifiedAttackVector": "NOT_DEFINED",
+                            "modifiedAttackComplexity": "NOT_DEFINED",
+                            "modifiedAttackRequirements": "NOT_DEFINED",
+                            "modifiedPrivilegesRequired": "NOT_DEFINED",
+                            "modifiedUserInteraction": "NOT_DEFINED",
+                            "modifiedVulnConfidentialityImpact": "NOT_DEFINED",
+                            "modifiedVulnIntegrityImpact": "NOT_DEFINED",
+                            "modifiedVulnAvailabilityImpact": "NOT_DEFINED",
+                            "modifiedSubConfidentialityImpact": "NOT_DEFINED",
+                            "modifiedSubIntegrityImpact": "NOT_DEFINED",
+                            "modifiedSubAvailabilityImpact": "NOT_DEFINED",
+                            "Safety": "PRESENT",
+                            "Automatable": "NO",
+                            "Recovery": "USER",
+                            "valueDensity": "CONCENTRATED",
+                            "vulnerabilityResponseEffort": "MODERATE",
+                            "providerUrgency": "RED"
+                        }
+                    }
+                ]
+            },
+            "weaknesses": [
+                {
+                    "source": "security@opentext.com",
+                    "type": "Primary",
+                    "description": [
+                        {
+                            "lang": "en",
+                            "value": "CWE-532"
+                        }
+                    ]
+                }
+            ],
+            "references": [
+                {
+                    "url": "https://www.netiq.com/documentation/identity-manager-48-drivers/SCIMDriver1.0.1.0400_readme/data/SCIMDriver1.0.1.0400_readme.html",
+                    "source": "security@opentext.com"
+                },
+                {
+                    "url": "https://www.netiq.com/documentation/identity-manager-49-drivers/SCIMDriver1.1.0.0100_readme/data/SCIMDriver1.1.0.0100_readme.html",
+                    "source": "security@opentext.com"
+                }
+            ]
+        }
+    },
+    {
+        "cve": {
+            "id": "CVE-2025-61190",
+            "sourceIdentifier": "cve@mitre.org",
+            "published": "2026-03-27T15:16:45.750",
+            "lastModified": "2026-03-31T21:11:17.520",
+            "vulnStatus": "Analyzed",
+            "cveTags": [],
+            "descriptions": [
+                {
+                    "lang": "en",
+                    "value": "A Reflected Cross-Site Scripting (XSS) vulnerability has been identified in DSpace JSPUI 6.5 within the search/discover filtering functionality. The vulnerability exists due to improper sanitization of user-supplied input via the filter_type_1 parameter."
+                }
+            ],
+            "metrics": {
+                "cvssMetricV31": [
+                    {
+                        "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+                        "type": "Secondary",
+                        "cvssData": {
+                            "version": "3.1",
+                            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+                            "baseScore": 6.1,
+                            "baseSeverity": "MEDIUM",
+                            "attackVector": "NETWORK",
+                            "attackComplexity": "LOW",
+                            "privilegesRequired": "NONE",
+                            "userInteraction": "REQUIRED",
+                            "scope": "CHANGED",
+                            "confidentialityImpact": "LOW",
+                            "integrityImpact": "LOW",
+                            "availabilityImpact": "NONE"
+                        },
+                        "exploitabilityScore": 2.8,
+                        "impactScore": 2.7
+                    }
+                ]
+            },
+            "weaknesses": [
+                {
+                    "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+                    "type": "Secondary",
+                    "description": [
+                        {
+                            "lang": "en",
+                            "value": "CWE-79"
+                        }
+                    ]
+                }
+            ],
+            "configurations": [
+                {
+                    "nodes": [
+                        {
+                            "operator": "OR",
+                            "negate": false,
+                            "cpeMatch": [
+                                {
+                                    "vulnerable": true,
+                                    "criteria": "cpe:2.3:a:lyrasis:dspace:6.5:*:*:*:*:*:*:*",
+                                    "matchCriteriaId": "6546A606-1253-4B5A-917B-22A2CA1EBD7F"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "references": [
+                {
+                    "url": "http://dspace.com",
+                    "source": "cve@mitre.org",
+                    "tags": [
+                        "Product"
+                    ]
+                },
+                {
+                    "url": "http://lyrasis.com",
+                    "source": "cve@mitre.org",
+                    "tags": [
+                        "Product",
+                        "Broken Link"
+                    ]
+                },
+                {
+                    "url": "https://gist.github.com/MerttTuran/9cf7de549749fe3ef7ce08d65e3540bd",
+                    "source": "cve@mitre.org",
+                    "tags": [
+                        "Exploit",
+                        "Third Party Advisory"
+                    ]
+                },
+                {
+                    "url": "https://gist.github.com/MerttTuran/9cf7de549749fe3ef7ce08d65e3540bd",
+                    "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+                    "tags": [
+                        "Exploit",
+                        "Third Party Advisory"
+                    ]
+                }
+            ]
+        }
+    }
+]
