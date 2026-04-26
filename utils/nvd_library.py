@@ -126,8 +126,8 @@ class NVDExtractor:
         edition, target_software, target_hardware.
         """
         parts = cpe_str.split(":")
-        # Expected at least 13 parts (cpe,2.3,part,...)
-        if len(parts) < 13:
+        # Expected at least 12 parts (cpe,2.3,part,...,target_hardware)
+        if len(parts) < 12:
             return {}
         # Indexes per CPE spec
         part = NVDExtractor._normalize_cpe_component(parts[2])
@@ -152,28 +152,38 @@ class NVDExtractor:
 
     @staticmethod
     def extract_cpes_from_cve(cve_item: dict) -> list:
-        """Given a single CVE vulnerability entry, extract all CPE records.
-        Returns a list of dicts, each containing cve_id and parsed CPE fields.
-        A CVE with no vulnerable CPEs returns an empty list.
+        """Extract CPE records from a CVE entry.
+        Handles both node‑based and direct cpeMatch structures.
+        Returns a list of dicts with the CVE ID and parsed CPE fields.
         """
         cve_id = cve_item.get("cve", {}).get("id")
         if not cve_id:
             return []
         cpes = []
-        # configurations is a LIST of configuration objects
         configurations = cve_item.get("cve", {}).get("configurations", [])
         for config in configurations:
+            # First, handle the standard nodes structure
             nodes = config.get("nodes", [])
             for node in nodes:
                 cpe_matches = node.get("cpeMatch", [])
                 for match in cpe_matches:
                     if match.get("vulnerable"):
-                        cpe_str = match.get("criteria")  # API uses "criteria" key
+                        cpe_str = match.get("criteria")
                         if not cpe_str:
                             continue
                         parsed = NVDExtractor.parse_cpe_string(cpe_str)
-                        if not parsed:
-                            continue
+                        if parsed:
+                            parsed["cve_id"] = cve_id
+                            cpes.append(parsed)
+            # Some CVE entries place cpeMatch directly under the config (no nodes)
+            direct_matches = config.get("cpeMatch", [])
+            for match in direct_matches:
+                if match.get("vulnerable"):
+                    cpe_str = match.get("criteria")
+                    if not cpe_str:
+                        continue
+                    parsed = NVDExtractor.parse_cpe_string(cpe_str)
+                    if parsed:
                         parsed["cve_id"] = cve_id
                         cpes.append(parsed)
         return cpes
