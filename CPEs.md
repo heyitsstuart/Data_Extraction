@@ -11,7 +11,7 @@ Implement robust extraction and parsing of **CPE (Common Platform Enumeration)**
 CPE data must be extracted **directly from the CVE JSON response**, specifically from:
 
 ```
-vulnerabilities → cve → configurations → nodes → cpeMatch
+cve → configurations → nodes → cpeMatch → criteria
 ```
 
 ### Key Rules:
@@ -19,7 +19,7 @@ vulnerabilities → cve → configurations → nodes → cpeMatch
 * Only process entries where:
 
   ```
-  "vulnerable": true
+  cve → configurations → nodes → cpeMatch → "vulnerable": true
   ```
 * A CVE may contain:
 
@@ -126,7 +126,7 @@ When parsing each component, apply the following transformations:
 
 ## 6. Output Data Structure
 
-Create a structured list (or table-ready format) where each record represents **one CPE linked to one CVE**.
+Create a structured list (or table-ready format) where each record represents **a CPE linked to a CVE**.
 
 Each record must contain:
 
@@ -153,7 +153,8 @@ Each record must contain:
 
   * Each CPE is stored as a separate record
   * All records retain the associated `cve_id`
-
+* For CVEs without CPE information:  
+Create a CPE record with "NULL" as a value of the different cpe fields from the cpe string - the cve_id can never be NULL.
 ---
 
 ## 8. Error Handling
@@ -161,7 +162,7 @@ Each record must contain:
 The extraction logic must:
 
 * Handle missing keys safely (use `.get()` or try/except)
-* Skip malformed CPE strings
+
 * Avoid pipeline crashes due to unexpected JSON structure
 
 ---
