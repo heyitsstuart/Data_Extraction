@@ -11,6 +11,44 @@ API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cve/
 API_KEY = os.getenv("NVD_API_KEY", "")
 
 
+import time
+import random
+
+def _request_with_retry(url, params, max_attempts=5):
+    """Make a GET request with retry logic for 429 and 5xx errors.
+    Implements exponential backoff with jitter and respects Retry-After header.
+    """
+    attempt = 0
+    backoff = 1
+    while attempt < max_attempts:
+        response = requests.get(url, params=params)
+        status = response.status_code
+        if status == 200:
+            return response.json()
+        # Retryable statuses
+        if status == 429:
+            # Use Retry-After if present
+            retry_after = response.headers.get('Retry-After')
+            if retry_after:
+                try:
+                    delay = int(retry_after)
+                except ValueError:
+                    delay = backoff
+            else:
+                delay = backoff
+        elif status in (500, 502, 503, 504):
+            delay = backoff
+        else:
+            # Non-retryable error
+            response.raise_for_status()
+        # Apply jitter
+        jitter = random.uniform(0.5, 1.5)
+        time.sleep(delay * jitter)
+        attempt += 1
+        backoff *= 2
+    # Exceeded retries
+    raise RuntimeError(f"Failed to fetch after {max_attempts} attempts, last status: {status}")
+
 def fetch_published_cves(last_run):
     """Fetch CVEs published since last_run (CLAUDE.md #4.1)"""
     params = {
@@ -35,6 +73,10 @@ def fetch_published_cves(last_run):
 
 
 def fetch_modified_cves(last_run):
+    """Fetch modified CVEs since last_run using retry logic"""
+    return _request_with_retry(API_URL, {
+        "lastModStartDate": last_run.isoformat()
+    }, max_attempts=5)
     """Fetch CVEs modified since last_run (CLAUDE.md #4.2)"""
     params = {
         "lastModStartDate": last_run.isoformat(),
