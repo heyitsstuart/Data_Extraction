@@ -1,8 +1,8 @@
 import pytest
-from ..extract.cve_api import fetch_cves
-from ..transform.merger import merge_cve_records
-from ..transform.cpe_extractor import extract_cpes
-from ..transform.normalizer import normalize_cpe_string
+from src.extract.cve_api import fetch_published_cves, fetch_modified_cves
+from src.transform.merger import merge_cve_records
+from src.transform.cpe_extractor import extract_cpes, is_vulnerable
+from src.transform.normalizer import normalize_cpe_string
 
 
 @pytest.fixture

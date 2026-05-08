@@ -1,7 +1,7 @@
 import os
 import json
 from datetime import datetime
-from .extract.cve_api import fetch_cves, get_cves_since
+from src.extract.cve_api import fetch_cves, get_cves_since
 from .transform.merger import merge_cve_records
 from .transform.cpe_extractor import extract_cpes, is_vulnerable
 from .transform.normalizer import normalize_cpe_string
@@ -61,12 +61,14 @@ def run_pipeline(use_hardcoded=False):
         ]
         cpe_data.extend(normalized_cpis)
 
-        cve_records.append({
-            "cve_id": cve["cve_id"],
-            "description": cve["description"],
-            "published": cve["published"],
-            "cpes": normalized_cpis,
-        })
+        cve_records.append(
+            {
+                "cve_id": cve["cve_id"],
+                "description": cve["description"],
+                "published": cve["published"],
+                "cpes": normalized_cpis,
+            }
+        )
 
     # Validate before writing
     _validate_output(cve_records, cpe_data)
