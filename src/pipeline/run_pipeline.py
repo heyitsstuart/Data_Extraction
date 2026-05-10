@@ -1,11 +1,11 @@
 import os
 import json
 from datetime import datetime
-from src.extract.cve_api import fetch_cves, get_cves_since
-from .transform.merger import merge_cve_records
-from .transform.cpe_extractor import extract_cpes, is_vulnerable
-from .transform.normalizer import normalize_cpe_string
-from .config.config import OUTPUT_DIR, LAST_RUN_FILE
+from ..extract.cve_api import fetch_published_cves, fetch_modified_cves
+from ..transform.merger import merge_cve_records
+from ..transform.cpe_extractor import extract_cpes, is_vulnerable
+from ..transform.normalizer import normalize_cpe_string
+from ..config.config import OUTPUT_DIR, LAST_RUN_FILE
 import jsonschema
 
 
@@ -45,8 +45,15 @@ def run_pipeline(use_hardcoded=False):
         cves = [_get_hardcoded_cve()]
     else:
         # Get latest CVEs
-        last_run = datetime.fromisoformat(open(LAST_RUN_FILE).read())
-        cves = get_cves_since(last_run)
+        # Read last run timestamp; if missing, start from epoch
+        try:
+            last_run = datetime.fromisoformat(open(LAST_RUN_FILE).read())
+        except Exception:
+            last_run = datetime.fromtimestamp(0)
+        # Combine published and modified CVEs
+        published_cves = fetch_published_cves(last_run)
+        modified_cves = fetch_modified_cves(last_run)
+        cves = published_cves + modified_cves
 
     # Merge datasets
     merged_data = merge_cve_records(cves)
@@ -81,7 +88,10 @@ def run_pipeline(use_hardcoded=False):
     with open(os.path.join(OUTPUT_DIR, "cpe_store.json"), "w") as f:
         json.dump(cpe_data, f, indent=2)
 
-    return cve_records, cpe_data
+    # Update last run timestamp
+        with open(LAST_RUN_FILE, "w") as f:
+            f.write(datetime.utcnow().isoformat())
+        return cve_records, cpe_data
 
 
 def _get_hardcoded_cve():
