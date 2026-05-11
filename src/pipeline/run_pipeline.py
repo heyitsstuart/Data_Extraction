@@ -64,8 +64,13 @@ def run_pipeline(use_hardcoded=False):
     for cve in merged_data:
         cpe_records = extract_cpes(cve)
         normalized_cpis = [
-            normalize_cpe_string(cpe, is_vulnerable=True) for cpe in cpe_records
+            normalize_cpe_string(cpe, is_vulnerable=True)
+            for cpe in cpe_records
+            if cpe is not None
         ]
+        # Add cve_id to each CPE for tracking
+        for cpe in normalized_cpis:
+            cpe["cve_id"] = cve["cve_id"]
         cpe_data.extend(normalized_cpis)
 
         cve_records.append(
@@ -135,6 +140,9 @@ def append_new_cve_to_stores(new_cve):
         "published": new_cve["published"],
         "cpes": normalized_cpes,
     })
+    # Add cve_id to each CPE for tracking
+    for cpe in normalized_cpes:
+        cpe["cve_id"] = new_cve["cve_id"]
     cpe_records.extend(normalized_cpes)
 
     # Write to temporary files
@@ -161,6 +169,106 @@ def append_new_cve_to_stores(new_cve):
         json.dump(checkpoint_data, f, indent=2)
 
     return cve_records, cpe_records
+
+def replace_modified_cve(new_cve):
+    """Replace an existing CVE if the new one has a newer timestamp."""
+    import os
+    import json
+    from datetime import datetime
+
+    # Ensure output directory exists
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+    # Paths to existing stores
+    cve_path = os.path.join(OUTPUT_DIR, "cve_store.json")
+    cpe_path = os.path.join(OUTPUT_DIR, "cpe_store.json")
+
+    # Load existing data
+    cve_records = []
+    cpe_records = []
+    if os.path.exists(cve_path):
+        with open(cve_path) as f:
+            cve_records = json.load(f)
+    if os.path.exists(cpe_path):
+        with open(cpe_path) as f:
+            cpe_records = json.load(f)
+
+    # Find existing CVE with same ID
+    existing_index = None
+    for i, cve in enumerate(cve_records):
+        if cve["cve_id"] == new_cve["cve_id"]:
+            existing_index = i
+            break
+
+    # If not found, treat as new CVE (should use append function instead)
+    if existing_index is None:
+        return append_new_cve_to_stores(new_cve)
+
+    # Get existing CVE
+    existing_cve = cve_records[existing_index]
+
+    # Determine timestamps for comparison
+    # Use last_modified if available, else published
+    def get_timestamp(cve_dict):
+        return cve_dict.get("last_modified") or cve_dict.get("published")
+
+    existing_time = get_timestamp(existing_cve)
+    new_time = get_timestamp(new_cve)
+
+    # Only replace if new timestamp is newer
+    if existing_time and new_time and new_time <= existing_time:
+        # No replacement needed
+        return cve_records, cpe_records
+
+    # Extract and normalize CPEs from the new CVE
+    cpe_items = extract_cpes(new_cve)
+    normalized_cpes = [
+        normalize_cpe_string(cpe, is_vulnerable=True)
+        for cpe in cpe_items
+        if cpe is not None
+    ]
+
+    # Replace the CVE record
+    cve_records[existing_index] = {
+        "cve_id": new_cve["cve_id"],
+        "description": new_cve["description"],
+        "published": new_cve["published"],
+        "cpes": normalized_cpes,
+    }
+
+    # Remove all existing CPEs for this CVE
+    cpe_records = [cpe for cpe in cpe_records if cpe.get("cve_id") != new_cve["cve_id"]]
+
+    # Add new CPEs (we need to associate them with the CVE ID)
+    # Since our CPE store doesn't currently store CVE ID, we'll just add the normalized CPEs
+    # In a real implementation, CPEs would have a cve_id field
+    cpe_records.extend(normalized_cpes)
+
+    # Write to temporary files
+    temp_cve_path = os.path.join(OUTPUT_DIR, "cve_store.tmp")
+    temp_cpe_path = os.path.join(OUTPUT_DIR, "cpe_store.tmp")
+
+    with open(temp_cve_path, "w") as f:
+        json.dump(cve_records, f, indent=2)
+    with open(temp_cpe_path, "w") as f:
+        json.dump(cpe_records, f, indent=2)
+
+    # Atomically replace original files
+    os.replace(temp_cve_path, cve_path)
+    os.replace(temp_cpe_path, cpe_path)
+
+    # Update checkpoint
+    checkpoint_path = os.path.join(OUTPUT_DIR, "checkpoint.json")
+    checkpoint_data = {
+        "lastUpdatedAt": datetime.utcnow().isoformat(),
+        "totalCVEs": len(cve_records),
+        "totalCPEs": len(cpe_records)
+    }
+    with open(checkpoint_path, "w") as f:
+        json.dump(checkpoint_data, f, indent=2)
+
+    return cve_records, cpe_records
+
 
 def _get_hardcoded_cve():
     """Return a hardcoded CVE with vulnerable CPE for testing"""
