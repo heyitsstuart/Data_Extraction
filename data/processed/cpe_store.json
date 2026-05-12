@@ -1,0 +1,14 @@
+[
+  {
+    "part": "APPLICATION",
+    "vendor": "example",
+    "product": "service",
+    "version": "1.0.0",
+    "update": "NA",
+    "edition": "NA",
+    "target_software": "NA",
+    "target_hardware": "NA",
+    "vulnerable": true,
+    "cve_id": "CVE-2024-0001"
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "cve_id": "CVE-2024-0001",
+    "description": "Incremental test CVE",
+    "published": "2024-01-01T00:00:00Z",
+    "cpes": [
+      {
+        "part": "APPLICATION",
+        "vendor": "example",
+        "product": "service",
+        "version": "1.0.0",
+        "update": "NA",
+        "edition": "NA",
+        "target_software": "NA",
+        "target_hardware": "NA",
+        "vulnerable": true,
+        "cve_id": "CVE-2024-0001"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-1234",
+    "description": "Initial test CVE",
+    "published": "2023-01-01T00:00:00Z",
+    "cpes": []
+  }
+]
