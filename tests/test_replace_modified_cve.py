@@ -39,7 +39,7 @@ def initial_cve_store(temp_data_dir):
     with open(os.path.join(temp_data_dir, "cve_store.json"), "w") as f:
         json.dump([initial_cve], f, indent=2)
 
-    return initial_cve
+    return [initial_cve]
 
 
 @pytest.fixture
