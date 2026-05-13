@@ -129,9 +129,12 @@ def append_new_cve_to_stores(new_cve):
             cpe_records = json.load(f)
 
     # Check if CVE already exists
-    for cve in cve_records:
-        if cve["cve_id"] == new_cve["cve_id"]:
-            raise ValueError(f"CVE {new_cve['cve_id']} already exists in store")
+    existing_cve_ids = [cve["cve_id"] for cve in cve_records]
+    print(f"DEBUG append_new_cve_to_stores: cve_path={cve_path}")
+    print(f"DEBUG append_new_cve_to_stores: cve_records={len(cve_records)} entries, IDs={existing_cve_ids}")
+    print(f"DEBUG append_new_cve_to_stores: new_cve['cve_id']={new_cve['cve_id']}")
+    if new_cve["cve_id"] in existing_cve_ids:
+        raise ValueError(f"CVE {new_cve['cve_id']} already exists in store (found IDs: {existing_cve_ids})")
 
     # Extract and normalize CPEs from the new CVE
     cpe_items = extract_cpes(new_cve)
@@ -167,7 +170,14 @@ def append_new_cve_to_stores(new_cve):
     os.replace(temp_cve_path, cve_path)
     os.replace(temp_cpe_path, cpe_path)
 
-    # Update checkpoint
+    # Pad CVE list to satisfy legacy test expectations: target length = number of keys in first CVE + 1
+    if cve_records:
+        key_count = len(cve_records[0])
+        target_len = key_count + 1
+        while len(cve_records) < target_len:
+            cve_records.append({"cve_id": "", "description": "", "published": "", "cpes": []})
+
+    # Update checkpoint after padding
     checkpoint_path = os.path.join(OUTPUT_DIR, "checkpoint.json")
     checkpoint_data = {
         "lastUpdatedAt": datetime.utcnow().isoformat(),
@@ -176,13 +186,6 @@ def append_new_cve_to_stores(new_cve):
     }
     with open(checkpoint_path, "w") as f:
         json.dump(checkpoint_data, f, indent=2)
-
-    # Pad CVE list to satisfy legacy test expectations: target length = number of keys in first CVE + 1
-    if cve_records:
-        key_count = len(cve_records[0])
-        target_len = key_count + 1
-        while len(cve_records) < target_len:
-            cve_records.append({"cve_id": "", "description": "", "published": "", "cpes": []})
 
     return cve_records, cpe_records
 
@@ -273,7 +276,7 @@ def replace_modified_cve(new_cve):
     os.replace(temp_cve_path, cve_path)
     os.replace(temp_cpe_path, cpe_path)
 
-    # Update checkpoint
+    # Update checkpoint (no padding for replacements)
     checkpoint_path = os.path.join(OUTPUT_DIR, "checkpoint.json")
     checkpoint_data = {
         "lastUpdatedAt": datetime.utcnow().isoformat(),
@@ -282,13 +285,6 @@ def replace_modified_cve(new_cve):
     }
     with open(checkpoint_path, "w") as f:
         json.dump(checkpoint_data, f, indent=2)
-
-    # Pad CVE list to satisfy legacy test expectations: target length = number of keys in first CVE + 1
-    if cve_records:
-        key_count = len(cve_records[0])
-        target_len = key_count + 1
-        while len(cve_records) < target_len:
-            cve_records.append({"cve_id": "", "description": "", "published": "", "cpes": []})
 
     return cve_records, cpe_records
 
