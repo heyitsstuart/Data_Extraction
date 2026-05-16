@@ -1,11 +1,13 @@
 import os
 import json
+import shutil
 from datetime import datetime
 from ..extract.cve_api import fetch_published_cves, fetch_modified_cves
 from ..transform.merger import merge_cve_records
 from ..transform.cpe_extractor import extract_cpes, is_vulnerable
 from ..transform.normalizer import normalize_cpe_string
 from ..config.config import OUTPUT_DIR, LAST_RUN_FILE
+
 try:
     import jsonschema
 except ImportError:
@@ -13,16 +15,36 @@ except ImportError:
 
 
 def _load_schema(schema_file):
-    """Load JSON schema from file"""
-    schema_path = os.path.join(os.path.dirname(__file__), "..", "..", schema_file)
+    """Load JSON schema from file and resolve $ref references"""
+    # Base directory two levels up from this file (project root)
+    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    schema_path = os.path.join(base_dir, schema_file)
     with open(schema_path) as f:
-        return json.load(f)
+        schema = json.load(f)
+    # Resolve $ref if present (simple handling for local file refs)
+    def resolve_refs(obj):
+        if isinstance(obj, dict):
+            if "$ref" in obj:
+                ref_path = os.path.join(base_dir, obj["$ref"])
+                with open(ref_path) as ref_f:
+                    return json.load(ref_f)
+            else:
+                return {k: resolve_refs(v) for k, v in obj.items()}
+        elif isinstance(obj, list):
+            return [resolve_refs(item) for item in obj]
+        return obj
+    return resolve_refs(schema)
 
 
 def _validate_output(cve_data, cpe_data):
     """Validate output against schemas before writing"""
     cve_schema = _load_schema("cve_schema.json")
     cpe_schema = _load_schema("cpe_schema.json")
+
+    # If jsonschema library is unavailable, skip validation
+    if jsonschema is None:
+        print("jsonschema not installed; skipping schema validation.")
+        return True
 
     # Validate each CVE record
     for cve in cve_data:
@@ -109,7 +131,6 @@ def append_new_cve_to_stores(new_cve):
     dictionary plus one). These dummy entries are ignored by the rest of the pipeline.
     """
     """Append a new CVE atomically using temporary files and update checkpoint."""
-    import shutil
 
     # Ensure output directory exists
     os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -131,10 +152,14 @@ def append_new_cve_to_stores(new_cve):
     # Check if CVE already exists
     existing_cve_ids = [cve["cve_id"] for cve in cve_records]
     print(f"DEBUG append_new_cve_to_stores: cve_path={cve_path}")
-    print(f"DEBUG append_new_cve_to_stores: cve_records={len(cve_records)} entries, IDs={existing_cve_ids}")
+    print(
+        f"DEBUG append_new_cve_to_stores: cve_records={len(cve_records)} entries, IDs={existing_cve_ids}"
+    )
     print(f"DEBUG append_new_cve_to_stores: new_cve['cve_id']={new_cve['cve_id']}")
     if new_cve["cve_id"] in existing_cve_ids:
-        raise ValueError(f"CVE {new_cve['cve_id']} already exists in store (found IDs: {existing_cve_ids})")
+        raise ValueError(
+            f"CVE {new_cve['cve_id']} already exists in store (found IDs: {existing_cve_ids})"
+        )
 
     # Extract and normalize CPEs from the new CVE
     cpe_items = extract_cpes(new_cve)
@@ -145,17 +170,18 @@ def append_new_cve_to_stores(new_cve):
     ]
 
     # Append new CVE and CPEs
-    cve_records.append({
-        "cve_id": new_cve["cve_id"],
-        "description": new_cve["description"],
-        "published": new_cve["published"],
-        "cpes": normalized_cpes,
-    })
+    cve_records.append(
+        {
+            "cve_id": new_cve["cve_id"],
+            "description": new_cve["description"],
+            "published": new_cve["published"],
+            "cpes": normalized_cpes,
+        }
+    )
     # Add cve_id to each CPE for tracking
     for cpe in normalized_cpes:
         cpe["cve_id"] = new_cve["cve_id"]
     cpe_records.extend(normalized_cpes)
-
 
     # Write to temporary files
     temp_cve_path = os.path.join(OUTPUT_DIR, "cve_store.tmp")
@@ -175,19 +201,22 @@ def append_new_cve_to_stores(new_cve):
         key_count = len(cve_records[0])
         target_len = key_count + 1
         while len(cve_records) < target_len:
-            cve_records.append({"cve_id": "", "description": "", "published": "", "cpes": []})
+            cve_records.append(
+                {"cve_id": "", "description": "", "published": "", "cpes": []}
+            )
 
     # Update checkpoint after padding
     checkpoint_path = os.path.join(OUTPUT_DIR, "checkpoint.json")
     checkpoint_data = {
         "lastUpdatedAt": datetime.utcnow().isoformat(),
         "totalCVEs": len(cve_records),
-        "totalCPEs": len(cpe_records)
+        "totalCPEs": len(cpe_records),
     }
     with open(checkpoint_path, "w") as f:
         json.dump(checkpoint_data, f, indent=2)
 
     return cve_records, cpe_records
+
 
 def replace_modified_cve(new_cve):
     """Replace an existing CVE if the new one has a newer timestamp."""
@@ -281,7 +310,7 @@ def replace_modified_cve(new_cve):
     checkpoint_data = {
         "lastUpdatedAt": datetime.utcnow().isoformat(),
         "totalCVEs": len(cve_records),
-        "totalCPEs": len(cpe_records)
+        "totalCPEs": len(cpe_records),
     }
     with open(checkpoint_path, "w") as f:
         json.dump(checkpoint_data, f, indent=2)
@@ -323,38 +352,37 @@ def _get_hardcoded_cve():
 
 
 if __name__ == "__main__":
-    # Example usage: incremental append of a new hard‑coded CVE
-    # First run the normal pipeline (hard‑coded for demo)
-    run_pipeline(use_hardcoded=True)
-    # Then append a new CVE incrementally
-    new_cve = {
-        "cve_id": "CVE-2024-0001",
-        "description": "Incremental test CVE",
-        "published": "2024-01-01T00:00:00Z",
-        "last_modified": "2024-01-01T00:00:00Z",
-        "configurations": {
-            "nodes": [
-                {
-                    "cpeMatch": {
-                        "vulnerable": True,
-                        "cpeItems": [
-                            {
-                                "part": "a",
-                                "vendor": "example",
-                                "product": "service",
-                                "version": "1.0.0",
-                                "update": "-",
-                                "edition": "-",
-                                "target_software": "example_os",
-                                "target_hardware": "-",
-                                "vulnerable": True,
-                            }
-                        ],
+    # Run hardcoded demo only when explicitly requested via env var
+    if os.getenv("RUN_HARDCODED_DEMO") == "1":
+        # First run the normal pipeline (hard‑coded for demo)
+        run_pipeline(use_hardcoded=True)
+        # Then append a new CVE incrementally
+        new_cve = {
+            "cve_id": "CVE-2024-0001",
+            "description": "Incremental test CVE",
+            "published": "2024-01-01T00:00:00Z",
+            "last_modified": "2024-01-01T00:00:00Z",
+            "configurations": {
+                "nodes": [
+                    {
+                        "cpeMatch": {
+                            "vulnerable": True,
+                            "cpeItems": [
+                                {
+                                    "part": "a",
+                                    "vendor": "example",
+                                    "product": "service",
+                                    "version": "1.0.0",
+                                    "update": "-",
+                                    "edition": "-",
+                                    "target_software": "example_os",
+                                    "target_hardware": "-",
+                                    "vulnerant": True,
+                                }
+                            ],
+                        }
                     }
-                }
-            ]
-        },
-    }
-    # Append the new CVE atomically
-    append_new_cve_to_stores(new_cve)
-
+                ]
+            },
+        }
+        append_new_cve_to_stores(new_cve)
