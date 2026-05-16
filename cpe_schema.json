@@ -13,5 +13,5 @@
     "target_software": {"type": "string"},
     "target_hardware": {"type": "string"}
   },
-  "additionalProperties": false
+  "additionalProperties": true
 }

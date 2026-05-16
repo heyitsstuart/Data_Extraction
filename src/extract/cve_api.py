@@ -4,15 +4,15 @@ import requests
 # from datetime import datetime
 import dotenv
 
+import time
+import random
+
 # Load environment variables
 dotenv.load_dotenv()
 
 API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cve/2.0")
 API_KEY = os.getenv("NVD_API_KEY", "")
 
-
-import time
-import random
 
 def _request_with_retry(url, params, max_attempts=5):
     """Make a GET request with retry logic for 429 and 5xx errors.
@@ -28,7 +28,7 @@ def _request_with_retry(url, params, max_attempts=5):
         # Retryable statuses
         if status == 429:
             # Use Retry-After if present
-            retry_after = response.headers.get('Retry-After')
+            retry_after = response.headers.get("Retry-After")
             if retry_after:
                 try:
                     delay = int(retry_after)
@@ -47,7 +47,10 @@ def _request_with_retry(url, params, max_attempts=5):
         attempt += 1
         backoff *= 2
     # Exceeded retries
-    raise RuntimeError(f"Failed to fetch after {max_attempts} attempts, last status: {status}")
+    raise RuntimeError(
+        f"Failed to fetch after {max_attempts} attempts, last status: {status}"
+    )
+
 
 def fetch_published_cves(last_run):
     """Fetch CVEs published since last_run (CLAUDE.md #4.1)"""
@@ -61,7 +64,7 @@ def fetch_published_cves(last_run):
 
     cves = []
     while True:
-        response = requests.get(API_URL, params=params).json()
+        response = _request_with_retry(API_URL, params)
         cves.extend(response.get("vulnerabilities", []) or [])
 
         total = response.get("totalResults", 0)
@@ -73,11 +76,7 @@ def fetch_published_cves(last_run):
 
 
 def fetch_modified_cves(last_run):
-    """Fetch modified CVEs since last_run using retry logic"""
-    return _request_with_retry(API_URL, {
-        "lastModStartDate": last_run.isoformat()
-    }, max_attempts=5)
-    """Fetch CVEs modified since last_run (CLAUDE.md #4.2)"""
+    """Fetch modified CVEs since last_run (CLAUDE.md #4.2)"""
     params = {
         "lastModStartDate": last_run.isoformat(),
         "resultsPerPage": 50,
@@ -88,7 +87,7 @@ def fetch_modified_cves(last_run):
 
     cves = []
     while True:
-        response = requests.get(API_URL, params=params).json()
+        response = _request_with_retry(API_URL, params)
         cves.extend(response.get("vulnerabilities", []) or [])
 
         total = response.get("totalResults", 0)
