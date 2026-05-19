@@ -1,0 +1,30 @@
+i. Request all CVE records modified between the start and end datetimes:
+If filtering by the last modified date, both lastModStartDate and lastModEndDate are required. 
+The maximum allowable range when using any date range parameters is 120 consecutive days. 
+Values must be entered in the extended ISO-8601 date/time format:
+[YYYY][“-”][MM][“-”][DD][“T”][HH][“:”][MM][“:”][SS][Z]
+The "T" is a literal to separate the date from the time. The Z indicates an optional offset-from-UTC. 
+Please note, if a positive Z value is used (such as +01:00 for Central European Time) then the "+" should be encoded in the request as "%2B". The user agent may handle this encoding automatically.
+
+https://services.nvd.nist.gov/rest/json/cves/2.0/?lastModStartDate=2021-08-04T13:00:00.000%2B01:00&lastModEndDate=2021-10-22T13:36:00.000%2B01:00
+
+
+
+ii. Request all CVE published between the start and end datetimes:
+If filtering by the published date, both pubStartDate and pubEndDate are required. 
+The maximum allowable range when using any date range parameters is 120 consecutive days.
+Values must be entered in the extended ISO-8601 date/time format:
+[YYYY][“-”][MM][“-”][DD][“T”][HH][“:”][MM][“:”][SS][Z]
+The "T" is a literal to separate the date from the time. The Z indicates an optional offset-from-UTC. 
+Please note, if a positive Z value is used (such as +01:00 for Central European Time) then the "+" should be encoded in the request as "%2B". 
+The user agent may handle this encoding automatically.
+
+https://services.nvd.nist.gov/rest/json/cves/2.0/?pubStartDate=2020-01-01T00:00:00.000-05:00&pubEndDate=2020-01-14T23:59:59.999-05:00
+
+
+
+iii. Request all CVE published between the start and end dates, defaulting to GMT:
+https://services.nvd.nist.gov/rest/json/cves/2.0/?pubStartDate=2021-08-04T00:00:00.000&pubEndDate=2021-10-22T00:00:00.000
+
+Note:
+API keys are passed via the request header.

@@ -47,7 +47,7 @@ NVD API
 Use:
 
 ```
-pubStartDate → current_time
+last run date of the pipeline → most recent pubStartDate
 ```
 
 ### 4.2 Fetch Recently Modified CVEs
@@ -55,7 +55,7 @@ pubStartDate → current_time
 Use:
 
 ```
-lastModStartDate → current_time
+last run date of the pipeline → most recent lastModStartDate
 ```
 
 ### 4.3 Incremental Processing

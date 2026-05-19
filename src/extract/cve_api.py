@@ -6,22 +6,23 @@ import dotenv
 
 import time
 import random
+from datetime import datetime
 
 # Load environment variables
 dotenv.load_dotenv()
 
-API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cve/2.0")
+API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0/")
 API_KEY = os.getenv("NVD_API_KEY", "")
 
 
-def _request_with_retry(url, params, max_attempts=5):
+def _request_with_retry(url, params, headers=None, max_attempts=5):
     """Make a GET request with retry logic for 429 and 5xx errors.
     Implements exponential backoff with jitter and respects Retry-After header.
     """
     attempt = 0
     backoff = 1
     while attempt < max_attempts:
-        response = requests.get(url, params=params)
+        response = requests.get(url, params=params, headers=headers)
         status = response.status_code
         if status == 200:
             return response.json()
@@ -53,18 +54,19 @@ def _request_with_retry(url, params, max_attempts=5):
 
 
 def fetch_published_cves(last_run):
-    """Fetch CVEs published since last_run (CLAUDE.md #4.1)"""
+    """Fetch CVEs published between last_run and now."""
     params = {
         "pubStartDate": last_run.isoformat(),
+        "pubEndDate": datetime.utcnow().isoformat(),
         "resultsPerPage": 50,
         "startIndex": 0,
     }
-    if API_KEY:
-        params["apiKey"] = API_KEY
 
     cves = []
     while True:
-        response = _request_with_retry(API_URL, params)
+        response = _request_with_retry(
+            API_URL, params, headers={"apiKey": API_KEY} if API_KEY else None
+        )
         cves.extend(response.get("vulnerabilities", []) or [])
 
         total = response.get("totalResults", 0)
@@ -79,15 +81,16 @@ def fetch_modified_cves(last_run):
     """Fetch modified CVEs since last_run (CLAUDE.md #4.2)"""
     params = {
         "lastModStartDate": last_run.isoformat(),
+        "lastModEndDate": datetime.utcnow().isoformat(),
         "resultsPerPage": 50,
         "startIndex": 0,
     }
-    if API_KEY:
-        params["apiKey"] = API_KEY
 
     cves = []
     while True:
-        response = _request_with_retry(API_URL, params)
+        response = _request_with_retry(
+            API_URL, params, headers={"apiKey": API_KEY} if API_KEY else None
+        )
         cves.extend(response.get("vulnerabilities", []) or [])
 
         total = response.get("totalResults", 0)
@@ -129,13 +132,13 @@ def extract_cpes(cve):
 
 
 def is_vulnerable(cpe):
-    """Check if CPE is vulnerable (CLAUDE.md #6)"""
+    """Check if CPE is vulnerable"""
     return cpe.get("vulnerable", False)
 
 
 # src/transform/normalizer.py
 def normalize_cpe_string(cpe):
-    """Normalize CPE string according to CLAUDE.md #9-#10"""
+    """Normalize CPE string"""
     try:
         parts = cpe.split(":")
         normalized = {
