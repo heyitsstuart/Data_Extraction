@@ -21,6 +21,7 @@ def _load_schema(schema_file):
     schema_path = os.path.join(base_dir, schema_file)
     with open(schema_path) as f:
         schema = json.load(f)
+
     # Resolve $ref if present (simple handling for local file refs)
     def resolve_refs(obj):
         if isinstance(obj, dict):
@@ -33,6 +34,7 @@ def _load_schema(schema_file):
         elif isinstance(obj, list):
             return [resolve_refs(item) for item in obj]
         return obj
+
     return resolve_refs(schema)
 
 
@@ -352,37 +354,4 @@ def _get_hardcoded_cve():
 
 
 if __name__ == "__main__":
-    # Run hardcoded demo only when explicitly requested via env var
-    if os.getenv("RUN_HARDCODED_DEMO") == "1":
-        # First run the normal pipeline (hard‑coded for demo)
-        run_pipeline(use_hardcoded=True)
-        # Then append a new CVE incrementally
-        new_cve = {
-            "cve_id": "CVE-2024-0001",
-            "description": "Incremental test CVE",
-            "published": "2024-01-01T00:00:00Z",
-            "last_modified": "2024-01-01T00:00:00Z",
-            "configurations": {
-                "nodes": [
-                    {
-                        "cpeMatch": {
-                            "vulnerable": True,
-                            "cpeItems": [
-                                {
-                                    "part": "a",
-                                    "vendor": "example",
-                                    "product": "service",
-                                    "version": "1.0.0",
-                                    "update": "-",
-                                    "edition": "-",
-                                    "target_software": "example_os",
-                                    "target_hardware": "-",
-                                    "vulnerant": True,
-                                }
-                            ],
-                        }
-                    }
-                ]
-            },
-        }
-        append_new_cve_to_stores(new_cve)
+    run_pipeline()
