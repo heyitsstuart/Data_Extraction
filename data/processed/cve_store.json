@@ -1,0 +1,2335 @@
+[
+  {
+    "cve_id": "CVE-2026-40165",
+    "description": "authentik is an open-source identity provider. Versions 2025.12.4 and prior, and versions 2026.2.0-rc1 through 2026.2.2 were vulnerable to Authentication Bypass through SAML NameID XML Comment Injection. Due to how authentik extracted the NameID value from a SAML assertion, it was possible for an attacker to trick authentik into only seeing a part of the NameID value, potentially allowing an attacker to gain access to other accounts. This issue could be exploited on an authentik instance with a SAML Source, where the attacker had an account on the SAML Source and the ability to modify their NameID value (commonly username or E-mail), and XML Signing was enabled. The attacker could modify the SAML assertion given to authentik by injecting a comment within the NameID value, which effectively truncated the NameID value to the snippet before the comment, and gave the attacker access to any user account. This issue has been fixed in versions 2025.12.5 and 2026.2.3.",
+    "published": "2026-05-21T00:16:28.290",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-9149",
+    "description": "A flaw was found in libsolv. This heap buffer overflow vulnerability occurs when a victim processes a specially crafted `.solv` file containing negative size values in the `repo_add_solv` function. This leads to an undersized memory allocation and a subsequent out-of-bounds write. An attacker could exploit this to cause a denial of service (DoS).",
+    "published": "2026-05-21T00:16:35.630",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-1881",
+    "description": "The Broadstreet plugin for WordPress is vulnerable to Insecure Direct Object Reference in all versions up to, and including, 1.52.2 via the get_sponsored_meta AJAX action due to missing validation on a user controlled key. This makes it possible for authenticated attackers, with Subscriber-level access and above, to disclose any private post metadata.",
+    "published": "2026-05-21T02:16:32.437",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-48172",
+    "description": "LiteSpeed User-End cPanel Plugin before 2.4.5 allows privilege escalation (possibly to root), as exploited in the wild in May 2026. LiteSpeed WHM Plugin (the parent plugin) is unaffected. Detection is best done via a command line of grep -rE \"cpanel_jsonapi_func=redisAble\" /var/cpanel/logs /usr/local/cpanel/logs/ 2>/dev/null in Bash. If you get no output, you have not been hit with exploitation of the vulnerability. If there is output, we recommend you examine the IP addresses in the list, determine if they are valid IP addresses, and if not, block them. To determine damage done, examine the system logs for use by the detected IP addresses. The issue is related to mishandling of Redis enable/disable features.",
+    "published": "2026-05-21T02:16:33.760",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-9152",
+    "description": "A missing authentication vulnerability exists in the Altium 365 SearchService. A legacy SOAP endpoint exposes search index operations without requiring authentication, session tokens, or any form of identity verification. An unauthenticated network attacker who can reference a target workspace's identifier can interact with that workspace's search index, crossing tenant boundaries.\n\n\n\n\nSuccessful exploitation allows reading a workspace's indexed contents (such as component data, project and folder names, and user metadata) and injecting, modifying, or deleting search index entries. These operations affect the search index only, not the underlying vault data, but they can disclose sensitive workspace information and compromise the integrity and availability of search results. Altium 365 cloud deployments are affected; on-premise Altium Enterprise Server is not affected.",
+    "published": "2026-05-21T02:16:33.943",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-4811",
+    "description": "The WPB Floating Menu & Categories for WordPress \u2013 Sticky Side Menu with Icons plugin for WordPress is vulnerable to Stored Cross-Site Scripting via the 'Icon CSS Class' category field in all versions up to, and including, 1.0.8 due to insufficient input sanitization and output escaping. This makes it possible for authenticated attackers, with Editor-level access and above, to inject arbitrary web scripts in pages that will execute whenever a user accesses an injected page.",
+    "published": "2026-05-21T04:16:31.133",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-1543",
+    "description": "The Avada (Fusion) Builder plugin for WordPress is vulnerable to Stored Cross-Site Scripting via multiple shortcodes in all versions up to, and including, 3.15.2 due to insufficient input sanitization and output escaping. This makes it possible for authenticated attackers, with Subscriber-level access and above, to inject arbitrary web scripts in pages that will execute whenever a user (typically an administrator) accesses a page displaying dynamic user data (such as via the Dynamic Data feature pulling user biographical information).",
+    "published": "2026-05-21T05:16:22.257",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-2734",
+    "description": "In mlflow/mlflow versions up to 3.9.0, the `SearchModelVersions` REST API endpoint and the `mlflowSearchModelVersions` GraphQL query lack proper per-model authorization checks when basic authentication is enabled. This allows any authenticated user to enumerate all model versions across all registered models, regardless of their permission level. The issue arises due to the absence of `SearchModelVersions` in the `BEFORE_REQUEST_VALIDATORS` and `AFTER_REQUEST_HANDLERS` for the REST API, and its omission from `GraphQLAuthorizationMiddleware.PROTECTED_FIELDS` for GraphQL. This vulnerability can expose sensitive information such as model names, version descriptions, source URIs, tags, and other metadata, potentially revealing proprietary or confidential details in multi-tenant environments. The issue is resolved in version 3.10.0.",
+    "published": "2026-05-21T05:16:22.723",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-6279",
+    "description": "The Avada Builder (fusion-builder) plugin for WordPress is vulnerable to Unauthenticated Remote Code Execution via PHP Function Injection in versions up to and including 3.15.2. This is due to the `wp_conditional_tags` case in `Fusion_Builder_Conditional_Render_Helper::get_value()` passing attacker-controlled values from a base64-decoded JSON blob directly to `call_user_func()` without any allowlist validation. This is exploitable by unauthenticated attackers through the `fusion_get_widget_markup` AJAX endpoint, which is registered for non-privileged (unauthenticated) users via `wp_ajax_nopriv_fusion_get_widget_markup`. The endpoint is protected only by a nonce (`fusion_load_nonce`), but this nonce is generated for user ID 0 and is deterministically exposed in the JavaScript output of any public-facing page containing a Post Cards (`[fusion_post_cards]`) or Table of Contents (`[fusion_table_of_contents]`) element. This makes it possible for unauthenticated attackers to execute arbitrary code on affected sites.",
+    "published": "2026-05-21T05:16:23.770",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44047",
+    "description": "An SQL injection vulnerability in the MySQL CNID backend in Netatalk 3.1.0 through 4.4.2 allows a remote authenticated attacker to obtain unauthorized access to data, modify data, or cause a denial of service.",
+    "published": "2026-05-21T08:16:20.173",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44048",
+    "description": "A stack-based buffer overflow via UCS-2 type confusion in convert_charset() in Netatalk 2.0.4 through 4.4.2 allows a remote authenticated attacker to execute arbitrary code or cause a denial of service.",
+    "published": "2026-05-21T08:16:20.360",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44049",
+    "description": "An out-of-bounds write due to improper null termination in convert_charset() in Netatalk 2.0.4 through 4.4.2 allows a remote authenticated attacker to execute arbitrary code or cause a denial of service via crafted character data.",
+    "published": "2026-05-21T08:16:20.473",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44050",
+    "description": "A heap-based buffer overflow in the CNID daemon comm_rcv() function in Netatalk 2.0.0 through 4.4.2 allows a remote authenticated attacker to execute arbitrary code with escalated privileges or cause a denial of service.",
+    "published": "2026-05-21T08:16:20.580",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44051",
+    "description": "An improper link resolution vulnerability in Netatalk 3.0.2 through 4.4.2 allows a remote authenticated attacker to read arbitrary files or overwrite arbitrary files via attacker-controlled symlink creation.",
+    "published": "2026-05-21T08:16:20.690",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44052",
+    "description": "Netatalk 2.1.0 through 4.4.2 inserts LDAP simple-bind passwords into log output in cleartext, which allows an attacker with access to the log files to obtain LDAP credentials.",
+    "published": "2026-05-21T08:16:20.800",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44053",
+    "description": "Netatalk 1.5.0 through 4.2.2 uses a broken cryptographic algorithm in the DHCAST128 UAM, which allows a remote attacker to obtain authentication credentials or impersonate a user via cryptanalytic attack.",
+    "published": "2026-05-21T08:16:20.910",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44054",
+    "description": "Netatalk 2.0.0 through 4.4.2 generates AFP session tokens derived from predictable process IDs, which allows a remote authenticated attacker to cause a denial of service by exploiting the reconnect mechanism.",
+    "published": "2026-05-21T08:16:21.017",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44055",
+    "description": "A logic error involving bitwise OR operations in Netatalk 3.1.4 through 4.4.2 allows a remote authenticated attacker to inject OS commands and execute arbitrary code.",
+    "published": "2026-05-21T08:16:21.137",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44056",
+    "description": "A stack-based buffer overflow in desktop.c in Netatalk 1.3 through 4.2.2 allows a remote authenticated attacker to cause a denial of service, obtain limited information, or modify limited data.",
+    "published": "2026-05-21T08:16:21.247",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44058",
+    "description": "An authentication bypass vulnerability in Netatalk 2.2.2 through 4.4.2 allows a remote privileged user to authenticate as an arbitrary user via the admin auth user mechanism.",
+    "published": "2026-05-21T08:16:21.353",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44059",
+    "description": "A race condition in the privilege toggle mechanism in Netatalk 2.2.5 through 4.4.2 allows a local attacker to obtain limited information, modify limited data, or cause a minor service disruption.",
+    "published": "2026-05-21T08:16:21.467",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44060",
+    "description": "An integer underflow in dsi_writeinit() in Netatalk 1.5.0 through 4.4.2 allows a remote unauthenticated attacker to cause a denial of service via a crafted DSI write request.",
+    "published": "2026-05-21T08:16:21.577",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44061",
+    "description": "Netatalk 1.5.0 through 4.4.2 uses DES-ECB for authentication with a timing side channel, which allows a remote attacker to recover authentication credentials via timing analysis.",
+    "published": "2026-05-21T08:16:21.687",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44062",
+    "description": "A missing output length bounds check in pull_charset_flags() in Netatalk 2.0.4 through 4.4.2 allows a remote authenticated attacker to execute arbitrary code or cause a denial of service via crafted character set data.",
+    "published": "2026-05-21T08:16:21.797",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44063",
+    "description": "An LDAP injection vulnerability in Netatalk 2.1.0 through 4.4.2 allows a remote authenticated attacker to manipulate LDAP queries and obtain limited information or modify LDAP entries via crafted filter input.",
+    "published": "2026-05-21T08:16:21.907",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44064",
+    "description": "An out-of-bounds read in ASP session ID handling in Netatalk 1.3 through 4.4.2 allows an adjacent network attacker to obtain limited information or cause a denial of service via a crafted ASP request.",
+    "published": "2026-05-21T08:16:22.020",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44065",
+    "description": "An off-by-two error in lp_write() in papd in Netatalk 2.0.0 through 4.4.2 allows an adjacent network attacker to modify limited data or cause a minor service disruption via crafted print data.",
+    "published": "2026-05-21T08:16:22.143",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44066",
+    "description": "Multiple heap out-of-bounds reads in the Spotlight RPC unmarshalling code in Netatalk 3.1.0 through 4.4.2 allow a remote authenticated attacker to obtain sensitive information or cause a minor service disruption.",
+    "published": "2026-05-21T08:16:22.253",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44067",
+    "description": "A heap over-read in extended attribute (EA) header parsing in Netatalk 2.1.0 through 4.4.2 allows a remote authenticated attacker to obtain limited information or cause a minor service disruption via crafted EA data.",
+    "published": "2026-05-21T08:16:22.363",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44068",
+    "description": "Incomplete sanitization of extended attribute (EA) path components in Netatalk 2.1.0 through 4.4.2 allows a remote authenticated attacker to write to files outside the intended metadata namespace via crafted EA names.",
+    "published": "2026-05-21T08:16:22.473",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44069",
+    "description": "An integer underflow in the volxlate function in Netatalk 3.0.0 through 4.4.2 allows a local privileged user to obtain limited information, modify limited data, or cause a minor service disruption via crafted volume translation input.",
+    "published": "2026-05-21T08:16:22.583",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44070",
+    "description": "An unbounded memory reallocation in the charset conversion code in Netatalk 2.0.0 through 4.4.2 allows a remote authenticated attacker to cause a minor denial of service via crafted character conversion requests.",
+    "published": "2026-05-21T08:16:22.693",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44072",
+    "description": "Netatalk 2.2.1 through 4.4.2 calls system() after a failed chdir() without properly handling the error condition, which allows a local privileged user to execute unintended commands or cause a minor service disruption under specific conditions.",
+    "published": "2026-05-21T08:16:22.807",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44073",
+    "description": "Authentication modules in Netatalk 1.5.0 through 4.4.2 fail to check the return value of seteuid(), which may allow a remote authenticated attacker to retain elevated privileges under error conditions.",
+    "published": "2026-05-21T08:16:22.913",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44076",
+    "description": "Insufficient sanitization of volume paths in Netatalk 3.1.0 through 4.4.2 allows a local privileged user to inject OS commands and execute arbitrary code via a crafted volume path.",
+    "published": "2026-05-21T08:16:23.023",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-4055",
+    "description": "Mattermost versions 11.5.x <= 11.5.1 fail to validate team-level run_create permission against the target team when creating a playbook run which allows an authenticated team member to create runs in teams where they lack permission via specifying a different team ID in the run creation API request. Mattermost Advisory ID: MMSA-2026-00629",
+    "published": "2026-05-21T08:16:23.130",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-7835",
+    "description": "A format string argument mismatch in Netatalk 3.0.3 through 4.4.2 allows a remote authenticated attacker to cause a minor denial of service via crafted input that triggers incorrect format string processing.",
+    "published": "2026-05-21T08:16:23.277",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-7836",
+    "description": "An incorrect calculation in the hextoint macro in Netatalk 2.0.0 through 4.4.2 due to improper uppercase character handling allows a remote authenticated attacker to cause limited data modification via crafted hexadecimal input.",
+    "published": "2026-05-21T08:16:23.403",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-22880",
+    "description": "Mattermost Mobile Apps versions <=2.37 11.4 2.0.37 11.0.4 11.1.3 11.3.2 10.11.11.0 fail to properly validate the SSO authentication callback origin which allows an attacker controlling a malicious Mattermost server to steal user credentials for a legitimate Mattermost server via relaying the SSO code exchange flow through the mobile application. Mattermost Advisory ID: MMSA-2025-00564",
+    "published": "2026-05-21T09:16:26.510",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-27349",
+    "description": "Exposure of Sensitive System Information to an Unauthorized Control Sphere vulnerability in WPFunnels Team Mail Mint allows Retrieve Embedded Sensitive Data.\n\nThis issue affects Mail Mint: from n/a through 1.19.5.",
+    "published": "2026-05-21T09:16:26.647",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-27393",
+    "description": "Missing Authorization vulnerability in Tobias CF7 WOW Styler allows Exploiting Incorrectly Configured Access Control Security Levels.\n\nThis issue affects CF7 WOW Styler: from n/a through 1.7.6.",
+    "published": "2026-05-21T09:16:26.780",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44057",
+    "description": "A dead bounds check in the Spotlight RPC unmarshaller in Netatalk 3.0.0 through 4.4.2 results in an unreachable code path that provides no effective bounds protection, which may allow a remote authenticated attacker to obtain limited information via crafted Spotlight RPC requests.",
+    "published": "2026-05-21T09:16:27.930",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44071",
+    "description": "Netatalk 3.1.2 through 4.4.2 is compiled without FORTIFY_SOURCE, which disables built-in buffer overflow detection at runtime, potentially allowing a remote attacker to cause a minor denial of service via memory errors that would otherwise be caught and safely terminated by runtime protection.",
+    "published": "2026-05-21T09:16:29.340",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44074",
+    "description": "Netatalk 2.1.0 through 4.4.2 combines multiple errno values using bitwise OR, resulting in incorrect error codes when multiple error conditions occur simultaneously, which may allow a remote attacker to cause a minor service disruption via conditions that trigger incorrect error-handling paths.",
+    "published": "2026-05-21T09:16:29.650",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-44075",
+    "description": "A missing break statement in DSI OpenSession processing in Netatalk 1.5.0 through 4.4.2 causes a DSIOPT_ATTNQUANT switch case to fall through into DSIOPT_SERVQUANT, resulting in unintended session option handling that may allow a remote attacker to cause a minor service disruption via crafted DSI session options.",
+    "published": "2026-05-21T09:16:29.770",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-45250",
+    "description": "The setcred(2) system call is only available to privileged users.  However, before the privilege level of the caller is checked, the user-supplied list of supplementary groups is copied into a fixed-size kernel stack buffer without first validating its length.  If the supplied list exceeds the capacity of that buffer, a stack buffer overflow occurs.\n\nBecause the bounds check on the supplementary groups list occurs after the kernel stack buffer has already been written, an unprivileged local user may trigger the overflow without holding any special privilege.  Successful exploitation may allow an attacker to execute arbitrary code in the context of the kernel, allowing an unprivileged local user to gain elevated privileges on the affected system.",
+    "published": "2026-05-21T09:16:30.010",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-4858",
+    "description": "Mattermost versions 11.6.x <= 11.6.0, 11.5.x <= 11.5.3, 11.4.x <= 11.4.4, 10.11.x <= 10.11.14 fail to check integration URL for path traversal which allows an malicious authenticated user  to call an arbitrary API via system admin Mattermost auth token using via path traversal in integration action URL.. Mattermost Advisory ID: MMSA-2026-00640",
+    "published": "2026-05-21T09:16:30.143",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-5433",
+    "description": "Honeywell Control\nNetwork Module (CNM)\u00a0contains command injection vulnerability\nin the web interface. An attacker could exploit this vulnerability via command\ndelimiters, potentially resulting in Remote Code Execution (RCE).",
+    "published": "2026-05-21T09:16:30.270",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-5434",
+    "description": "Honeywell Control\nNetwork Module (CNM)\u00a0contains\ninsertion of sensitive information into an unintended directory. An attacker could exploit this vulnerability through probing\nsystem files, potentially resulting in unintended\naccess to protected data.",
+    "published": "2026-05-21T09:16:30.410",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-7837",
+    "description": "A time-of-check time-of-use (TOCTOU) condition in the ad_flush function in Netatalk 3.0.0 through 4.4.2 involves root-privileged file operations, which may allow a remote attacker to cause limited data modification under specific race conditions.",
+    "published": "2026-05-21T09:16:30.803",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-9157",
+    "description": "Improper input validation, Unrestricted upload of file with dangerous type vulnerability in Gmission Web Fax allows Remote Code Inclusion.\n\nThis issue affects Web Fax: from 3.0 before 3.1.",
+    "published": "2026-05-21T09:16:30.930",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2023-4832",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Aceka Company Management allows SQL Injection.\n\nThis issue affects Company Management: before 3072 .",
+    "published": "2023-09-14T18:15:09.477",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "acekaholding",
+        "product": "company_management",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4832"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4766",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Movus allows SQL Injection.\n\nThis issue affects Movus: before 20230913.",
+    "published": "2023-09-14T19:16:51.113",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "movus",
+        "product": "movus",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4766"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4676",
+    "description": "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting') vulnerability in Yordam MedasPro allows Reflected XSS.\n\nThis issue affects MedasPro: before 28.",
+    "published": "2023-09-14T20:15:11.923",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "yordam",
+        "product": "medaspro",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4676"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4702",
+    "description": "Authentication Bypass Using an Alternate Path or Channel vulnerability in Yepas Digital Yepas allows Authentication Bypass.\n\nThis issue affects Digital Yepas: before 1.0.1.",
+    "published": "2023-09-14T20:15:12.373",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "yepas",
+        "product": "digital_yepas",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4702"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4972",
+    "description": "Incorrect Use of Privileged APIs vulnerability in Yepas Digital Yepas allows Collect Data as Provided by Users.\n\nThis issue affects Digital Yepas: before 1.0.1.",
+    "published": "2023-09-14T20:15:13.403",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "yepas",
+        "product": "digital_yepas",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4972"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4673",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Sanalogy Turasistan allows SQL Injection.\n\nThis issue affects Turasistan: before 20230911 .",
+    "published": "2023-09-15T06:15:08.140",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "sanalogi",
+        "product": "turasistan",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4673"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4830",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Tura Signalix allows SQL Injection.\n\nThis issue affects Signalix: 7T_0228.",
+    "published": "2023-09-15T06:15:08.287",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "turaconsulting",
+        "product": "signalix",
+        "version": "7t_0228",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4830"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4833",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Besttem Network Marketing Software allows SQL Injection.\n\nThis issue affects Network Marketing Software: before 1.0.2309.6.",
+    "published": "2023-09-15T09:15:08.423",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "besttem_network_marketing_project",
+        "product": "besttem_network_marketing",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4833"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4835",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in CF Software Oil Management Software allows SQL Injection.\n\nThis issue affects Oil Management Software: before 20230912 .",
+    "published": "2023-09-15T09:15:08.607",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "petroleum_management_software_application_project",
+        "product": "petroleum_management_software_application",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4835"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4737",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Hedef Tracking Admin Panel allows SQL Injection.\n\nThis issue affects Admin Panel: before 1.2.",
+    "published": "2023-09-27T15:19:40.993",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "hedeftakip",
+        "product": "admin_portal",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4737"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4934",
+    "description": "Authorization Bypass Through User-Controlled Key vulnerability in Usta AYBS allows Authentication Abuse, Authentication Bypass.\n\nThis issue affects AYBS: before 1.0.3.",
+    "published": "2023-09-27T15:19:41.477",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "usta",
+        "product": "aybs",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4934"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-5045",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Biltay Technology Kayisi allows SQL Injection, Command Line Execution through SQL Injection.\n\nThis issue affects Kayisi: before 1286.",
+    "published": "2023-10-12T12:15:10.777",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "biltay",
+        "product": "kayisi",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-5045"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-5046",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Biltay Technology Procost allows SQL Injection, Command Line Execution through SQL Injection.\n\nThis issue affects Procost: before 1390.",
+    "published": "2023-10-12T12:15:10.867",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "biltay",
+        "product": "procost",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-5046"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-5570",
+    "description": "Improper Protection for Outbound Error Messages and Alert Signals vulnerability in Inohom Home Manager Gateway allows Account Footprinting.\n\nThis issue affects Home Manager Gateway: before v.1.27.12.",
+    "published": "2023-10-27T12:15:08.757",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "inohom",
+        "product": "home_manager_gateway",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-5570"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-5443",
+    "description": "Improper Protection for Outbound Error Messages and Alert Signals vulnerability in EDM Informatics E-invoice allows Account Footprinting.\n\nThis issue affects E-invoice: before 2.1.",
+    "published": "2023-10-27T14:15:08.680",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "e-invoice_project",
+        "product": "e-invoice",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-5443"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-5047",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in DRD Fleet Leasing DRDrive allows SQL Injection.\n\nThis issue affects DRDrive: before 20231006.",
+    "published": "2023-11-22T12:15:22.587",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "drd",
+        "product": "drdrive",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-5047"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-5634",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in ArslanSoft Education Portal allows SQL Injection.\n\nThis issue affects Education Portal: before v1.1.",
+    "published": "2023-12-01T14:15:07.967",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "arslansoft_education_portal_project",
+        "product": "arslansoft_education_portal",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-5634"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-5635",
+    "description": "Improper Protection for Outbound Error Messages and Alert Signals vulnerability in ArslanSoft Education Portal allows Account Footprinting.\n\nThis issue affects Education Portal: before v1.1.",
+    "published": "2023-12-01T14:15:08.190",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "arslansoft_education_portal_project",
+        "product": "arslansoft_education_portal",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-5635"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4671",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Talent Software ECOP allows Command Line Execution through SQL Injection.\n\nThis issue affects ECOP: before 32255.",
+    "published": "2023-12-28T10:15:08.043",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "talentyazilim",
+        "product": "ecop",
+        "version": "32255",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4671"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4672",
+    "description": "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting') vulnerability in Talent Software ECOP allows Reflected XSS.\n\nThis issue affects ECOP: before 32255.",
+    "published": "2023-12-28T10:15:08.423",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "talentyazilim",
+        "product": "ecop",
+        "version": "32255",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4672"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4674",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in Yaztek Software Technologies and Computer Systems E-Commerce Software allows SQL Injection.\n\nThis issue affects E-Commerce Software: through 20231229.\u00a0\n\nNOTE: The vendor was contacted early about this disclosure but did not respond in any way.",
+    "published": "2023-12-29T15:15:09.497",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "yaztekteknoloji",
+        "product": "e-commerce",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "wordpress",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4674"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2023-4675",
+    "description": "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection') vulnerability in GM Information Technologies MDO allows SQL Injection.\n\nThis issue affects MDO: through 20231229.\u00a0\n\nNOTE: The vendor was contacted early about this disclosure but did not respond in any way.",
+    "published": "2023-12-29T15:15:09.717",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "gmbilisim",
+        "product": "multi-disciplinary_design_optimization",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2023-4675"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2025-67972",
+    "description": "Missing Authorization vulnerability in Zoho Mail Zoho ZeptoMail allows Exploiting Incorrectly Configured Access Control Security Levels.\n\nThis issue affects Zoho ZeptoMail: from n/a through 3.2.9.",
+    "published": "2026-02-20T16:22:03.430",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2026-23255",
+    "description": "In the Linux kernel, the following vulnerability has been resolved:\n\nnet: add proper RCU protection to /proc/net/ptype\n\nYin Fengwei reported an RCU stall in ptype_seq_show() and provided\na patch.\n\nReal issue is that ptype_seq_next() and ptype_seq_show() violate\nRCU rules.\n\nptype_seq_show() runs under rcu_read_lock(), and reads pt->dev\nto get device name without any barrier.\n\nAt the same time, concurrent writers can remove a packet_type structure\n(which is correctly freed after an RCU grace period) and clear pt->dev\nwithout an RCU grace period.\n\nDefine ptype_iter_state to carry a dev pointer along seq_net_private:\n\nstruct ptype_iter_state {\n\tstruct seq_net_private\tp;\n\tstruct net_device\t*dev; // added in this patch\n};\n\nWe need to record the device pointer in ptype_get_idx() and\nptype_seq_next() so that ptype_seq_show() is safe against\nconcurrent pt->dev changes.\n\nWe also need to add full RCU protection in ptype_seq_next().\n(Missing READ_ONCE() when reading list.next values)\n\nMany thanks to Dong Chenchen for providing a repro.",
+    "published": "2026-03-18T18:16:23.687",
+    "cpes": [
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "2.6.12",
+        "update": "-",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "2.6.12",
+        "update": "rc2",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "2.6.12",
+        "update": "rc3",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "2.6.12",
+        "update": "rc4",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "2.6.12",
+        "update": "rc5",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc1",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc2",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc3",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc4",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc5",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc6",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc7",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc8",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23255"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-23256",
+    "description": "In the Linux kernel, the following vulnerability has been resolved:\n\nnet: liquidio: Fix off-by-one error in VF setup_nic_devices() cleanup\n\nIn setup_nic_devices(), the initialization loop jumps to the label\nsetup_nic_dev_free on failure. The current cleanup loop while(i--)\nskip the failing index i, causing a memory leak.\n\nFix this by changing the loop to iterate from the current index i\ndown to 0.\n\nCompile tested only. Issue found using code review.",
+    "published": "2026-03-18T18:16:23.817",
+    "cpes": [
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc1",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc2",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc3",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc4",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc5",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc6",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc7",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc8",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23256"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-23257",
+    "description": "In the Linux kernel, the following vulnerability has been resolved:\n\nnet: liquidio: Fix off-by-one error in PF setup_nic_devices() cleanup\n\nIn setup_nic_devices(), the initialization loop jumps to the label\nsetup_nic_dev_free on failure. The current cleanup loop while(i--)\nskip the failing index i, causing a memory leak.\n\nFix this by changing the loop to iterate from the current index i\ndown to 0.\n\nAlso, decrement i in the devlink_alloc failure path to point to the\nlast successfully allocated index.\n\nCompile tested only. Issue found using code review.",
+    "published": "2026-03-18T18:16:23.997",
+    "cpes": [
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc1",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc2",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc3",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc4",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc5",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc6",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc7",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19",
+        "update": "rc8",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23257"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-4424",
+    "description": "A flaw was found in libarchive. This heap out-of-bounds read vulnerability exists in the RAR archive processing logic due to improper validation of the LZSS sliding window size after transitions between compression methods. A remote attacker can exploit this by providing a specially crafted RAR archive, leading to the disclosure of sensitive heap memory information without requiring authentication or user interaction.",
+    "published": "2026-03-19T15:16:28.300",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "libarchive",
+        "product": "libarchive",
+        "version": "-",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "a",
+        "vendor": "redhat",
+        "product": "hardened_images",
+        "version": "-",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "a",
+        "vendor": "redhat",
+        "product": "openshift_container_platform",
+        "version": "4.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "a",
+        "vendor": "redhat",
+        "product": "openshift_container_platform",
+        "version": "4.16",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "a",
+        "vendor": "redhat",
+        "product": "openshift_container_platform_for_arm64",
+        "version": "4.16",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "a",
+        "vendor": "redhat",
+        "product": "openshift_container_platform_for_power",
+        "version": "4.16",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "6.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "7.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "8.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "9.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "10.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux_server_aus",
+        "version": "8.2",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux_server_aus",
+        "version": "8.4",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-4424"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-5121",
+    "description": "A flaw was found in libarchive. On 32-bit systems, an integer overflow vulnerability exists in the zisofs block pointer allocation logic. A remote attacker can exploit this by providing a specially crafted ISO9660 image, which can lead to a heap buffer overflow. This could potentially allow for arbitrary code execution on the affected system.",
+    "published": "2026-03-30T08:16:18.780",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "libarchive",
+        "product": "libarchive",
+        "version": "-",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5121"
+      },
+      {
+        "part": "a",
+        "vendor": "redhat",
+        "product": "hardened_images",
+        "version": "-",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5121"
+      },
+      {
+        "part": "a",
+        "vendor": "redhat",
+        "product": "openshift_container_platform",
+        "version": "4.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5121"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "6.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5121"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "7.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5121"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "8.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5121"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "9.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5121"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "10.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5121"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-5201",
+    "description": "A flaw was found in the gdk-pixbuf library. This heap-based buffer overflow vulnerability occurs in the JPEG image loader due to improper validation of color component counts when processing a specially crafted JPEG image. A remote attacker can exploit this flaw without user interaction, for example, via thumbnail generation. Successful exploitation leads to application crashes and denial of service (DoS) conditions.",
+    "published": "2026-03-31T09:16:23.440",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "gnome",
+        "product": "gdk-pixbuf",
+        "version": "-",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5201"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "7.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5201"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "8.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5201"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "9.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5201"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux",
+        "version": "10.0",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5201"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux_server_aus",
+        "version": "8.2",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5201"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux_server_aus",
+        "version": "8.4",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5201"
+      },
+      {
+        "part": "o",
+        "vendor": "redhat",
+        "product": "enterprise_linux_server_tus",
+        "version": "8.8",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-5201"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-23448",
+    "description": "In the Linux kernel, the following vulnerability has been resolved:\n\nnet: usb: cdc_ncm: add ndpoffset to NDP16 nframes bounds check\n\ncdc_ncm_rx_verify_ndp16() validates that the NDP header and its DPE\nentries fit within the skb. The first check correctly accounts for\nndpoffset:\n\n  if ((ndpoffset + sizeof(struct usb_cdc_ncm_ndp16)) > skb_in->len)\n\nbut the second check omits it:\n\n  if ((sizeof(struct usb_cdc_ncm_ndp16) +\n       ret * (sizeof(struct usb_cdc_ncm_dpe16))) > skb_in->len)\n\nThis validates the DPE array size against the total skb length as if\nthe NDP were at offset 0, rather than at ndpoffset. When the NDP is\nplaced near the end of the NTB (large wNdpIndex), the DPE entries can\nextend past the skb data buffer even though the check passes.\ncdc_ncm_rx_fixup() then reads out-of-bounds memory when iterating\nthe DPE array.\n\nAdd ndpoffset to the nframes bounds check and use struct_size_t() to\nexpress the NDP-plus-DPE-array size more clearly.",
+    "published": "2026-04-03T16:16:30.863",
+    "cpes": [
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23448"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23448"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23448"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23448"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc1",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23448"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc2",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23448"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc3",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23448"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc4",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23448"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-23449",
+    "description": "In the Linux kernel, the following vulnerability has been resolved:\n\nnet/sched: teql: Fix double-free in teql_master_xmit\n\nWhenever a TEQL devices has a lockless Qdisc as root, qdisc_reset should\nbe called using the seq_lock to avoid racing with the datapath. Failure\nto do so may cause crashes like the following:\n\n[  238.028993][  T318] BUG: KASAN: double-free in skb_release_data (net/core/skbuff.c:1139)\n[  238.029328][  T318] Free of addr ffff88810c67ec00 by task poc_teql_uaf_ke/318\n[  238.029749][  T318]\n[  238.029900][  T318] CPU: 3 UID: 0 PID: 318 Comm: poc_teql_ke Not tainted 7.0.0-rc3-00149-ge5b31d988a41 #704 PREEMPT(full)\n[  238.029906][  T318] Hardware name: Bochs Bochs, BIOS Bochs 01/01/2011\n[  238.029910][  T318] Call Trace:\n[  238.029913][  T318]  <TASK>\n[  238.029916][  T318]  dump_stack_lvl (lib/dump_stack.c:122)\n[  238.029928][  T318]  print_report (mm/kasan/report.c:379 mm/kasan/report.c:482)\n[  238.029940][  T318]  ? skb_release_data (net/core/skbuff.c:1139)\n[  238.029944][  T318]  ? srso_alias_return_thunk (arch/x86/lib/retpoline.S:221)\n...\n[  238.029957][  T318]  ? skb_release_data (net/core/skbuff.c:1139)\n[  238.029969][  T318]  kasan_report_invalid_free (mm/kasan/report.c:221 mm/kasan/report.c:563)\n[  238.029979][  T318]  ? skb_release_data (net/core/skbuff.c:1139)\n[  238.029989][  T318]  check_slab_allocation (mm/kasan/common.c:231)\n[  238.029995][  T318]  kmem_cache_free (mm/slub.c:2637 (discriminator 1) mm/slub.c:6168 (discriminator 1) mm/slub.c:6298 (discriminator 1))\n[  238.030004][  T318]  skb_release_data (net/core/skbuff.c:1139)\n...\n[  238.030025][  T318]  sk_skb_reason_drop (net/core/skbuff.c:1256)\n[  238.030032][  T318]  pfifo_fast_reset (./include/linux/ptr_ring.h:171 ./include/linux/ptr_ring.h:309 ./include/linux/skb_array.h:98 net/sched/sch_generic.c:827)\n[  238.030039][  T318]  ? srso_alias_return_thunk (arch/x86/lib/retpoline.S:221)\n...\n[  238.030054][  T318]  qdisc_reset (net/sched/sch_generic.c:1034)\n[  238.030062][  T318]  teql_destroy (./include/linux/spinlock.h:395 net/sched/sch_teql.c:157)\n[  238.030071][  T318]  __qdisc_destroy (./include/net/pkt_sched.h:328 net/sched/sch_generic.c:1077)\n[  238.030077][  T318]  qdisc_graft (net/sched/sch_api.c:1062 net/sched/sch_api.c:1053 net/sched/sch_api.c:1159)\n[  238.030089][  T318]  ? __pfx_qdisc_graft (net/sched/sch_api.c:1091)\n[  238.030095][  T318]  ? srso_alias_return_thunk (arch/x86/lib/retpoline.S:221)\n[  238.030102][  T318]  ? srso_alias_return_thunk (arch/x86/lib/retpoline.S:221)\n[  238.030106][  T318]  ? srso_alias_return_thunk (arch/x86/lib/retpoline.S:221)\n[  238.030114][  T318]  tc_get_qdisc (net/sched/sch_api.c:1529 net/sched/sch_api.c:1556)\n...\n[  238.072958][  T318] Allocated by task 303 on cpu 5 at 238.026275s:\n[  238.073392][  T318]  kasan_save_stack (mm/kasan/common.c:58)\n[  238.073884][  T318]  kasan_save_track (mm/kasan/common.c:64 (discriminator 5) mm/kasan/common.c:79 (discriminator 5))\n[  238.074230][  T318]  __kasan_slab_alloc (mm/kasan/common.c:369)\n[  238.074578][  T318]  kmem_cache_alloc_node_noprof (./include/linux/kasan.h:253 mm/slub.c:4542 mm/slub.c:4869 mm/slub.c:4921)\n[  238.076091][  T318]  kmalloc_reserve (net/core/skbuff.c:616 (discriminator 107))\n[  238.076450][  T318]  __alloc_skb (net/core/skbuff.c:713)\n[  238.076834][  T318]  alloc_skb_with_frags (./include/linux/skbuff.h:1383 net/core/skbuff.c:6763)\n[  238.077178][  T318]  sock_alloc_send_pskb (net/core/sock.c:2997)\n[  238.077520][  T318]  packet_sendmsg (net/packet/af_packet.c:2926 net/packet/af_packet.c:3019 net/packet/af_packet.c:3108)\n[  238.081469][  T318]\n[  238.081870][  T318] Freed by task 299 on cpu 1 at 238.028496s:\n[  238.082761][  T318]  kasan_save_stack (mm/kasan/common.c:58)\n[  238.083481][  T318]  kasan_save_track (mm/kasan/common.c:64 (discriminator 5) mm/kasan/common.c:79 (discriminator 5))\n[  238.085348][  T318]  kasan_save_free_info (mm/kasan/generic.c:587 (discriminator 1))\n[  238.085900][  T318]  __kasan_slab_free (mm/\n---truncated---",
+    "published": "2026-04-03T16:16:31.037",
+    "cpes": [
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc1",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc2",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc3",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc4",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23449"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-23450",
+    "description": "In the Linux kernel, the following vulnerability has been resolved:\n\nnet/smc: fix NULL dereference and UAF in smc_tcp_syn_recv_sock()\n\nSyzkaller reported a panic in smc_tcp_syn_recv_sock() [1].\n\nsmc_tcp_syn_recv_sock() is called in the TCP receive path\n(softirq) via icsk_af_ops->syn_recv_sock on the clcsock (TCP\nlistening socket). It reads sk_user_data to get the smc_sock\npointer. However, when the SMC listen socket is being closed\nconcurrently, smc_close_active() sets clcsock->sk_user_data\nto NULL under sk_callback_lock, and then the smc_sock itself\ncan be freed via sock_put() in smc_release().\n\nThis leads to two issues:\n\n1) NULL pointer dereference: sk_user_data is NULL when\n   accessed.\n2) Use-after-free: sk_user_data is read as non-NULL, but the\n   smc_sock is freed before its fields (e.g., queued_smc_hs,\n   ori_af_ops) are accessed.\n\nThe race window looks like this (the syzkaller crash [1]\ntriggers via the SYN cookie path: tcp_get_cookie_sock() ->\nsmc_tcp_syn_recv_sock(), but the normal tcp_check_req() path\nhas the same race):\n\n  CPU A (softirq)              CPU B (process ctx)\n\n  tcp_v4_rcv()\n    TCP_NEW_SYN_RECV:\n    sk = req->rsk_listener\n    sock_hold(sk)\n    /* No lock on listener */\n                               smc_close_active():\n                                 write_lock_bh(cb_lock)\n                                 sk_user_data = NULL\n                                 write_unlock_bh(cb_lock)\n                                 ...\n                                 smc_clcsock_release()\n                                 sock_put(smc->sk) x2\n                                   -> smc_sock freed!\n    tcp_check_req()\n      smc_tcp_syn_recv_sock():\n        smc = user_data(sk)\n          -> NULL or dangling\n        smc->queued_smc_hs\n          -> crash!\n\nNote that the clcsock and smc_sock are two independent objects\nwith separate refcounts. TCP stack holds a reference on the\nclcsock, which keeps it alive, but this does NOT prevent the\nsmc_sock from being freed.\n\nFix this by using RCU and refcount_inc_not_zero() to safely\naccess smc_sock. Since smc_tcp_syn_recv_sock() is called in\nthe TCP three-way handshake path, taking read_lock_bh on\nsk_callback_lock is too heavy and would not survive a SYN\nflood attack. Using rcu_read_lock() is much more lightweight.\n\n- Set SOCK_RCU_FREE on the SMC listen socket so that\n  smc_sock freeing is deferred until after the RCU grace\n  period. This guarantees the memory is still valid when\n  accessed inside rcu_read_lock().\n- Use rcu_read_lock() to protect reading sk_user_data.\n- Use refcount_inc_not_zero(&smc->sk.sk_refcnt) to pin the\n  smc_sock. If the refcount has already reached zero (close\n  path completed), it returns false and we bail out safely.\n\nNote: smc_hs_congested() has a similar lockless read of\nsk_user_data without rcu_read_lock(), but it only checks for\nNULL and accesses the global smc_hs_wq, never dereferencing\nany smc_sock field, so it is not affected.\n\nReproducer was verified with mdelay injection and smc_run,\nthe issue no longer occurs with this patch applied.\n\n[1] https://syzkaller.appspot.com/bug?extid=827ae2bfb3a3529333e9",
+    "published": "2026-04-03T16:16:31.243",
+    "cpes": [
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc1",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc2",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc3",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc4",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc5",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23450"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-23451",
+    "description": "In the Linux kernel, the following vulnerability has been resolved:\n\nbonding: prevent potential infinite loop in bond_header_parse()\n\nbond_header_parse() can loop if a stack of two bonding devices is setup,\nbecause skb->dev always points to the hierarchy top.\n\nAdd new \"const struct net_device *dev\" parameter to\n(struct header_ops)->parse() method to make sure the recursion\nis bounded, and that the final leaf parse method is called.",
+    "published": "2026-04-03T16:16:31.460",
+    "cpes": [
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.12.78",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23451"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.18.19",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23451"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "6.19.9",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23451"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc1",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23451"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc2",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23451"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc3",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23451"
+      },
+      {
+        "part": "o",
+        "vendor": "linux",
+        "product": "linux_kernel",
+        "version": "7.0",
+        "update": "rc4",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-23451"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-40367",
+    "description": "Untrusted pointer dereference in Microsoft Office Word allows an unauthorized attacker to execute code locally.",
+    "published": "2026-05-12T18:17:15.760",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "365_apps",
+        "version": "-",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "x64",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "365_apps",
+        "version": "-",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "x86",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "office",
+        "version": "2019",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "x64",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "office",
+        "version": "2019",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "x86",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "office_long_term_servicing_channel",
+        "version": "2021",
+        "update": "*",
+        "edition": "*",
+        "target_software": "-",
+        "target_hardware": "x64",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "office_long_term_servicing_channel",
+        "version": "2021",
+        "update": "*",
+        "edition": "*",
+        "target_software": "-",
+        "target_hardware": "x86",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "office_long_term_servicing_channel",
+        "version": "2021",
+        "update": "*",
+        "edition": "*",
+        "target_software": "macos",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "office_long_term_servicing_channel",
+        "version": "2024",
+        "update": "*",
+        "edition": "*",
+        "target_software": "-",
+        "target_hardware": "x64",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "office_long_term_servicing_channel",
+        "version": "2024",
+        "update": "*",
+        "edition": "*",
+        "target_software": "-",
+        "target_hardware": "x86",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "office_long_term_servicing_channel",
+        "version": "2024",
+        "update": "*",
+        "edition": "*",
+        "target_software": "macos",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "sharepoint_server",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "sharepoint_server",
+        "version": "2016",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "sharepoint_server",
+        "version": "2019",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "word",
+        "version": "2016",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "x64",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      },
+      {
+        "part": "a",
+        "vendor": "microsoft",
+        "product": "word",
+        "version": "2016",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "x86",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-40367"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-42266",
+    "description": "JupyterLab is an extensible environment for interactive and reproducible computing, based on the Jupyter Notebook Architecture. From 4.0.0 to 4.5.6, the allow-list of extensions that can be installed from PyPI Extension Manager (allowed_extensions_uris) is not correctly enforced by JupyterLab. The PyPI Extension Manager was not contained to packages listed on the default PyPI index. This vulnerability is fixed in 4.5.7.",
+    "published": "2026-05-13T16:16:47.017",
+    "cpes": []
+  },
+  {
+    "cve_id": "CVE-2025-33255",
+    "description": "NVIDIA TRT-LLM for any platform contains a vulnerability in MPI server, where an attacker could cause an unsafe deserialization. A successful exploit of this vulnerability might lead to code execution, denial of service, data tampering, and information disclosure.",
+    "published": "2026-05-20T04:16:43.667",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "nvidia",
+        "product": "tensorrt_llm",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2025-33255"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-24142",
+    "description": "NVIDIA TRT-LLM for any platform contains a deserialization vulnerability   and unsafe serialized handle. A successful exploit of this vulnerability might lead to code execution, data tampering, and information disclosure.",
+    "published": "2026-05-20T04:16:44.993",
+    "cpes": [
+      {
+        "part": "a",
+        "vendor": "nvidia",
+        "product": "tensorrt_llm",
+        "version": "*",
+        "update": "*",
+        "edition": "*",
+        "target_software": "*",
+        "target_hardware": "*",
+        "vulnerable": true,
+        "cve_id": "CVE-2026-24142"
+      }
+    ]
+  },
+  {
+    "cve_id": "CVE-2026-47372",
+    "description": "Crypt::SaltedHash versions through 0.09 for Perl generate insecure random values for salts.\n\nThese versions use the built-in rand function, which is predictable and unsuitable for cryptography.",
+    "published": "2026-05-20T22:16:37.270",
+    "cpes": []
+  }
+]

@@ -11,7 +11,7 @@ from datetime import datetime
 # Load environment variables
 dotenv.load_dotenv()
 
-API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0/")
+API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0")
 API_KEY = os.getenv("NVD_API_KEY", "")
 
 
@@ -74,7 +74,30 @@ def fetch_published_cves(last_run):
             break
         params["startIndex"] += params["resultsPerPage"]
 
-    return [cve["cve"] for cve in cves if cve]
+    # Convert NVD response format to internal schema
+    transformed = []
+    for entry in cves:
+        if not entry:
+            continue
+        raw = entry["cve"]
+        # Map fields
+        transformed.append(
+            {
+                "cve_id": raw.get("id"),
+                "description": next(
+                    (
+                        d["value"]
+                        for d in raw.get("descriptions", [])
+                        if d.get("lang") == "en"
+                    ),
+                    "",
+                ),
+                "published": raw.get("published"),
+                "last_modified": raw.get("lastModified"),
+                "configurations": raw.get("configurations", []),
+            }
+        )
+    return transformed
 
 
 def fetch_modified_cves(last_run):
@@ -98,7 +121,30 @@ def fetch_modified_cves(last_run):
             break
         params["startIndex"] += params["resultsPerPage"]
 
-    return [cve["cve"] for cve in cves if cve]
+    # Convert NVD response format to internal schema
+    transformed = []
+    for entry in cves:
+        if not entry:
+            continue
+        raw = entry["cve"]
+        # Map fields
+        transformed.append(
+            {
+                "cve_id": raw.get("id"),
+                "description": next(
+                    (
+                        d["value"]
+                        for d in raw.get("descriptions", [])
+                        if d.get("lang") == "en"
+                    ),
+                    "",
+                ),
+                "published": raw.get("published"),
+                "last_modified": raw.get("lastModified"),
+                "configurations": raw.get("configurations", []),
+            }
+        )
+    return transformed
 
 
 # src/transform/merger.py
