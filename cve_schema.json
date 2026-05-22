@@ -2,15 +2,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "CVE",
   "type": "object",
-  "required": ["cve_id", "description", "published", "cpes"],
+  "required": ["cve_id", "description", "published"],
   "properties": {
     "cve_id": {"type": "string"},
     "description": {"type": "string"},
-    "published": {"type": "string", "format": "date-time"},
-    "cpes": {
-      "type": "array",
-      "items": {"$ref": "cpe_schema.json"}
-    }
+    "published": {"type": "string"}
   },
   "additionalProperties": false
 }
