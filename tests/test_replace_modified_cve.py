@@ -7,7 +7,6 @@ from src.config.config import OUTPUT_DIR
 
 @pytest.fixture
 def temp_data_dir(tmp_path):
-    """Create a temporary data directory for testing"""
     data_dir = tmp_path / "data" / "processed"
     data_dir.mkdir(parents=True)
     return str(data_dir)
@@ -15,27 +14,13 @@ def temp_data_dir(tmp_path):
 
 @pytest.fixture
 def initial_cve_store(temp_data_dir):
-    """Create initial CVE store with a CVE that will be modified"""
+    """Initial CVE store — no embedded CPE data."""
     initial_cve = {
         "cve_id": "CVE-2023-1234",
         "description": "Original vulnerability description",
         "published": "2023-01-01T00:00:00Z",
-        "cpes": [
-            {
-                "part": "APPLICATION",
-                "vendor": "microsoft",
-                "product": "windows_10",
-                "version": "10.0.19045",
-                "update": "NA",
-                "edition": "NA",
-                "target_software": "NA",
-                "target_hardware": "NA",
-                "vulnerable": True,
-            }
-        ],
     }
 
-    # Write initial store
     with open(os.path.join(temp_data_dir, "cve_store.json"), "w") as f:
         json.dump([initial_cve], f, indent=2)
 
@@ -44,23 +29,21 @@ def initial_cve_store(temp_data_dir):
 
 @pytest.fixture
 def initial_cpe_store(temp_data_dir):
-    """Create initial CPE store"""
+    """Initial CPE store — each record carries its cve_id."""
     initial_cpe = [
         {
             "cve_id": "CVE-2023-1234",
             "part": "APPLICATION",
             "vendor": "microsoft",
-            "product": "windows_10",
+            "product": "windows 10",
             "version": "10.0.19045",
             "update": "NA",
             "edition": "NA",
             "target_software": "NA",
             "target_hardware": "NA",
-            "vulnerable": True,
         }
     ]
 
-    # Write initial store
     with open(os.path.join(temp_data_dir, "cpe_store.json"), "w") as f:
         json.dump(initial_cpe, f, indent=2)
 
@@ -69,111 +52,96 @@ def initial_cpe_store(temp_data_dir):
 
 @pytest.fixture
 def modified_cve():
-    """Modified version of the CVE with newer timestamp and different CPEs"""
+    """Modified version of CVE-2023-1234 with a newer timestamp and different CPEs."""
     return {
-        "cve_id": "CVE-2023-1234",  # Same ID
+        "cve_id": "CVE-2023-1234",
         "description": "Updated vulnerability description",
-        "published": "2023-01-01T00:00:00Z",  # Same published date
-        "last_modified": "2024-01-01T00:00:00Z",  # Newer timestamp
-        "configurations": {
-            "nodes": [
-                {
-                    "cpeMatch": {
-                        "vulnerable": True,
-                        "cpeItems": [
+        "published": "2023-01-01T00:00:00Z",
+        "last_modified": "2024-01-01T00:00:00Z",
+        "configurations": [
+            {
+                "nodes": [
+                    {
+                        "cpeMatch": [
                             {
-                                "part": "o",
-                                "vendor": "linux",
-                                "product": "ubuntu",
-                                "version": "22.04",
-                                "update": "-",
-                                "edition": "-",
-                                "target_software": "ubuntu_linux",
-                                "target_hardware": "-",
                                 "vulnerable": True,
+                                "criteria": "cpe:2.3:o:linux:ubuntu:22.04:*:*:*:*:ubuntu_linux:*:*",
                             }
-                        ],
+                        ]
                     }
-                }
-            ]
-        },
+                ]
+            }
+        ],
     }
+
+
+def _read_json(path):
+    with open(path) as f:
+        return json.load(f)
 
 
 def test_replace_modified_cve(
     temp_data_dir, initial_cve_store, initial_cpe_store, modified_cve
 ):
-    """Test that a modified CVE replaces the old record and its CPEs"""
-    # Backup original OUTPUT_DIR
-    original_output_dir = OUTPUT_DIR
-
-    # Temporarily change OUTPUT_DIR to temp directory
+    """Modified CVE replaces the old record and its CPEs are swapped out."""
     import src.pipeline.run_pipeline as pipeline
 
+    original_output_dir = pipeline.OUTPUT_DIR
     pipeline.OUTPUT_DIR = temp_data_dir
 
     try:
-        # Record initial state
-        initial_cve_count = len(initial_cve_store)
-        initial_cpe_count = len(initial_cpe_store)
-
-        # Replace the modified CVE
         cve_records, cpe_records = replace_modified_cve(modified_cve)
 
-        # Verify CVE count remains the same (replacement, not addition)
-        assert len(cve_records) == initial_cve_count
-        assert len(cve_records) == 1  # Should still be just one CVE
+        # CVE count stays the same (replacement, not addition)
+        assert len(cve_records) == len(initial_cve_store)
+        assert len(cve_records) == 1
 
-        # Verify the CVE was updated
+        # CVE record updated, no embedded cpes
         updated_cve = cve_records[0]
         assert updated_cve["cve_id"] == "CVE-2023-1234"
         assert updated_cve["description"] == "Updated vulnerability description"
-        assert updated_cve["cpes"][0]["vendor"] == "linux"
+        assert "cpes" not in updated_cve
 
-        # Verify all old CPEs were removed
-        old_cpes = [cpe for cpe in cpe_records if cpe.get("vendor") == "microsoft"]
+        # Old CPEs removed
+        old_cpes = [c for c in cpe_records if c.get("vendor") == "microsoft"]
         assert len(old_cpes) == 0
 
-        # Verify new CPEs were added
-        new_cpes = [cpe for cpe in cpe_records if cpe.get("vendor") == "linux"]
+        # New CPEs added with correct normalization
+        new_cpes = [c for c in cpe_records if c.get("vendor") == "linux"]
         assert len(new_cpes) == 1
         assert new_cpes[0]["product"] == "ubuntu"
+        assert new_cpes[0]["cve_id"] == "CVE-2023-1234"
+        assert new_cpes[0]["part"] == "OPERATING_SYSTEM"
+        assert new_cpes[0]["target_software"] == "ubuntu linux"
 
-        # Verify checkpoint was updated
+        # Checkpoint updated
         checkpoint_path = os.path.join(temp_data_dir, "checkpoint.json")
         assert os.path.exists(checkpoint_path)
-
-        with open(checkpoint_path) as f:
-            checkpoint = json.load(f)
-
+        checkpoint = _read_json(checkpoint_path)
         assert "lastUpdatedAt" in checkpoint
         assert checkpoint["totalCVEs"] == len(cve_records)
         assert checkpoint["totalCPEs"] == len(cpe_records)
 
     finally:
-        # Restore original OUTPUT_DIR
         pipeline.OUTPUT_DIR = original_output_dir
 
 
 def test_replace_with_older_timestamp(temp_data_dir, initial_cve_store):
-    """Test that CVE is not replaced if the new timestamp is older"""
+    """CVE is not replaced when the incoming version has an older timestamp."""
     import src.pipeline.run_pipeline as pipeline
 
     pipeline.OUTPUT_DIR = temp_data_dir
 
     try:
-        # Create a CVE with older timestamp
         older_cve = {
             "cve_id": "CVE-2023-1234",
             "description": "Older description",
             "published": "2023-01-01T00:00:00Z",
-            "last_modified": "2022-01-01T00:00:00Z",  # Older timestamp
+            "last_modified": "2022-01-01T00:00:00Z",
         }
 
-        # This should not replace the existing CVE
-        cve_records, cpe_records = replace_modified_cve(older_cve)
+        cve_records, _ = replace_modified_cve(older_cve)
 
-        # Verify the original description is preserved
         assert cve_records[0]["description"] == "Original vulnerability description"
 
     finally:

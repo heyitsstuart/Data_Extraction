@@ -1,72 +1,43 @@
-NORMALIZATION_RULES = {"*": "ANY", "-": "NA", "_": " "}
+_PART_CODES = {"a": "APPLICATION", "o": "OPERATING_SYSTEM", "h": "HARDWARE"}
+
+
+def _normalize_field(value):
+    if value == "*":
+        return "ANY"
+    if value == "-":
+        return "NA"
+    return value.replace("_", " ")
 
 
 def normalize_cpe_string(cpe_data, is_vulnerable=False):
-    """Normalize CPE data to structured format"""
+    """Parse and normalize a CPE criteria string into a structured dict."""
     try:
-        if isinstance(cpe_data, dict):
-            # Handle CPE dictionary (from cpeItems)
-            normalized = {}
+        if not isinstance(cpe_data, str):
+            return None
 
-            # Map fields with normalization
-            field_mapping = {
-                "part": cpe_data.get("part", ""),
-                "vendor": cpe_data.get("vendor", ""),
-                "product": cpe_data.get("product", ""),
-                "version": cpe_data.get("version", ""),
-                "update": cpe_data.get("update", "-"),
-                "edition": cpe_data.get("edition", "-"),
-                "target_software": cpe_data.get("target_sw", "-"),
-                "target_hardware": cpe_data.get("target_hw", "-"),
-            }
+        parts = cpe_data.split(":")
+        # Expected format: cpe:2.3:part:vendor:product:version:update:edition:
+        #                  language:sw_edition:target_sw:target_hw:other
+        field_indices = {
+            2: "part",
+            3: "vendor",
+            4: "product",
+            5: "version",
+            6: "update",
+            7: "edition",
+            10: "target_software",
+            11: "target_hardware",
+        }
 
-            # Apply normalization rules
-            for field, value in field_mapping.items():
-                if value == "*":
-                    normalized[field] = "ANY"
-                elif value == "-":
-                    normalized[field] = "NA"
-                else:
-                    normalized[field] = value.replace("_", " ")
+        normalized = {}
+        for idx, field in field_indices.items():
+            raw = parts[idx] if idx < len(parts) else "-"
+            if field == "part":
+                normalized[field] = _PART_CODES.get(raw, _normalize_field(raw))
+            else:
+                normalized[field] = _normalize_field(raw)
 
-            # Special handling for part field
-            if normalized["part"] == "a":
-                normalized["part"] = "APPLICATION"
-            elif normalized["part"] == "o":
-                normalized["part"] = "OPERATING_SYSTEM"
-            elif normalized["part"] == "h":
-                normalized["part"] = "HARDWARE"
-
-            # Set vulnerable status
-            normalized["vulnerable"] = is_vulnerable
-
-            return normalized
-        else:
-            # Handle CPE string (legacy support)
-            cpe = [part for part in cpe_data.split(":") if part]
-            normalized = {}
-
-            mapping = {
-                2: "part",
-                3: "vendor",
-                4: "product",
-                5: "version",
-                6: "update",
-                7: "edition",
-                10: "target_software",
-                11: "target_hardware",
-            }
-
-            for index, value in enumerate(cpe):
-                if index in mapping:
-                    normalized[mapping[index]] = value
-                    if index == 2 and value == "*":
-                        normalized[mapping[index]] = "APPLICATION"
-
-            # Set vulnerable status
-            normalized["vulnerable"] = is_vulnerable
-
-            return normalized
+        return normalized
 
     except Exception as e:
         print(f"Error normalizing CPE: {e}")
