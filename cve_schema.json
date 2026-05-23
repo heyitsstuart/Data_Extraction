@@ -6,7 +6,8 @@
   "properties": {
     "cve_id": {"type": "string"},
     "description": {"type": "string"},
-    "published": {"type": "string"}
+    "published": {"type": "string"},
+    "last_modified": {"type": "string"}
   },
   "additionalProperties": false
 }
