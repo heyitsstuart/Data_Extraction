@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CVSS",
+  "type": "object",
+  "required": ["cve_id", "base_score", "base_severity", "attack_vector", "attack_complexity", "privileges_required", "user_interaction"],
+  "properties": {
+    "cve_id": {"type": "string"},
+    "base_score": {"type": ["number", "null"]},
+    "base_severity": {"type": "string"},
+    "attack_vector": {"type": "string"},
+    "attack_complexity": {"type": "string"},
+    "privileges_required": {"type": "string"},
+    "user_interaction": {"type": "string"}
+  },
+  "additionalProperties": false
+}
