@@ -4,6 +4,7 @@ from datetime import datetime
 from ..extract.cve_api import fetch_published_cves, fetch_modified_cves
 from ..transform.merger import merge_cve_records
 from ..transform.cpe_extractor import extract_cpes
+from ..transform.cvss_extractor import extract_cvss
 from ..transform.normalizer import normalize_cpe_string
 from ..config.config import OUTPUT_DIR, LAST_RUN_FILE
 from ..store.cve_store import CVEStore
@@ -35,7 +36,7 @@ def _load_schema(schema_file):
     return resolve_refs(schema)
 
 
-def _validate_output(cve_data, cpe_data):
+def _validate_output(cve_data, cpe_data, cvss_data):
     """Validate output against schemas before writing."""
     if jsonschema is None:
         print("jsonschema not installed; skipping schema validation.")
@@ -43,6 +44,7 @@ def _validate_output(cve_data, cpe_data):
 
     cve_schema = _load_schema("cve_schema.json")
     cpe_schema = _load_schema("cpe_schema.json")
+    cvss_schema = _load_schema("cvss_schema.json")
 
     for cve in cve_data:
         try:
@@ -55,6 +57,12 @@ def _validate_output(cve_data, cpe_data):
             jsonschema.validate(cpe, cpe_schema)
         except jsonschema.ValidationError as e:
             raise ValueError(f"CPE validation failed: {e.message}")
+
+    for cvss in cvss_data:
+        try:
+            jsonschema.validate(cvss, cvss_schema)
+        except jsonschema.ValidationError as e:
+            raise ValueError(f"CVSS validation failed: {e.message}")
 
     return True
 
@@ -84,6 +92,21 @@ def _build_cpe_records(cve, cve_id):
     return records if records else [_null_cpe_record(cve_id)]
 
 
+def _build_cve_record(cve):
+    """Build the cve_store record from an internal CVE dict."""
+    cve_id = cve["cve_id"]
+    record = {
+        "cve_id": cve_id,
+        "descriptions": cve.get("descriptions", ""),
+        "published": cve["published"],
+        "references": cve.get("references", []),
+        "cwe": cve.get("cwe", []),
+    }
+    if cve.get("last_modified"):
+        record["last_modified"] = cve["last_modified"]
+    return record
+
+
 def run_pipeline(use_hardcoded=False, store=None):
     """Main pipeline execution function — incrementally updates stores."""
     os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -106,25 +129,22 @@ def run_pipeline(use_hardcoded=False, store=None):
     batch = []
     for cve in incoming:
         cve_id = cve["cve_id"]
-        cve_record = {
-            "cve_id": cve_id,
-            "description": cve["description"],
-            "published": cve["published"],
-        }
-        if cve.get("last_modified"):
-            cve_record["last_modified"] = cve["last_modified"]
-        batch.append((cve_record, _build_cpe_records(cve, cve_id)))
-    cve_records, cpe_records = store.bulk_update(batch)
-    _validate_output(cve_records, cpe_records)
+        cve_record = _build_cve_record(cve)
+        cpe_records = _build_cpe_records(cve, cve_id)
+        cvss_record = extract_cvss(cve)
+        batch.append((cve_record, cpe_records, cvss_record))
+
+    cve_records, cpe_records, cvss_records = store.bulk_update(batch)
+    _validate_output(cve_records, cpe_records, cvss_records)
 
     with open(LAST_RUN_FILE, "w") as f:
         f.write(datetime.utcnow().isoformat())
 
-    return cve_records, cpe_records
+    return cve_records, cpe_records, cvss_records
 
 
 def append_new_cve_to_stores(new_cve, store=None):
-    """Append a new CVE and its CPEs to the stores atomically.
+    """Append a new CVE and its CPEs+CVSS to the stores atomically.
 
     Raises ValueError if the CVE already exists.
     """
@@ -132,39 +152,29 @@ def append_new_cve_to_stores(new_cve, store=None):
     if store is None:
         store = CVEStore(FilesystemBackend(OUTPUT_DIR))
     cve_id = new_cve["cve_id"]
-    cve_record = {
-        "cve_id": cve_id,
-        "description": new_cve["description"],
-        "published": new_cve["published"],
-    }
-    if new_cve.get("last_modified"):
-        cve_record["last_modified"] = new_cve["last_modified"]
-    return store.append(cve_record, _build_cpe_records(new_cve, cve_id))
+    cve_record = _build_cve_record(new_cve)
+    return store.append(cve_record, _build_cpe_records(new_cve, cve_id), extract_cvss(new_cve))
 
 
 def replace_modified_cve(new_cve, store=None):
-    """Replace an existing CVE's record and CPEs if the incoming version is newer."""
+    """Replace an existing CVE's record, CPEs, and CVSS if the incoming version is newer."""
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     if store is None:
         store = CVEStore(FilesystemBackend(OUTPUT_DIR))
     cve_id = new_cve["cve_id"]
-    cve_record = {
-        "cve_id": cve_id,
-        "description": new_cve["description"],
-        "published": new_cve["published"],
-    }
-    if new_cve.get("last_modified"):
-        cve_record["last_modified"] = new_cve["last_modified"]
-    return store.replace(cve_record, _build_cpe_records(new_cve, cve_id))
+    cve_record = _build_cve_record(new_cve)
+    return store.replace(cve_record, _build_cpe_records(new_cve, cve_id), extract_cvss(new_cve))
 
 
 def _get_hardcoded_cve():
     """Return a hardcoded CVE with a vulnerable CPE for offline testing."""
     return {
         "cve_id": "CVE-2023-1234",
-        "description": "Sample vulnerability test",
+        "descriptions": "Sample vulnerability test",
         "published": "2023-01-01T00:00:00",
         "last_modified": "2023-01-01T00:00:00",
+        "references": [],
+        "cwe": [],
         "configurations": [
             {
                 "nodes": [
@@ -179,6 +189,7 @@ def _get_hardcoded_cve():
                 ]
             }
         ],
+        "metrics": {},
     }
 
 

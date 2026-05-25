@@ -1,14 +1,12 @@
 import os
 import requests
 
-# from datetime import datetime
 import dotenv
 
 import time
 import random
 from datetime import datetime
 
-# Load environment variables
 dotenv.load_dotenv()
 
 API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0")
@@ -74,30 +72,7 @@ def fetch_published_cves(last_run):
             break
         params["startIndex"] += params["resultsPerPage"]
 
-    # Convert NVD response format to internal schema
-    transformed = []
-    for entry in cves:
-        if not entry:
-            continue
-        raw = entry["cve"]
-        # Map fields
-        transformed.append(
-            {
-                "cve_id": raw.get("id"),
-                "description": next(
-                    (
-                        d["value"]
-                        for d in raw.get("descriptions", [])
-                        if d.get("lang") == "en"
-                    ),
-                    "",
-                ),
-                "published": raw.get("published"),
-                "last_modified": raw.get("lastModified"),
-                "configurations": raw.get("configurations", []),
-            }
-        )
-    return transformed
+    return [_transform_cve(entry) for entry in cves if entry]
 
 
 def fetch_modified_cves(last_run):
@@ -121,27 +96,29 @@ def fetch_modified_cves(last_run):
             break
         params["startIndex"] += params["resultsPerPage"]
 
-    # Convert NVD response format to internal schema
-    transformed = []
-    for entry in cves:
-        if not entry:
-            continue
-        raw = entry["cve"]
-        # Map fields
-        transformed.append(
-            {
-                "cve_id": raw.get("id"),
-                "description": next(
-                    (
-                        d["value"]
-                        for d in raw.get("descriptions", [])
-                        if d.get("lang") == "en"
-                    ),
-                    "",
-                ),
-                "published": raw.get("published"),
-                "last_modified": raw.get("lastModified"),
-                "configurations": raw.get("configurations", []),
-            }
-        )
-    return transformed
+    return [_transform_cve(entry) for entry in cves if entry]
+
+
+def _transform_cve(entry):
+    """Map a single NVD API vulnerability entry to the internal schema."""
+    raw = entry["cve"]
+    return {
+        "cve_id": raw.get("id"),
+        "descriptions": next(
+            (d["value"] for d in raw.get("descriptions", []) if d.get("lang") == "en"),
+            "",
+        ),
+        "published": raw.get("published"),
+        "last_modified": raw.get("lastModified"),
+        "references": [
+            ref["url"] for ref in raw.get("references", []) if ref.get("url")
+        ],
+        "cwe": [
+            desc["value"]
+            for weakness in raw.get("weaknesses", [])
+            for desc in weakness.get("description", [])
+            if desc.get("lang") == "en" and desc.get("value", "").startswith("CWE-")
+        ],
+        "configurations": raw.get("configurations", []),
+        "metrics": raw.get("metrics", {}),
+    }

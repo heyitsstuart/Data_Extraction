@@ -1,0 +1,38 @@
+[
+  {
+    "cve_id": "CVE-2026-4115",
+    "base_score": 3.7,
+    "base_severity": "LOW",
+    "attack_vector": "NETWORK",
+    "attack_complexity": "HIGH",
+    "privileges_required": "NONE",
+    "user_interaction": "NONE"
+  },
+  {
+    "cve_id": "CVE-2026-5194",
+    "base_score": 9.1,
+    "base_severity": "CRITICAL",
+    "attack_vector": "NETWORK",
+    "attack_complexity": "LOW",
+    "privileges_required": "NONE",
+    "user_interaction": "NONE"
+  },
+  {
+    "cve_id": "CVE-2026-42009",
+    "base_score": 7.5,
+    "base_severity": "HIGH",
+    "attack_vector": "NETWORK",
+    "attack_complexity": "LOW",
+    "privileges_required": "NONE",
+    "user_interaction": "NONE"
+  },
+  {
+    "cve_id": "CVE-2026-48172",
+    "base_score": null,
+    "base_severity": "NULL",
+    "attack_vector": "NULL",
+    "attack_complexity": "NULL",
+    "privileges_required": "NULL",
+    "user_interaction": "NULL"
+  }
+]

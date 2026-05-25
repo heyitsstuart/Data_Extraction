@@ -2,7 +2,7 @@ import json
 import os
 from datetime import datetime
 
-from .cve_store import CPERecord, CVERecord
+from .cve_store import CPERecord, CVERecord, CVSSRecord
 
 
 class FilesystemBackend:
@@ -21,24 +21,30 @@ class FilesystemBackend:
     def load_cpes(self) -> list[CPERecord]:
         return self._load_file(os.path.join(self._dir, "cpe_store.json"))
 
+    def load_cvss(self) -> list[CVSSRecord]:
+        return self._load_file(os.path.join(self._dir, "cvss_store.json"))
+
     def save(
         self,
         cves: list[CVERecord],
         cpes: list[CPERecord],
+        cvsss: list[CVSSRecord],
         *,
         timestamp: str,
     ) -> None:
         cve_path = os.path.join(self._dir, "cve_store.json")
         cpe_path = os.path.join(self._dir, "cpe_store.json")
-        temp_cve = cve_path + ".tmp"
-        temp_cpe = cpe_path + ".tmp"
+        cvss_path = os.path.join(self._dir, "cvss_store.json")
 
-        with open(temp_cve, "w") as f:
-            json.dump(cves, f, indent=2)
-        with open(temp_cpe, "w") as f:
-            json.dump(cpes, f, indent=2)
-        os.replace(temp_cve, cve_path)
-        os.replace(temp_cpe, cpe_path)
+        for path, data in [
+            (cve_path, cves),
+            (cpe_path, cpes),
+            (cvss_path, cvsss),
+        ]:
+            temp = path + ".tmp"
+            with open(temp, "w") as f:
+                json.dump(data, f, indent=2)
+            os.replace(temp, path)
 
         checkpoint_path = os.path.join(self._dir, "checkpoint.json")
         with open(checkpoint_path, "w") as f:
@@ -47,6 +53,7 @@ class FilesystemBackend:
                     "lastUpdatedAt": timestamp,
                     "totalCVEs": len(cves),
                     "totalCPEs": len(cpes),
+                    "totalCVSS": len(cvsss),
                 },
                 f,
                 indent=2,
@@ -71,9 +78,11 @@ class InMemoryBackend:
         self,
         cves: list[CVERecord] | None = None,
         cpes: list[CPERecord] | None = None,
+        cvsss: list[CVSSRecord] | None = None,
     ) -> None:
         self._cves: list[CVERecord] = list(cves) if cves is not None else []
         self._cpes: list[CPERecord] = list(cpes) if cpes is not None else []
+        self._cvsss: list[CVSSRecord] = list(cvsss) if cvsss is not None else []
         self.saved_calls: list[dict] = []
 
     def load_cves(self) -> list[CVERecord]:
@@ -82,15 +91,20 @@ class InMemoryBackend:
     def load_cpes(self) -> list[CPERecord]:
         return list(self._cpes)
 
+    def load_cvss(self) -> list[CVSSRecord]:
+        return list(self._cvsss)
+
     def save(
         self,
         cves: list[CVERecord],
         cpes: list[CPERecord],
+        cvsss: list[CVSSRecord],
         *,
         timestamp: str,
     ) -> None:
         self._cves = list(cves)
         self._cpes = list(cpes)
+        self._cvsss = list(cvsss)
         self.saved_calls.append(
-            {"cves": list(cves), "cpes": list(cpes), "timestamp": timestamp}
+            {"cves": list(cves), "cpes": list(cpes), "cvsss": list(cvsss), "timestamp": timestamp}
         )
