@@ -114,7 +114,7 @@ Array of normalized CPE records. Each entry carries the `cve_id` of the CVE it b
 }
 ```
 
-CVEs with no extractable CPE data receive one NULL record (all fields set to `"NULL"`) so every CVE has at least one CPE row.
+CVEs with no extractable CPE data have no entry in the CPE store.
 
 ### `data/processed/cvss_store.json`
 

@@ -1,3 +1,5 @@
+import re
+
 _PART_CODES = {"a": "APPLICATION", "o": "OPERATING_SYSTEM", "h": "HARDWARE"}
 
 
@@ -6,6 +8,8 @@ def _normalize_field(value):
         return "ANY"
     if value == "-":
         return "NA"
+    # Unescape CPE 2.3 backslash escape sequences (e.g. \/ → /)
+    value = re.sub(r"\\(.)", r"\1", value)
     return value.replace("_", " ")
 
 

@@ -67,29 +67,11 @@ def _validate_output(cve_data, cpe_data, cvss_data):
     return True
 
 
-def _null_cpe_record(cve_id):
-    """Return a NULL CPE record for CVEs that have no CPE data."""
-    return {
-        "cve_id": cve_id,
-        "part": "NULL",
-        "vendor": "NULL",
-        "product": "NULL",
-        "version": "NULL",
-        "update": "NULL",
-        "edition": "NULL",
-        "target_software": "NULL",
-        "target_hardware": "NULL",
-    }
-
-
 def _build_cpe_records(cve, cve_id):
-    """Extract and normalize CPEs for a CVE; return a NULL record if there are none."""
+    """Extract and normalize CPEs for a CVE; returns empty list if there are none."""
     cpe_strings = extract_cpes(cve)
     records = [normalize_cpe_string(s) for s in cpe_strings if s]
-    records = [r for r in records if r is not None]
-    for r in records:
-        r["cve_id"] = cve_id
-    return records if records else [_null_cpe_record(cve_id)]
+    return [{"cve_id": cve_id, **r} for r in records if r is not None]
 
 
 def _build_cve_record(cve):

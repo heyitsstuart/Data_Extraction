@@ -46,7 +46,8 @@ class CVEStore:
             raise ValueError(f"CVE {cve_id} already exists in store")
         cves.append(cve_record)
         cpes.extend(cpe_records)
-        cvsss.append(cvss_record)
+        if cvss_record is not None:
+            cvsss.append(cvss_record)
         self._backend.save(cves, cpes, cvsss, timestamp=datetime.now(timezone.utc).isoformat())
         return cves, cpes, cvsss
 
@@ -66,7 +67,8 @@ class CVEStore:
         if idx is None:
             cves.append(cve_record)
             cpes.extend(cpe_records)
-            cvsss.append(cvss_record)
+            if cvss_record is not None:
+                cvsss.append(cvss_record)
             self._backend.save(cves, cpes, cvsss, timestamp=datetime.now(timezone.utc).isoformat())
             return cves, cpes, cvsss
         if not _is_newer(cve_record, cves[idx]):
@@ -75,10 +77,13 @@ class CVEStore:
         cpes = [c for c in cpes if c.get("cve_id") != cve_id]
         cpes.extend(cpe_records)
         cvss_idx = next((i for i, c in enumerate(cvsss) if c.get("cve_id") == cve_id), None)
-        if cvss_idx is not None:
-            cvsss[cvss_idx] = cvss_record
-        else:
-            cvsss.append(cvss_record)
+        if cvss_record is not None:
+            if cvss_idx is not None:
+                cvsss[cvss_idx] = cvss_record
+            else:
+                cvsss.append(cvss_record)
+        elif cvss_idx is not None:
+            cvsss.pop(cvss_idx)
         self._backend.save(cves, cpes, cvsss, timestamp=datetime.now(timezone.utc).isoformat())
         return cves, cpes, cvsss
 
@@ -101,16 +106,21 @@ class CVEStore:
                 cves[cve_index[cve_id]] = cve_record
                 cpes = [c for c in cpes if c.get("cve_id") != cve_id]
                 cpes.extend(cpe_records)
-                if cve_id in cvss_index:
-                    cvsss[cvss_index[cve_id]] = cvss_record
-                else:
-                    cvss_index[cve_id] = len(cvsss)
-                    cvsss.append(cvss_record)
+                if cvss_record is not None:
+                    if cve_id in cvss_index:
+                        cvsss[cvss_index[cve_id]] = cvss_record
+                    else:
+                        cvss_index[cve_id] = len(cvsss)
+                        cvsss.append(cvss_record)
+                elif cve_id in cvss_index:
+                    cvsss.pop(cvss_index[cve_id])
+                    cvss_index = {c["cve_id"]: i for i, c in enumerate(cvsss)}
             else:
                 cve_index[cve_id] = len(cves)
                 cves.append(cve_record)
                 cpes.extend(cpe_records)
-                cvss_index[cve_id] = len(cvsss)
-                cvsss.append(cvss_record)
+                if cvss_record is not None:
+                    cvss_index[cve_id] = len(cvsss)
+                    cvsss.append(cvss_record)
         self._backend.save(cves, cpes, cvsss, timestamp=datetime.now(timezone.utc).isoformat())
         return cves, cpes, cvsss

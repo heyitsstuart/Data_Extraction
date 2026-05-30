@@ -11,15 +11,7 @@ def extract_cvss(cve):
     cve_id = cve.get("cve_id")
 
     if entry is None:
-        return {
-            "cve_id": cve_id,
-            "base_score": None,
-            "base_severity": "NULL",
-            "attack_vector": "NULL",
-            "attack_complexity": "NULL",
-            "privileges_required": "NULL",
-            "user_interaction": "NULL",
-        }
+        return None
 
     data = entry.get("cvssData", {})
     return {
