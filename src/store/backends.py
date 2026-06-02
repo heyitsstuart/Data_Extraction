@@ -42,12 +42,12 @@ class FilesystemBackend:
             (cvss_path, cvsss),
         ]:
             temp = path + ".tmp"
-            with open(temp, "w") as f:
-                json.dump(data, f, indent=2)
+            with open(temp, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
             os.replace(temp, path)
 
         checkpoint_path = os.path.join(self._dir, "checkpoint.json")
-        with open(checkpoint_path, "w") as f:
+        with open(checkpoint_path, "w", encoding="utf-8") as f:
             json.dump(
                 {
                     "lastUpdatedAt": timestamp,
@@ -62,7 +62,7 @@ class FilesystemBackend:
     def _load_file(self, path: str) -> list:
         if os.path.exists(path):
             try:
-                with open(path) as f:
+                with open(path, encoding="utf-8") as f:
                     content = f.read().strip()
                     if content:
                         return json.loads(content)

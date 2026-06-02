@@ -1,4 +1,5 @@
 import os
+import re
 import requests
 
 import dotenv
@@ -49,6 +50,25 @@ def _request_with_retry(url, params, headers=None, max_attempts=5):
     raise RuntimeError(
         f"Failed to fetch after {max_attempts} attempts, last status: {status}"
     )
+
+
+def _clean_description(text: str) -> str:
+    """Normalize whitespace artifacts that come from the NVD API's HTML-sourced text.
+
+    The API returns descriptions with non-breaking spaces (U+00A0, U+202F),
+    tabs, and newlines that originate from HTML formatting. These are replaced
+    with regular spaces, zero-width non-joiners are removed, and runs of
+    whitespace are collapsed to a single space.
+    """
+    # Replace non-breaking and narrow-no-break spaces with regular space
+    text = text.replace(" ", " ").replace(" ", " ")
+    # Remove zero-width non-joiner
+    text = text.replace("‌", "")
+    # Replace newlines and tabs with a space
+    text = text.replace("\n", " ").replace("\t", " ")
+    # Collapse multiple consecutive spaces
+    text = re.sub(r" {2,}", " ", text)
+    return text.strip()
 
 
 def fetch_published_cves(last_run):
@@ -104,9 +124,11 @@ def _transform_cve(entry):
     raw = entry["cve"]
     return {
         "cve_id": raw.get("id"),
-        "descriptions": next(
-            (d["value"] for d in raw.get("descriptions", []) if d.get("lang") == "en"),
-            "",
+        "descriptions": _clean_description(
+            next(
+                (d["value"] for d in raw.get("descriptions", []) if d.get("lang") == "en"),
+                "",
+            )
         ),
         "published": raw.get("published"),
         "last_modified": raw.get("lastModified"),
