@@ -10,3 +10,7 @@ wheels/
 .venv
 
 .env
+
+# Generated DuckDB warehouse — rebuildable from data/processed via `python -m src.load`
+data/warehouse.duckdb
+data/warehouse.duckdb.wal

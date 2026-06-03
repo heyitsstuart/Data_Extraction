@@ -1,76 +1,58 @@
+"""Offline tests for the pipeline transform helpers.
+
+Covers description normalization (``_clean_description``) and CPE
+deduplication (``_build_cpe_records``). No network access required.
 """
-import pytest
-from src.extract.cve_api import fetch_published_cves, fetch_modified_cves
-from src.transform.merger import merge_cve_records
-from src.transform.cpe_extractor import extract_cpes, is_vulnerable
-from src.transform.normalizer import normalize_cpe_string
+
+from src.extract.cve_api import _clean_description
+from src.pipeline.run_pipeline import _build_cpe_records
 
 
-@pytest.fixture
-def sample_cve():
+def _cve_with_criteria(*criteria):
+    """Build a minimal NVD-v2-shaped CVE carrying the given CPE criteria strings."""
     return {
-        "cve_id": "CVE-2023-1234",
-        "description": "Sample vulnerability",
-        "configurations": {
-            "nodes": [
-                {
-                    "cpeMatch": {
-                        "cpeItems": [
-                            {
-                                "part": "a",
-                                "vendor": "microsoft",
-                                "product": "windows_10",
-                                "version": "10.0.19045",
-                                "vulnerable": True,
-                            }
+        "configurations": [
+            {
+                "nodes": [
+                    {
+                        "cpeMatch": [
+                            {"vulnerable": True, "criteria": c} for c in criteria
                         ]
                     }
-                }
-            ]
-        },
+                ]
+            }
+        ]
     }
 
 
-def test_cve_extraction(sample_cve):
-    result = extract_cpes(sample_cve)
-    assert len(result) == 1
-    assert result[0]["part"] == "a"
+def test_clean_description_folds_unicode_punctuation():
+    raw = "Use the “print command”—the user’s cert – fixed in 1.0…"
+    assert _clean_description(raw) == 'Use the "print command"-the user\'s cert - fixed in 1.0...'
 
 
-def test_cpe_normalization(sample_cve):
-    cpe = sample_cve["configurations"]["nodes"][0]["cpeMatch"]["cpeItems"][0]
-    result = normalize_cpe_string(cpe)
+def test_clean_description_preserves_real_quotes():
+    raw = 'The status was "Positively verified" before the check.'
+    assert _clean_description(raw) == 'The status was "Positively verified" before the check.'
 
-    assert result["part"] == "APPLICATION"
-    assert result["vendor"] == "microsoft"
-    assert result["product"] == "windows 10"
-    assert result["version"] == "10.0.19045"
-"""
 
-import requests
-from datetime import datetime, timedelta
-import time
-import os
-import dotenv
+def test_clean_description_collapses_whitespace():
+    assert _clean_description("a\tb\n\nc   d") == "a b c d"
 
-dotenv.load_dotenv()
 
-API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0/")
-API_KEY = os.getenv("NVD_API_KEY", "")
+def test_build_cpe_records_dedupes_identical_normalized_rows():
+    # Two criteria that differ only in a field the normalizer drops (language)
+    # collapse to one row; the distinct version is preserved.
+    cve = _cve_with_criteria(
+        "cpe:2.3:a:apache:syncope:*:*:*:*:*:*:*:*",
+        "cpe:2.3:a:apache:syncope:*:*:*:en:*:*:*:*",
+        "cpe:2.3:a:apache:syncope:4.1.0:*:*:*:*:*:*:*",
+    )
+    records = _build_cpe_records(cve, "CVE-2026-42782")
 
-headers = {"apiKey": API_KEY}
+    assert len(records) == 2
+    assert [r["version"] for r in records] == ["ANY", "4.1.0"]
+    assert all(r["cve_id"] == "CVE-2026-42782" for r in records)
 
-params = {
-    "pubStartDate": "2026-05-18T20:00:00.000",
-    "pubEndDate": "2026-05-19T00:00:00.000",
-    "resultsPerPage": 50,
-    "startIndex": 0,
-}
 
-response = requests.get(API_URL, params=params, headers=headers)
-
-if response.status_code == 200:
-    data = response.json()
-    print(data)
-else:
-    print("Failed")
+def test_build_cpe_records_empty_when_no_configurations():
+    assert _build_cpe_records({}, "CVE-2026-0001") == []

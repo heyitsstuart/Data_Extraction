@@ -52,18 +52,36 @@ def _request_with_retry(url, params, headers=None, max_attempts=5):
     )
 
 
+# Unicode punctuation variants that NVD descriptions inherit from HTML/Word
+# sources, folded to plain ASCII equivalents for downstream consistency.
+_PUNCTUATION_TABLE = {
+    0x2018: "'",   # left single quotation mark
+    0x2019: "'",   # right single quotation mark
+    0x201C: '"',   # left double quotation mark
+    0x201D: '"',   # right double quotation mark
+    0x2013: "-",   # en dash
+    0x2014: "-",   # em dash
+    0x2011: "-",   # non-breaking hyphen
+    0x2026: "...",  # horizontal ellipsis
+}
+
+
 def _clean_description(text: str) -> str:
-    """Normalize whitespace artifacts that come from the NVD API's HTML-sourced text.
+    """Normalize whitespace and punctuation artifacts from the NVD API's HTML-sourced text.
 
     The API returns descriptions with non-breaking spaces (U+00A0, U+202F),
     tabs, and newlines that originate from HTML formatting. These are replaced
     with regular spaces, zero-width non-joiners are removed, and runs of
-    whitespace are collapsed to a single space.
+    whitespace are collapsed to a single space. Unicode punctuation variants
+    (smart quotes, en/em dashes, non-breaking hyphen, ellipsis) are folded to
+    their plain ASCII equivalents.
     """
     # Replace non-breaking and narrow-no-break spaces with regular space
     text = text.replace(" ", " ").replace(" ", " ")
     # Remove zero-width non-joiner
     text = text.replace("‌", "")
+    # Fold Unicode punctuation variants to ASCII
+    text = text.translate(_PUNCTUATION_TABLE)
     # Replace newlines and tabs with a space
     text = text.replace("\n", " ").replace("\t", " ")
     # Collapse multiple consecutive spaces

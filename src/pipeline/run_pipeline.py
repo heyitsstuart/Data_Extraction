@@ -68,10 +68,25 @@ def _validate_output(cve_data, cpe_data, cvss_data):
 
 
 def _build_cpe_records(cve, cve_id):
-    """Extract and normalize CPEs for a CVE; returns empty list if there are none."""
+    """Extract and normalize CPEs for a CVE; returns empty list if there are none.
+
+    Distinct raw CPE strings can collapse to identical normalized records because
+    the normalizer drops fields (language, sw_edition, other) and folds version
+    variants, so duplicates are removed while preserving first-seen order.
+    """
     cpe_strings = extract_cpes(cve)
     records = [normalize_cpe_string(s) for s in cpe_strings if s]
-    return [{"cve_id": cve_id, **r} for r in records if r is not None]
+    seen = set()
+    unique = []
+    for r in records:
+        if r is None:
+            continue
+        record = {"cve_id": cve_id, **r}
+        key = tuple(sorted(record.items()))
+        if key not in seen:
+            seen.add(key)
+            unique.append(record)
+    return unique
 
 
 def _build_cve_record(cve):

@@ -48,7 +48,7 @@ def new_cve():
     """New CVE in NVD API v2 format (criteria strings)."""
     return {
         "cve_id": "CVE-2024-0001",
-        "description": "Incremental test CVE",
+        "descriptions": "Incremental test CVE",
         "published": "2024-01-01T00:00:00Z",
         "last_modified": "2024-01-01T00:00:00Z",
         "configurations": [
@@ -79,7 +79,7 @@ def test_incremental_append(data_dir, initial_stores, new_cve):
     initial_cpe_count = len(_read_json(os.path.join(data_dir, "cpe_store.json")))
 
     store = CVEStore(FilesystemBackend(data_dir))
-    cve_records, cpe_records = append_new_cve_to_stores(new_cve, store=store)
+    cve_records, cpe_records, _ = append_new_cve_to_stores(new_cve, store=store)
 
     assert len(cve_records) == initial_cve_count + 1
     assert len(cpe_records) == initial_cpe_count + 1
@@ -88,7 +88,7 @@ def test_incremental_append(data_dir, initial_stores, new_cve):
         (c for c in cve_records if c["cve_id"] == "CVE-2024-0001"), None
     )
     assert new_cve_record is not None
-    assert new_cve_record["description"] == "Incremental test CVE"
+    assert new_cve_record["descriptions"] == "Incremental test CVE"
     assert "cpes" not in new_cve_record
 
     new_cpes = [c for c in cpe_records if c.get("vendor") == "example"]
