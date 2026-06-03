@@ -37,6 +37,7 @@ def test_append_new_cve(store):
         [{"cve_id": "CVE-2024-0001", "part": "APPLICATION", "vendor": "example",
           "product": "app", "version": "1.0", "update": "ANY",
           "edition": "NA", "target_software": "NA", "target_hardware": "NA"}],
+        None,
     )
     assert len(backend.saved_calls) == 1
     assert any(c["cve_id"] == "CVE-2024-0001" for c in backend.load_cves())
@@ -45,7 +46,7 @@ def test_append_new_cve(store):
 def test_append_duplicate_raises(store):
     s, _ = store
     with pytest.raises(ValueError, match="already exists"):
-        s.append(_EXISTING_CVE, [])
+        s.append(_EXISTING_CVE, [], None)
 
 
 def test_replace_older_is_noop(store):
@@ -56,7 +57,7 @@ def test_replace_older_is_noop(store):
         "last_modified": "2020-01-01T00:00:00Z",
         "published": "2023-01-01T00:00:00Z",
     }
-    s.replace(stale, [])
+    s.replace(stale, [], None)
     assert len(backend.saved_calls) == 0
 
 
@@ -68,7 +69,7 @@ def test_replace_newer_updates(store):
         "last_modified": "2025-01-01T00:00:00Z",
         "published": "2023-01-01T00:00:00Z",
     }
-    cves, _ = s.replace(newer, [])
+    cves, _, _ = s.replace(newer, [], None)
     assert len(backend.saved_calls) == 1
     assert next(c for c in cves if c["cve_id"] == "CVE-2023-1234")["description"] == "updated"
 
@@ -78,6 +79,7 @@ def test_replace_unknown_appends(store):
     s.replace(
         {"cve_id": "CVE-2024-9999", "description": "new", "published": "2024-01-01T00:00:00Z"},
         [],
+        None,
     )
     assert len(backend.saved_calls) == 1
     assert any(c["cve_id"] == "CVE-2024-9999" for c in backend.load_cves())
@@ -102,7 +104,7 @@ def test_replace_evicts_old_cpes(store):
         "target_software": "NA",
         "target_hardware": "NA",
     }
-    _, cpes = s.replace(newer, [new_cpe])
+    _, cpes, _ = s.replace(newer, [new_cpe], None)
     assert all(c.get("vendor") != "microsoft" for c in cpes)
     assert any(c.get("vendor") == "linux" for c in cpes)
 
@@ -111,9 +113,9 @@ def test_bulk_update_single_save(store):
     s, backend = store
     s.bulk_update([
         ({"cve_id": "CVE-2023-1234", "description": "updated",
-          "last_modified": "2025-01-01T00:00:00Z", "published": "2023-01-01T00:00:00Z"}, []),
+          "last_modified": "2025-01-01T00:00:00Z", "published": "2023-01-01T00:00:00Z"}, [], None),
         ({"cve_id": "CVE-2024-9999", "description": "new",
-          "published": "2024-01-01T00:00:00Z"}, []),
+          "published": "2024-01-01T00:00:00Z"}, [], None),
     ])
     assert len(backend.saved_calls) == 1
 
@@ -122,7 +124,7 @@ def test_bulk_update_skips_stale(store):
     s, backend = store
     s.bulk_update([
         ({"cve_id": "CVE-2023-1234", "description": "stale",
-          "last_modified": "2020-01-01T00:00:00Z", "published": "2023-01-01T00:00:00Z"}, []),
+          "last_modified": "2020-01-01T00:00:00Z", "published": "2023-01-01T00:00:00Z"}, [], None),
     ])
     cves = backend.load_cves()
     assert next(c for c in cves if c["cve_id"] == "CVE-2023-1234")["description"] == "x"
@@ -132,6 +134,6 @@ def test_bulk_update_appends_unknown(store):
     s, backend = store
     s.bulk_update([
         ({"cve_id": "CVE-2025-0001", "description": "brand new",
-          "published": "2025-01-01T00:00:00Z"}, []),
+          "published": "2025-01-01T00:00:00Z"}, [], None),
     ])
     assert any(c["cve_id"] == "CVE-2025-0001" for c in backend.load_cves())

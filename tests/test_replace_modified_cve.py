@@ -54,7 +54,7 @@ def modified_cve():
     """Modified version of CVE-2023-1234 with a newer timestamp and different CPEs."""
     return {
         "cve_id": "CVE-2023-1234",
-        "description": "Updated vulnerability description",
+        "descriptions": "Updated vulnerability description",
         "published": "2023-01-01T00:00:00Z",
         "last_modified": "2024-01-01T00:00:00Z",
         "configurations": [
@@ -84,14 +84,14 @@ def test_replace_modified_cve(
 ):
     """Modified CVE replaces the old record and its CPEs are swapped out."""
     store = CVEStore(FilesystemBackend(data_dir))
-    cve_records, cpe_records = replace_modified_cve(modified_cve, store=store)
+    cve_records, cpe_records, _ = replace_modified_cve(modified_cve, store=store)
 
     assert len(cve_records) == len(initial_cve_store)
     assert len(cve_records) == 1
 
     updated_cve = cve_records[0]
     assert updated_cve["cve_id"] == "CVE-2023-1234"
-    assert updated_cve["description"] == "Updated vulnerability description"
+    assert updated_cve["descriptions"] == "Updated vulnerability description"
     assert "cpes" not in updated_cve
 
     old_cpes = [c for c in cpe_records if c.get("vendor") == "microsoft"]
@@ -121,5 +121,5 @@ def test_replace_with_older_timestamp(data_dir, initial_cve_store, initial_cpe_s
         "last_modified": "2022-01-01T00:00:00Z",
     }
     store = CVEStore(FilesystemBackend(data_dir))
-    cve_records, _ = replace_modified_cve(older_cve, store=store)
+    cve_records, _, _ = replace_modified_cve(older_cve, store=store)
     assert cve_records[0]["description"] == "Original vulnerability description"

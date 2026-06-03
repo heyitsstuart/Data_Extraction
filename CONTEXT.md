@@ -4,17 +4,20 @@
 
 Incrementally ingests CVE (Common Vulnerabilities and Exposures) data from the NVD API v2 and transforms it into three structured JSON stores: one for CVE records, one for associated CPE (Common Platform Enumeration) records, and one for CVSS v3.1 scoring metrics. Each pipeline run fetches only data published or modified since the last run, so the stores grow incrementally rather than being rebuilt from scratch.
 
+A separate **load** step (`src/load/`) builds a DuckDB star-schema data warehouse from those JSON stores for analytical / research SQL. The load is a full rebuild — it re-derives the whole warehouse from the current stores each run — and is decoupled from extraction, so it can run independently without hitting the NVD API.
+
 ---
 
 ## Current State
 
 | Metric | Value |
 |--------|-------|
-| CVEs in store | 14 |
-| CPEs in store | 22 |
-| CVSS records in store | 14 |
-| Last pipeline run | 2026-05-25T22:37:34 |
+| CVEs in store | 4,202 |
+| CPEs in store | 20,800 |
+| CVSS records in store | 3,610 |
+| Last pipeline run | 2026-06-03T13:53:53 |
 | Store location | `data/processed/` |
+| Warehouse location | `data/warehouse.duckdb` (generated; git-ignored) |
 
 ---
 
@@ -25,6 +28,14 @@ python -m src.pipeline.run_pipeline
 ```
 
 This fetches all CVEs published or modified since the timestamp in `data/last_run.txt`, merges them with the existing stores, and updates all output files.
+
+To (re)build the DuckDB warehouse from the current JSON stores:
+
+```
+python -m src.load
+```
+
+This is a full rebuild — it truncates and re-derives every table from `data/processed/*.json` inside a single transaction, then prints a row-count summary. Safe to run anytime; it never touches the NVD API.
 
 ---
 
@@ -54,20 +65,35 @@ NVD API v2
                       data/last_run.txt
 ```
 
+The warehouse load is a separate, decoupled step that reads those JSON stores:
+
+```
+data/processed/*.json
+        │
+   python -m src.load
+        │  (DuckDB read_json_auto + CREATE OR REPLACE, single transaction)
+        ▼
+data/warehouse.duckdb
+   dim_date · dim_product · dim_cwe
+   fact_cve · bridge_cve_product · bridge_cve_cwe
+```
+
 ---
 
 ## Module Map
 
 | Module | Responsibility |
 |--------|---------------|
-| `src/extract/cve_api.py` | Fetches published and modified CVEs from NVD API v2 with pagination and retry/backoff; extracts `descriptions`, `references`, `cwe`, `configurations`, and `metrics` from each raw entry via `_transform_cve()` |
+| `src/extract/cve_api.py` | Fetches published and modified CVEs from NVD API v2 with pagination and retry/backoff; extracts `descriptions`, `references`, `cwe`, `configurations`, and `metrics` from each raw entry via `_transform_cve()`. `_clean_description()` folds whitespace artifacts and Unicode punctuation (smart quotes, en/em dashes, non-breaking hyphen, ellipsis) to ASCII |
 | `src/transform/merger.py` | Deduplicates CVEs from both feeds; keeps the record with the newer timestamp |
 | `src/transform/cpe_extractor.py` | Walks `configurations → nodes → cpeMatch` and extracts `criteria` strings for vulnerable entries |
 | `src/transform/normalizer.py` | Parses CPE 2.3 strings into structured dicts; applies normalization rules |
 | `src/transform/cvss_extractor.py` | Extracts CVSS v3.1 metrics from `metrics.cvssMetricV31`; prefers `"Primary"` entry, falls back to first available |
 | `src/store/cve_store.py` | `CVEStore` class with `append`, `replace`, and `bulk_update` operations; `StoreBackend` protocol |
 | `src/store/backends.py` | `FilesystemBackend` (atomic writes, checkpoint) and `InMemoryBackend` (test double) |
-| `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve` |
+| `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows) |
+| `src/load/run_load.py` | `load_warehouse(con, store_dir)` renders `schema.sql`, runs it in a single transaction, and returns table row counts; `run()` connects to the on-disk warehouse. `__main__.py` is the `python -m src.load` CLI |
+| `src/load/schema.sql` | Declarative star-schema build: `dim_date`, `dim_product`, `dim_cwe`, `fact_cve`, `bridge_cve_product`, `bridge_cve_cwe` via DuckDB `read_json_auto` |
 | `src/config/config.py` | Constants: `OUTPUT_DIR`, `LAST_RUN_FILE`, `API_URL`, `API_KEY` |
 
 ---
@@ -132,9 +158,9 @@ Array of CVSS v3.1 metric records, one per CVE:
 }
 ```
 
-- `base_score` — float when present; JSON `null` when no CVSS v3.1 data exists.
-- All other fields — string when present; `"NULL"` when no CVSS v3.1 data exists.
-- Every CVE always has exactly one row; the record is updated when modified CVE data arrives with CVSS metrics.
+- Only CVEs that have a CVSS v3.1 entry get a row — a CVE with no v3.1 metrics has **no** entry in this store (≈14% of CVEs). It is not represented with a null-filled row.
+- `base_score` — float; `"NULL"` string fallback applies only to the individual string sub-fields when a v3.1 entry exists but a specific field is missing.
+- The record is replaced when a newer modified-CVE version arrives.
 
 ### `data/processed/checkpoint.json`
 
@@ -152,6 +178,57 @@ Written after every successful save:
 ### `data/last_run.txt`
 
 ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate` / `lastModStartDate` window for the next run.
+
+---
+
+## Data Warehouse
+
+`python -m src.load` builds a DuckDB star schema at `data/warehouse.duckdb` for analytical / research SQL. The build is **SQL-first** (`src/load/schema.sql`): DuckDB reads the JSON stores natively via `read_json_auto`, and every table is a `CREATE OR REPLACE … AS SELECT`. The whole build runs in **one transaction**, so a mid-load failure rolls back to the prior good warehouse. It is a **full rebuild** each run — the JSON stores already hold the deduped current state, so 20K rows rebuild in well under a second (and this scales to ~full-NVD before rebuild time becomes a concern).
+
+### Schema
+
+```
+fact_cve            -- grain: 1 row per CVE (from cve_store)
+  cve_id (PK), published_date_key → dim_date, last_modified_date_key → dim_date,
+  published_ts, descriptions, references (LIST), and the 1:1 CVSS measures
+  folded in: base_score, base_severity, attack_vector, attack_complexity,
+  privileges_required, user_interaction
+dim_date            -- 1 row per calendar day, generated gap-free across the data span
+  date_key (PK, YYYYMMDD), full_date, year, quarter, month, month_name, day,
+  day_of_week, is_weekend
+dim_product         -- deduped affected products
+  product_key (PK = md5 of the 8 CPE fields), part, vendor, product, version,
+  update, edition, target_software, target_hardware
+dim_cwe             -- distinct CWE ids (cwe_id PK, e.g. 'CWE-79')
+bridge_cve_product(cve_id, product_key)   -- many-to-many CVE ↔ product
+bridge_cve_cwe(cve_id, cwe_id)            -- many-to-many CVE ↔ CWE
+```
+
+### Modeling rules
+
+- **`fact_cve` always has one row per CVE**, including CVEs with no CPE (~58%) and no CVSS (~14%). It is derived from `cve_store` (the authoritative entity list), CVSS folded in via `LEFT JOIN`.
+- **Missing data is `NULL`, never a sentinel.** Aggregates over the float `base_score` (`AVG`, `MIN`, percentiles) ignore the NULL rows automatically; `COUNT(base_score)` vs `COUNT(*)` gives scored-coverage for free. Apply `COALESCE(base_severity, 'UNKNOWN')` **at query time** for a labeled bucket.
+- **`dim_date` is one-row-per-day**, not per-CVE: many CVEs sharing a date all reference the same day row. `published` and `last_modified` are a role-playing dimension (two FKs into the same `dim_date`).
+- **Keys:** natural where clean (`cwe_id`, `date_key`); a deterministic md5 hash only for `dim_product`, recomputed identically in the bridge so no join-back is needed.
+- `references` is a DuckDB `LIST(VARCHAR)` column on `fact_cve` (explode with `unnest`); FK constraints and manual indexes are intentionally omitted (columnar engine + clean derivation make them redundant).
+
+### Example queries
+
+```sql
+-- Severity breakdown, with the no-CVSS CVEs as an explicit bucket
+SELECT COALESCE(base_severity, '(none)') AS severity, count(*)
+FROM fact_cve GROUP BY 1 ORDER BY 2 DESC;
+
+-- Top vendors by CVE count
+SELECT d.vendor, count(DISTINCT b.cve_id) AS cves
+FROM bridge_cve_product b JOIN dim_product d USING (product_key)
+GROUP BY 1 ORDER BY 2 DESC LIMIT 10;
+
+-- CVEs published per month (gap-free thanks to dim_date)
+SELECT dd.year, dd.month, count(*) 
+FROM fact_cve f JOIN dim_date dd ON f.published_date_key = dd.date_key
+GROUP BY 1, 2 ORDER BY 1, 2;
+```
 
 ---
 
@@ -183,7 +260,8 @@ Source: `metrics.cvssMetricV31` array in the NVD API response.
 |-----------|-----------|
 | `"Primary"` entry present | Use it |
 | No `"Primary"`, other v3.1 entries present | Use first available entry |
-| No v3.1 entries at all | `base_score: null`, all string fields `"NULL"` |
+| No v3.1 entries at all | Returns `None` → the CVE gets **no** CVSS record (skipped by the store) |
+| Entry present but a string sub-field missing | That field stored as `"NULL"` |
 
 Fields stored: `cve_id`, `base_score`, `base_severity`, `attack_vector`, `attack_complexity`, `privileges_required`, `user_interaction`.
 
@@ -224,7 +302,7 @@ All output records are validated against JSON schemas before the stores are writ
 | `cpe_schema.json` | Every record in `cpe_store.json` |
 | `cvss_schema.json` | Every record in `cvss_store.json` |
 
-Validation is skipped silently if `jsonschema` is not installed. Install with `pip install jsonschema`.
+`jsonschema` is a declared project dependency (installed via `uv sync`). Validation is skipped silently if it is somehow unavailable.
 
 ---
 
@@ -245,4 +323,4 @@ Set these in a `.env` file at the project root (loaded automatically via `python
 python -m pytest
 ```
 
-Tests do not touch the real `data/processed/` directory. Store tests use `InMemoryBackend`; filesystem tests use `tmp_path` fixtures.
+Tests do not touch the real `data/processed/` directory or `data/warehouse.duckdb`. Store tests use `InMemoryBackend`; filesystem tests use `tmp_path` fixtures. Warehouse loader tests (`tests/test_load_warehouse.py`) build the star schema in an in-memory DuckDB (`:memory:`) from tiny JSON fixtures and assert row counts, referential integrity, dimension dedup, NULL-on-missing-CVSS, and load idempotency.
