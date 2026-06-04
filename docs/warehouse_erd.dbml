@@ -1,0 +1,71 @@
+// CVE Data Warehouse — star schema
+// Render this as a colored ERD (like the reference image) by pasting it into
+// https://dbdiagram.io  ->  it produces a red fact table, green dimensions,
+// PK/FK markers, and crow's-foot relationships, then export PNG/PDF/SVG.
+
+Project cve_warehouse {
+  database_type: 'DuckDB'
+  Note: 'Built by `python -m src.load` into data/warehouse.duckdb'
+}
+
+// ----- Fact -------------------------------------------------------------
+Table fact_cve [headercolor: #8b2c2c] {
+  cve_id                 varchar     [pk]
+  published_date_key     integer     [ref: > dim_date.date_key]
+  last_modified_date_key integer     [null, ref: > dim_date.date_key, note: 'role-playing; nullable']
+  published_ts           timestamp
+  descriptions           text
+  references             "varchar[]" [note: 'DuckDB LIST(VARCHAR)']
+  base_score             double      [null, note: 'NULL when no CVSS']
+  base_severity          varchar     [null]
+  attack_vector          varchar     [null]
+  attack_complexity      varchar     [null]
+  privileges_required    varchar     [null]
+  user_interaction       varchar     [null]
+
+  Note: 'One row per CVE (from cve_store). CVSS folded in 1:1; missing CVSS = NULL.'
+}
+
+// ----- Dimensions -------------------------------------------------------
+Table dim_date [headercolor: #15803d] {
+  date_key    integer  [pk, note: 'YYYYMMDD']
+  full_date   date
+  year        integer
+  quarter     integer
+  month       integer
+  month_name  varchar
+  day         integer
+  day_of_week integer
+  is_weekend  boolean
+
+  Note: 'One row per calendar day, generated gap-free.'
+}
+
+Table dim_product [headercolor: #15803d] {
+  product_key     varchar [pk, note: 'md5 of the 8 CPE fields']
+  part            varchar
+  vendor          varchar
+  product         varchar
+  version         varchar
+  "update"        varchar
+  edition         varchar
+  target_software varchar
+  target_hardware varchar
+
+  Note: 'Deduped affected products.'
+}
+
+Table dim_cwe [headercolor: #15803d] {
+  cwe_id varchar [pk, note: 'e.g. CWE-79']
+}
+
+// ----- Bridges (many-to-many) ------------------------------------------
+Table bridge_cve_product [headercolor: #15803d] {
+  cve_id      varchar [pk, ref: > fact_cve.cve_id]
+  product_key varchar [pk, ref: > dim_product.product_key]
+}
+
+Table bridge_cve_cwe [headercolor: #15803d] {
+  cve_id varchar [pk, ref: > fact_cve.cve_id]
+  cwe_id varchar [pk, ref: > dim_cwe.cwe_id]
+}
