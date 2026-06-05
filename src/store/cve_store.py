@@ -27,6 +27,19 @@ def _is_newer(incoming: CVERecord, existing: CVERecord) -> bool:
     return _compare_timestamps(_get_timestamp(incoming), _get_timestamp(existing)) > 0
 
 
+def _stamp_first_ingested(record: CVERecord, existing: CVERecord | None, now: str) -> None:
+    """Set ``first_ingested`` set-once on ``record``.
+
+    Preserves the existing record's stamp when one is present (so later, newer
+    replacements never overwrite it); otherwise stamps ``now`` on first sight
+    (or first re-sight of a record that predates this tracking). Mutates in place.
+    """
+    if existing is not None and existing.get("first_ingested"):
+        record["first_ingested"] = existing["first_ingested"]
+    elif not record.get("first_ingested"):
+        record["first_ingested"] = now
+
+
 def _as_cvss_list(cvss_records) -> list[CVSSRecord]:
     """Normalize the CVSS argument to a list.
 
@@ -62,10 +75,12 @@ class CVEStore:
         cve_id = cve_record["cve_id"]
         if any(c["cve_id"] == cve_id for c in cves):
             raise ValueError(f"CVE {cve_id} already exists in store")
+        now = datetime.now(timezone.utc).isoformat()
+        _stamp_first_ingested(cve_record, None, now)
         cves.append(cve_record)
         cpes.extend(cpe_records)
         cvsss.extend(_as_cvss_list(cvss_records))
-        self._backend.save(cves, cpes, cvsss, timestamp=datetime.now(timezone.utc).isoformat())
+        self._backend.save(cves, cpes, cvsss, timestamp=now)
         return cves, cpes, cvsss
 
     def replace(
@@ -84,21 +99,24 @@ class CVEStore:
         cpes = self._backend.load_cpes()
         cvsss = self._backend.load_cvss()
         cve_id = cve_record["cve_id"]
+        now = datetime.now(timezone.utc).isoformat()
         idx = next((i for i, c in enumerate(cves) if c["cve_id"] == cve_id), None)
         if idx is None:
+            _stamp_first_ingested(cve_record, None, now)
             cves.append(cve_record)
             cpes.extend(cpe_records)
             cvsss.extend(_as_cvss_list(cvss_records))
-            self._backend.save(cves, cpes, cvsss, timestamp=datetime.now(timezone.utc).isoformat())
+            self._backend.save(cves, cpes, cvsss, timestamp=now)
             return cves, cpes, cvsss
         if not _is_newer(cve_record, cves[idx]):
             return cves, cpes, cvsss
+        _stamp_first_ingested(cve_record, cves[idx], now)
         cves[idx] = cve_record
         cpes = [c for c in cpes if c.get("cve_id") != cve_id]
         cpes.extend(cpe_records)
         cvsss = [c for c in cvsss if c.get("cve_id") != cve_id]
         cvsss.extend(_as_cvss_list(cvss_records))
-        self._backend.save(cves, cpes, cvsss, timestamp=datetime.now(timezone.utc).isoformat())
+        self._backend.save(cves, cpes, cvsss, timestamp=now)
         return cves, cpes, cvsss
 
     def bulk_update(
@@ -111,21 +129,25 @@ class CVEStore:
         cves = self._backend.load_cves()
         cpes = self._backend.load_cpes()
         cvsss = self._backend.load_cvss()
+        now = datetime.now(timezone.utc).isoformat()
         cve_index = {c["cve_id"]: i for i, c in enumerate(cves)}
         for cve_record, cpe_records, cvss_records in records:
             cve_id = cve_record["cve_id"]
             if cve_id in cve_index:
-                if not _is_newer(cve_record, cves[cve_index[cve_id]]):
+                existing = cves[cve_index[cve_id]]
+                if not _is_newer(cve_record, existing):
                     continue
+                _stamp_first_ingested(cve_record, existing, now)
                 cves[cve_index[cve_id]] = cve_record
                 cpes = [c for c in cpes if c.get("cve_id") != cve_id]
                 cpes.extend(cpe_records)
                 cvsss = [c for c in cvsss if c.get("cve_id") != cve_id]
                 cvsss.extend(_as_cvss_list(cvss_records))
             else:
+                _stamp_first_ingested(cve_record, None, now)
                 cve_index[cve_id] = len(cves)
                 cves.append(cve_record)
                 cpes.extend(cpe_records)
                 cvsss.extend(_as_cvss_list(cvss_records))
-        self._backend.save(cves, cpes, cvsss, timestamp=datetime.now(timezone.utc).isoformat())
+        self._backend.save(cves, cpes, cvsss, timestamp=now)
         return cves, cpes, cvsss

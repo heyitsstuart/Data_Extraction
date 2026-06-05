@@ -137,3 +137,50 @@ def test_bulk_update_appends_unknown(store):
           "published": "2025-01-01T00:00:00Z"}, [], None),
     ])
     assert any(c["cve_id"] == "CVE-2025-0001" for c in backend.load_cves())
+
+
+_INGESTED_CVE = {
+    "cve_id": "CVE-2023-1234",
+    "description": "x",
+    "published": "2023-01-01T00:00:00Z",
+    "first_ingested": "2023-06-01T00:00:00Z",
+}
+
+
+def test_append_stamps_first_ingested(store):
+    s, backend = store
+    s.append(
+        {"cve_id": "CVE-2024-0001", "description": "new", "published": "2024-01-01T00:00:00Z"},
+        [],
+        None,
+    )
+    rec = next(c for c in backend.load_cves() if c["cve_id"] == "CVE-2024-0001")
+    assert rec.get("first_ingested")  # set on first append
+
+
+def test_replace_preserves_first_ingested():
+    backend = InMemoryBackend(cves=[dict(_INGESTED_CVE)])
+    s = CVEStore(backend)
+    s.replace(
+        {"cve_id": "CVE-2023-1234", "description": "updated",
+         "last_modified": "2025-01-01T00:00:00Z", "published": "2023-01-01T00:00:00Z"},
+        [],
+        None,
+    )
+    rec = next(c for c in backend.load_cves() if c["cve_id"] == "CVE-2023-1234")
+    assert rec["first_ingested"] == "2023-06-01T00:00:00Z"  # unchanged
+    assert rec["description"] == "updated"
+
+
+def test_bulk_update_preserves_and_stamps_first_ingested():
+    backend = InMemoryBackend(cves=[dict(_INGESTED_CVE)])
+    s = CVEStore(backend)
+    s.bulk_update([
+        ({"cve_id": "CVE-2023-1234", "description": "updated",
+          "last_modified": "2025-01-01T00:00:00Z", "published": "2023-01-01T00:00:00Z"}, [], None),
+        ({"cve_id": "CVE-2024-9999", "description": "new",
+          "published": "2024-01-01T00:00:00Z"}, [], None),
+    ])
+    cves = {c["cve_id"]: c for c in backend.load_cves()}
+    assert cves["CVE-2023-1234"]["first_ingested"] == "2023-06-01T00:00:00Z"  # preserved
+    assert cves["CVE-2024-9999"].get("first_ingested")  # newly stamped

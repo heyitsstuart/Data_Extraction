@@ -150,6 +150,8 @@ def _transform_cve(entry):
         ),
         "published": raw.get("published"),
         "last_modified": raw.get("lastModified"),
+        "vuln_status": raw.get("vulnStatus"),
+        "source_identifier": raw.get("sourceIdentifier"),
         "references": [
             ref["url"] for ref in raw.get("references", []) if ref.get("url")
         ],

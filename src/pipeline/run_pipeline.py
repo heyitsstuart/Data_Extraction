@@ -101,6 +101,10 @@ def _build_cve_record(cve):
     }
     if cve.get("last_modified"):
         record["last_modified"] = cve["last_modified"]
+    if cve.get("vuln_status"):
+        record["vuln_status"] = cve["vuln_status"]
+    if cve.get("source_identifier"):
+        record["source_identifier"] = cve["source_identifier"]
     return record
 
 

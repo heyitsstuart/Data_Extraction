@@ -12,15 +12,21 @@ from src.load.run_load import (
 )
 
 # Three CVEs exercising the edge cases that matter:
-#   0001 - 2 CPEs (one shared with 0002), CVSS, 2 CWEs, 2 references, last_modified
-#   0002 - shares a product with 0001 (dim dedup), CVSS, 1 CWE, no refs, no last_modified
-#   0003 - NO CPE, NO CVSS, empty cwe, no refs  (the "still belongs in cve_fact" case)
+#   0001 - 2 CPEs (one shared with 0002), CVSS, 2 CWEs, 2 references, last_modified;
+#          Analyzed, first_ingested set (date role)
+#   0002 - shares a product with 0001 (dim dedup), CVSS, 1 CWE, no refs, no
+#          last_modified; Awaiting Analysis, first_ingested set
+#   0003 - NO CPE, NO CVSS, empty cwe, no refs (the "still belongs in cve_fact" case);
+#          Rejected (is_rejected), NO first_ingested (NULL date role)
 _CVE = [
     {
         "cve_id": "CVE-2024-0001",
         "descriptions": "first",
         "published": "2024-01-01T00:00:00",
         "last_modified": "2024-02-01T00:00:00",
+        "first_ingested": "2024-02-15T10:00:00",
+        "vuln_status": "Analyzed",
+        "source_identifier": "nvd@nist.gov",
         "references": ["http://example.com/a", "http://example.com/b"],
         "cwe": ["CWE-79", "CWE-89"],
     },
@@ -28,6 +34,9 @@ _CVE = [
         "cve_id": "CVE-2024-0002",
         "descriptions": "second",
         "published": "2024-01-05T00:00:00",
+        "first_ingested": "2024-02-20T10:00:00",
+        "vuln_status": "Awaiting Analysis",
+        "source_identifier": "cna@vendor.com",
         "references": [],
         "cwe": ["CWE-79"],
     },
@@ -35,6 +44,8 @@ _CVE = [
         "cve_id": "CVE-2024-0003",
         "descriptions": "third",
         "published": "2024-03-01T00:00:00",
+        "vuln_status": "Rejected",
+        "source_identifier": "nvd@nist.gov",
         "references": [],
         "cwe": [],
     },
@@ -188,6 +199,19 @@ def test_mart_cvss_methodology(con):
     ]
 
 
+def test_mart_severity_trends(con):
+    # Severity/volume over time: one row per (year, month, severity), every CVE
+    # counted whether scored or not (NULL severity = unscored volume).
+    rows = con.execute(
+        "SELECT year, month, base_severity, cve_count "
+        "FROM mart_severity_trends ORDER BY year, month, base_severity NULLS FIRST"
+    ).fetchall()
+    # 0001 is CRITICAL in 2024-01; 0002 unscored in 2024-01; 0003 unscored in 2024-03.
+    assert (2024, 1, "CRITICAL", 1) in rows
+    assert [r for r in rows if r[1] == 3] == [(2024, 3, None, 1)]
+    assert sum(r[3] for r in rows) == 3  # no CVE dropped from the trend
+
+
 def test_count_measures(con):
     # product_count / cwe_count let CVEs be ranked by breadth without joining bridges.
     rows = dict(con.execute(
@@ -246,6 +270,44 @@ def test_role_playing_date_keys(con):
     ) is None
 
 
+def test_status_and_source_on_fact(con):
+    # vuln_status and source_identifier are degenerate attributes on cve_fact.
+    rows = dict(con.execute(
+        "SELECT cve_id, vuln_status FROM cve_fact"
+    ).fetchall())
+    assert rows == {
+        "CVE-2024-0001": "Analyzed",
+        "CVE-2024-0002": "Awaiting Analysis",
+        "CVE-2024-0003": "Rejected",
+    }
+    src = dict(con.execute("SELECT cve_id, source_identifier FROM cve_fact").fetchall())
+    assert src == {
+        "CVE-2024-0001": "nvd@nist.gov",
+        "CVE-2024-0002": "cna@vendor.com",
+        "CVE-2024-0003": "nvd@nist.gov",
+    }
+
+
+def test_is_rejected_flag(con):
+    # is_rejected is derived from vuln_status; non-rejected (incl. NULL status) is False.
+    rows = dict(con.execute("SELECT cve_id, is_rejected FROM cve_fact").fetchall())
+    assert rows == {
+        "CVE-2024-0001": False,
+        "CVE-2024-0002": False,
+        "CVE-2024-0003": True,
+    }
+
+
+def test_first_ingested_date_role(con):
+    # first_ingested resolves to a third role-playing date key; NULL when unset.
+    fi = dict(con.execute(
+        "SELECT cve_id, first_ingested_date_key FROM cve_fact"
+    ).fetchall())
+    assert fi["CVE-2024-0001"] == 20240215
+    assert fi["CVE-2024-0002"] == 20240220
+    assert fi["CVE-2024-0003"] is None  # no first_ingested -> NULL
+
+
 def test_date_dim_is_gap_free(con):
     # Calendar spans 2024-01-01 .. 2024-03-01 inclusive with no gaps.
     assert _scalar(con, "SELECT min(date_key) FROM date_dim") == 20240101
@@ -266,6 +328,7 @@ def test_date_dim_is_gap_free(con):
         ("cve_cvss_bridge", "cvss_key", "cvss_dim", "cvss_key"),
         ("cve_fact", "published_date_key", "date_dim", "date_key"),
         ("cve_fact", "last_modified_date_key", "date_dim", "date_key"),
+        ("cve_fact", "first_ingested_date_key", "date_dim", "date_key"),
     ],
 )
 def test_referential_integrity(con, child, child_key, parent, parent_key):
@@ -297,3 +360,31 @@ def test_load_is_idempotent(con, store_dir):
 
 def test_tables_export_is_star_plus_marts():
     assert TABLES == STAR_TABLES + MART_VIEWS
+
+
+def test_load_tolerates_unenriched_store(tmp_path):
+    # The migrated on-disk store before live re-ingestion: the new fields are present
+    # but NULL on every record, so read_json_auto infers them as JSON. JSON columns
+    # can't be compared to a string or cast to a timestamp directly, so the
+    # status/rejected/date-role logic must TRY_CAST them. This reproduces the case
+    # that fails without that guard.
+    d = tmp_path / "processed"
+    d.mkdir()
+    (d / "cve_store.json").write_text(json.dumps([
+        {"cve_id": "CVE-2024-9000", "descriptions": "legacy",
+         "published": "2024-01-01T00:00:00", "last_modified": "2024-01-02T00:00:00",
+         "references": [], "cwe": [],
+         "vuln_status": None, "source_identifier": None, "first_ingested": None},
+    ]), encoding="utf-8")
+    # Populated side stores so read_json_auto still infers their columns.
+    (d / "cpe_store.json").write_text(json.dumps(_CPE), encoding="utf-8")
+    (d / "cvss_store.json").write_text(json.dumps(_CVSS), encoding="utf-8")
+
+    connection = duckdb.connect(":memory:")
+    load_warehouse(connection, str(d))  # must not raise
+
+    row = connection.execute(
+        "SELECT vuln_status, source_identifier, is_rejected, first_ingested_date_key "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert row == (None, None, False, None)

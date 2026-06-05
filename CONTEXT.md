@@ -76,7 +76,7 @@ data/processed/*.json
 data/warehouse.duckdb
    core star:  cve_fact · date_dim · cpe_dim · cwe_dim · cvss_dim
                cve_cpe_bridge · cve_cwe_bridge · cve_reference_bridge · cve_cvss_bridge
-   marts:      mart_cvss_methodology (more land in later slices)
+   marts:      mart_cvss_methodology · mart_severity_trends (more land in later slices)
 ```
 
 ---
@@ -85,7 +85,7 @@ data/warehouse.duckdb
 
 | Module | Responsibility |
 |--------|---------------|
-| `src/extract/cve_api.py` | Fetches published and modified CVEs from NVD API v2 with pagination and retry/backoff; extracts `descriptions`, `references`, `cwe`, `configurations`, and `metrics` from each raw entry via `_transform_cve()`. `_clean_description()` folds whitespace artifacts and Unicode punctuation (smart quotes, en/em dashes, non-breaking hyphen, ellipsis) to ASCII |
+| `src/extract/cve_api.py` | Fetches published and modified CVEs from NVD API v2 with pagination and retry/backoff; extracts `descriptions`, `references`, `cwe`, `configurations`, `metrics`, and the NVD `vuln_status` / `source_identifier` from each raw entry via `_transform_cve()`. `_clean_description()` folds whitespace artifacts and Unicode punctuation (smart quotes, en/em dashes, non-breaking hyphen, ellipsis) to ASCII |
 | `src/transform/merger.py` | Deduplicates CVEs from both feeds; keeps the record with the newer timestamp |
 | `src/transform/cpe_extractor.py` | Walks `configurations → nodes → cpeMatch` and extracts `criteria` strings for vulnerable entries |
 | `src/transform/normalizer.py` | Parses CPE 2.3 strings into structured dicts; applies normalization rules |
@@ -94,8 +94,8 @@ data/warehouse.duckdb
 | `src/store/backends.py` | `FilesystemBackend` (atomic writes, checkpoint) and `InMemoryBackend` (test double) |
 | `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows) |
 | `src/load/run_load.py` | `load_warehouse(con, store_dir)` runs `build_star` (schema.sql) then `build_marts` (marts.sql) in a single transaction and returns table row counts; `run()` connects to the on-disk warehouse. `STAR_TABLES` / `MART_VIEWS` / `TABLES` name the built objects. `__main__.py` is the `python -m src.load` CLI |
-| `src/load/schema.sql` | Declarative core star build: `cve_fact`, `date_dim`, `cpe_dim`, `cwe_dim`, `cve_cpe_bridge`, `cve_cwe_bridge`, `cve_reference_bridge` via DuckDB `read_json_auto` |
-| `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star). Two-layer build harness; concrete marts land in later slices |
+| `src/load/schema.sql` | Declarative core star build: `cve_fact`, `date_dim`, `cpe_dim`, `cwe_dim`, `cvss_dim`, and the four bridges via DuckDB `read_json_auto`. Sparse enrichment columns (`vuln_status`/`source_identifier`/`first_ingested`) are `TRY_CAST` to VARCHAR so an all-NULL column inferred as JSON still loads |
+| `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star): `mart_cvss_methodology`, `mart_severity_trends`; more land in later slices |
 | `src/config/config.py` | Constants: `OUTPUT_DIR`, `LAST_RUN_FILE`, `API_URL`, `API_KEY` |
 
 ---
@@ -115,7 +115,10 @@ Array of CVE records. Each entry:
   "references": [
     "https://github.com/Hwwg/cve/issues/14"
   ],
-  "cwe": ["CWE-266", "CWE-285"]
+  "cwe": ["CWE-266", "CWE-285"],
+  "vuln_status": "Analyzed",
+  "source_identifier": "nvd@nist.gov",
+  "first_ingested": "2026-06-05T12:00:00+00:00"
 }
 ```
 
@@ -123,6 +126,8 @@ Array of CVE records. Each entry:
 - `references` — flat array of URL strings; `[]` when none.
 - `cwe` — array of CWE ID strings (e.g. `"CWE-79"`); `[]` when none.
 - `last_modified` — present only when the CVE has been modified after initial publication.
+- `vuln_status` / `source_identifier` — NVD analysis state (Analyzed / Awaiting Analysis / Modified / Rejected) and reporting source; carried straight from the API. `NULL` on records ingested before this tracking shipped.
+- `first_ingested` — **set-once** ingestion timestamp, stamped by `CVEStore` on first append and never overwritten by a later (newer) replacement. `NULL` on pre-existing records until they are next re-seen.
 
 ### `data/processed/cpe_store.json`
 
@@ -205,13 +210,15 @@ ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate
 
 `python -m src.load` builds a **two-layer** DuckDB warehouse at `data/warehouse.duckdb` for analytical / research SQL: a single-fact **core star** (source of truth) plus a derived **marts layer** (thin projections, one per analytical goal). The build is **SQL-first** (`src/load/schema.sql` + `src/load/marts.sql`): DuckDB reads the JSON stores natively via `read_json_auto`, and every object is a `CREATE OR REPLACE … AS SELECT`. The star and marts build in **one transaction**, so a mid-load failure rolls back to the prior good warehouse. It is a **full, idempotent rebuild** each run — the JSON stores already hold the deduped current state, so 20K rows rebuild in well under a second (and this scales to ~full-NVD before rebuild time becomes a concern). Table naming uses the suffix convention `*_fact` / `*_dim` / `*_bridge`.
 
-> This is the foundational spine, built only from data already in the JSON stores. Enrichments owned by later slices — multi-version CVSS, CPE version ranges, reference tags/source, `vuln_status`/`source_identifier`, set-once `first_ingested`, CPE titles/deprecation, `cwe_type`, and the concrete marts — are intentionally absent for now. See `issues/prd.md`.
+> Enrichments still owned by later slices — CPE version ranges, reference tags/source, CPE titles/deprecation, `cwe_type`, and the remaining marts — are intentionally absent for now. Multi-version CVSS, and `vuln_status`/`source_identifier`/set-once `first_ingested` (+ `mart_severity_trends`) have landed. See `issues/prd.md`.
 
 ### Core star schema
 
 ```
 cve_fact            -- grain: 1 row per CVE (from cve_store)
   cve_id (PK), published_date_key → date_dim, last_modified_date_key → date_dim,
+  first_ingested_date_key → date_dim (NULL until a CVE is re-seen after first-ingested
+  tracking shipped), vuln_status, source_identifier, is_rejected (derived from status),
   description, product_count, cwe_count, and the headline CVSS measures folded in
   from the Primary/newest selection: base_score, base_severity, attack_vector,
   attack_complexity, privileges_required, user_interaction (NULL when no Primary)
@@ -237,13 +244,13 @@ cve_cvss_bridge(cve_id, cvss_key, source_type, source_identifier)
 
 - **`cve_fact` always has one row per CVE**, including CVEs with no CPE (~58%) and no CVSS (~14%). It is derived from `cve_store` (the authoritative entity list), CVSS folded in via `LEFT JOIN`. `product_count` / `cwe_count` are additive breadth measures so a CVE can be ranked without joining the bridges.
 - **Missing data is `NULL`, never a sentinel.** Aggregates over the float `base_score` (`AVG`, `MIN`, percentiles) ignore the NULL rows automatically; `COUNT(base_score)` vs `COUNT(*)` gives scored-coverage for free. Apply `COALESCE(base_severity, 'UNKNOWN')` **at query time** for a labeled bucket.
-- **`date_dim` is one-row-per-day**, not per-CVE: many CVEs sharing a date all reference the same day row. `published` and `last_modified` are a role-playing dimension (two FKs into the same `date_dim`).
+- **`date_dim` is one-row-per-day**, not per-CVE: many CVEs sharing a date all reference the same day row. `published`, `last_modified`, and `first_ingested` are a role-playing dimension (three FKs into the same `date_dim`); the calendar spans all three. `first_ingested` is **set-once** in `CVEStore` — stamped on first append, never overwritten by a later (newer) replacement.
 - **Keys:** natural where clean (`cwe_id`, `date_key`); a deterministic md5 hash only for `cpe_dim`, recomputed identically in the bridge so no join-back is needed.
 - References are exploded into `cve_reference_bridge` (one row per url); FK constraints and manual indexes are intentionally omitted (columnar engine + clean derivation make them redundant).
 
 ### Marts layer
 
-`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. **`mart_cvss_methodology`** (one row per version × scorer with coverage + average score composition) is built; `mart_severity_trends`, `mart_vendor_risk`, and `mart_exploitability` land in later slices. The harness is `build_marts` / `MART_VIEWS` in `run_load.py`.
+`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. Built: **`mart_cvss_methodology`** (one row per version × scorer with coverage + average score composition) and **`mart_severity_trends`** (one row per published year × month × headline severity, with `cve_count` + `avg_base_score`; unscored CVEs keep a NULL-severity row so volume is never truncated). `mart_vendor_risk` and `mart_exploitability` land in later slices. The harness is `build_marts` / `MART_VIEWS` in `run_load.py`.
 
 ### Example queries
 

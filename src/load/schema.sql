@@ -10,8 +10,9 @@
 -- tags/source, status/source, first_ingested, CPE titles, cwe_type) are absent.
 
 -- date_dim: one row per calendar day, generated gap-free across the full span of
--- published/last_modified so time-series queries never skip an empty period.
--- Role-played by the published and last_modified date keys on cve_fact.
+-- published/last_modified/first_ingested so time-series queries never skip an empty
+-- period. Role-played by the published, last_modified, and first_ingested date keys
+-- on cve_fact.
 CREATE OR REPLACE TABLE date_dim AS
 WITH bounds AS (
     SELECT min(d) AS min_d, max(d) AS max_d
@@ -22,6 +23,10 @@ WITH bounds AS (
         SELECT CAST(last_modified AS TIMESTAMP)::DATE
         FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
         WHERE last_modified IS NOT NULL
+        UNION ALL
+        SELECT CAST(first_ingested AS TIMESTAMP)::DATE
+        FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
+        WHERE first_ingested IS NOT NULL
     )
 ),
 days AS (
@@ -130,8 +135,10 @@ FROM (
 -- when it has no CPE and no CVSS. The headline CVSS measures are folded in from the
 -- Primary/newest selection above; missing (no Primary) stays NULL so aggregates
 -- ignore it. product_count / cwe_count are additive breadth measures so a CVE can be
--- ranked without joining the bridges. published_date_key / last_modified_date_key
--- are role-playing references into date_dim.
+-- ranked without joining the bridges. published_date_key / last_modified_date_key /
+-- first_ingested_date_key are role-playing references into date_dim (first_ingested
+-- NULL until a CVE is re-seen after first-ingested tracking shipped). vuln_status /
+-- source_identifier are degenerate attributes; is_rejected is derived from status.
 CREATE OR REPLACE TABLE cve_fact AS
 SELECT
     c.cve_id,
@@ -140,6 +147,17 @@ SELECT
         WHEN c.last_modified IS NOT NULL
         THEN CAST(strftime(CAST(c.last_modified AS TIMESTAMP), '%Y%m%d') AS INTEGER)
     END                                                                 AS last_modified_date_key,
+    -- TRY_CAST AS VARCHAR normalizes these sparse enrichment columns: read_json_auto
+    -- infers an all-NULL column as JSON, which can't be compared to a string or cast
+    -- to a timestamp directly. TRY_CAST collapses JSON-null to SQL NULL and is an
+    -- identity on the populated VARCHAR shape, so both load paths behave identically.
+    CASE
+        WHEN c.first_ingested IS NOT NULL
+        THEN CAST(strftime(CAST(TRY_CAST(c.first_ingested AS VARCHAR) AS TIMESTAMP), '%Y%m%d') AS INTEGER)
+    END                                                                 AS first_ingested_date_key,
+    TRY_CAST(c.vuln_status AS VARCHAR)                                  AS vuln_status,
+    TRY_CAST(c.source_identifier AS VARCHAR)                            AS source_identifier,
+    COALESCE(TRY_CAST(c.vuln_status AS VARCHAR) = 'Rejected', FALSE)    AS is_rejected,
     c.descriptions                                                      AS description,
     h.base_score,
     h.base_severity,

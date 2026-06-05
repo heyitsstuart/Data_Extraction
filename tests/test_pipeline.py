@@ -4,8 +4,14 @@ Covers description normalization (``_clean_description``) and CPE
 deduplication (``_build_cpe_records``). No network access required.
 """
 
-from src.extract.cve_api import _clean_description
-from src.pipeline.run_pipeline import _build_cpe_records
+import json
+import os
+
+import jsonschema
+import pytest
+
+from src.extract.cve_api import _clean_description, _transform_cve
+from src.pipeline.run_pipeline import _build_cpe_records, _build_cve_record
 
 
 def _cve_with_criteria(*criteria):
@@ -56,3 +62,80 @@ def test_build_cpe_records_dedupes_identical_normalized_rows():
 
 def test_build_cpe_records_empty_when_no_configurations():
     assert _build_cpe_records({}, "CVE-2026-0001") == []
+
+
+def _nvd_entry(**overrides):
+    """A minimal raw NVD API vulnerability entry for _transform_cve."""
+    cve = {
+        "id": "CVE-2024-1000",
+        "published": "2024-01-01T00:00:00",
+        "lastModified": "2024-02-01T00:00:00",
+        "vulnStatus": "Analyzed",
+        "sourceIdentifier": "nvd@nist.gov",
+        "descriptions": [{"lang": "en", "value": "a flaw"}],
+        "references": [],
+        "weaknesses": [],
+        "configurations": [],
+        "metrics": {},
+    }
+    cve.update(overrides)
+    return {"cve": cve}
+
+
+def test_transform_cve_retains_vuln_status_and_source_identifier():
+    record = _transform_cve(_nvd_entry())
+    assert record["vuln_status"] == "Analyzed"
+    assert record["source_identifier"] == "nvd@nist.gov"
+
+
+def test_transform_cve_status_source_absent_is_none():
+    # An entry missing the fields yields None rather than KeyError.
+    record = _transform_cve(_nvd_entry(vulnStatus=None, sourceIdentifier=None))
+    assert record["vuln_status"] is None
+    assert record["source_identifier"] is None
+
+
+def test_build_cve_record_carries_status_and_source():
+    cve = {
+        "cve_id": "CVE-2024-1000",
+        "descriptions": "a flaw",
+        "published": "2024-01-01T00:00:00",
+        "vuln_status": "Analyzed",
+        "source_identifier": "nvd@nist.gov",
+    }
+    record = _build_cve_record(cve)
+    assert record["vuln_status"] == "Analyzed"
+    assert record["source_identifier"] == "nvd@nist.gov"
+
+
+def test_build_cve_record_omits_absent_status_and_source():
+    record = _build_cve_record(
+        {"cve_id": "CVE-2024-1001", "descriptions": "x", "published": "2024-01-01T00:00:00"}
+    )
+    assert "vuln_status" not in record
+    assert "source_identifier" not in record
+
+
+def _cve_schema():
+    base = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    with open(os.path.join(base, "cve_schema.json")) as f:
+        return json.load(f)
+
+
+def test_cve_schema_accepts_status_source_first_ingested():
+    # additionalProperties is false, so the enriched record must validate explicitly.
+    record = {
+        "cve_id": "CVE-2024-1000", "descriptions": "x", "published": "2024-01-01T00:00:00",
+        "references": [], "cwe": [],
+        "vuln_status": "Analyzed", "source_identifier": "nvd@nist.gov",
+        "first_ingested": "2024-06-01T00:00:00+00:00",
+    }
+    jsonschema.validate(record, _cve_schema())  # must not raise
+
+
+def test_cve_schema_still_accepts_minimal_record():
+    record = {
+        "cve_id": "CVE-2024-1001", "descriptions": "x", "published": "2024-01-01T00:00:00",
+        "references": [], "cwe": [],
+    }
+    jsonschema.validate(record, _cve_schema())
