@@ -1,0 +1,15 @@
+-- Marts layer for the CVE data warehouse (derived, goal-oriented projections).
+-- Each mart is a thin `CREATE OR REPLACE … AS SELECT` projection off the core
+-- star, one per analytical goal, cheap to rebuild and extend. The loader renders
+-- and executes this file in the SAME transaction as the core star (schema.sql), so
+-- the whole warehouse rebuilds atomically.
+--
+-- This file is the two-layer build harness. Concrete marts land in later slices:
+--   - mart_severity_trends   (severity/volume over time)
+--   - mart_vendor_risk       (vendor/product risk ranking)
+--   - mart_cvss_methodology  (cross-version / scorer comparison)
+--   - mart_exploitability    (attack vector + patch/exploit availability)
+-- Each new mart appends a statement here and its name to MART_VIEWS in run_load.py.
+--
+-- {{STORE_DIR}} is available for substitution but marts read the star, not the
+-- stores. No concrete marts in this slice — the harness simply runs cleanly.

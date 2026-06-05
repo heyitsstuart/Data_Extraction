@@ -74,8 +74,9 @@ data/processed/*.json
         │  (DuckDB read_json_auto + CREATE OR REPLACE, single transaction)
         ▼
 data/warehouse.duckdb
-   dim_date · dim_product · dim_cwe
-   fact_cve · bridge_cve_product · bridge_cve_cwe
+   core star:  cve_fact · date_dim · cpe_dim · cwe_dim
+               cve_cpe_bridge · cve_cwe_bridge · cve_reference_bridge
+   marts:      (harness in place; concrete marts land in later slices)
 ```
 
 ---
@@ -92,8 +93,9 @@ data/warehouse.duckdb
 | `src/store/cve_store.py` | `CVEStore` class with `append`, `replace`, and `bulk_update` operations; `StoreBackend` protocol |
 | `src/store/backends.py` | `FilesystemBackend` (atomic writes, checkpoint) and `InMemoryBackend` (test double) |
 | `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows) |
-| `src/load/run_load.py` | `load_warehouse(con, store_dir)` renders `schema.sql`, runs it in a single transaction, and returns table row counts; `run()` connects to the on-disk warehouse. `__main__.py` is the `python -m src.load` CLI |
-| `src/load/schema.sql` | Declarative star-schema build: `dim_date`, `dim_product`, `dim_cwe`, `fact_cve`, `bridge_cve_product`, `bridge_cve_cwe` via DuckDB `read_json_auto` |
+| `src/load/run_load.py` | `load_warehouse(con, store_dir)` runs `build_star` (schema.sql) then `build_marts` (marts.sql) in a single transaction and returns table row counts; `run()` connects to the on-disk warehouse. `STAR_TABLES` / `MART_VIEWS` / `TABLES` name the built objects. `__main__.py` is the `python -m src.load` CLI |
+| `src/load/schema.sql` | Declarative core star build: `cve_fact`, `date_dim`, `cpe_dim`, `cwe_dim`, `cve_cpe_bridge`, `cve_cwe_bridge`, `cve_reference_bridge` via DuckDB `read_json_auto` |
+| `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star). Two-layer build harness; concrete marts land in later slices |
 | `src/config/config.py` | Constants: `OUTPUT_DIR`, `LAST_RUN_FILE`, `API_URL`, `API_KEY` |
 
 ---
@@ -183,50 +185,57 @@ ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate
 
 ## Data Warehouse
 
-`python -m src.load` builds a DuckDB star schema at `data/warehouse.duckdb` for analytical / research SQL. The build is **SQL-first** (`src/load/schema.sql`): DuckDB reads the JSON stores natively via `read_json_auto`, and every table is a `CREATE OR REPLACE … AS SELECT`. The whole build runs in **one transaction**, so a mid-load failure rolls back to the prior good warehouse. It is a **full rebuild** each run — the JSON stores already hold the deduped current state, so 20K rows rebuild in well under a second (and this scales to ~full-NVD before rebuild time becomes a concern).
+`python -m src.load` builds a **two-layer** DuckDB warehouse at `data/warehouse.duckdb` for analytical / research SQL: a single-fact **core star** (source of truth) plus a derived **marts layer** (thin projections, one per analytical goal). The build is **SQL-first** (`src/load/schema.sql` + `src/load/marts.sql`): DuckDB reads the JSON stores natively via `read_json_auto`, and every object is a `CREATE OR REPLACE … AS SELECT`. The star and marts build in **one transaction**, so a mid-load failure rolls back to the prior good warehouse. It is a **full, idempotent rebuild** each run — the JSON stores already hold the deduped current state, so 20K rows rebuild in well under a second (and this scales to ~full-NVD before rebuild time becomes a concern). Table naming uses the suffix convention `*_fact` / `*_dim` / `*_bridge`.
 
-### Schema
+> This is the foundational spine, built only from data already in the JSON stores. Enrichments owned by later slices — multi-version CVSS, CPE version ranges, reference tags/source, `vuln_status`/`source_identifier`, set-once `first_ingested`, CPE titles/deprecation, `cwe_type`, and the concrete marts — are intentionally absent for now. See `issues/prd.md`.
+
+### Core star schema
 
 ```
-fact_cve            -- grain: 1 row per CVE (from cve_store)
-  cve_id (PK), published_date_key → dim_date, last_modified_date_key → dim_date,
-  published_ts, descriptions, references (LIST), and the 1:1 CVSS measures
+cve_fact            -- grain: 1 row per CVE (from cve_store)
+  cve_id (PK), published_date_key → date_dim, last_modified_date_key → date_dim,
+  description, product_count, cwe_count, and the headline 1:1 CVSS measures
   folded in: base_score, base_severity, attack_vector, attack_complexity,
   privileges_required, user_interaction
-dim_date            -- 1 row per calendar day, generated gap-free across the data span
+date_dim            -- 1 row per calendar day, generated gap-free across the data span
   date_key (PK, YYYYMMDD), full_date, year, quarter, month, month_name, day,
   day_of_week, is_weekend
-dim_product         -- deduped affected products
-  product_key (PK = md5 of the 8 CPE fields), part, vendor, product, version,
+cpe_dim             -- deduped affected products
+  cpe_key (PK = md5 of the 8 CPE fields), part, vendor, product, version,
   update, edition, target_software, target_hardware
-dim_cwe             -- distinct CWE ids (cwe_id PK, e.g. 'CWE-79')
-bridge_cve_product(cve_id, product_key)   -- many-to-many CVE ↔ product
-bridge_cve_cwe(cve_id, cwe_id)            -- many-to-many CVE ↔ CWE
+cwe_dim             -- distinct CWE ids (cwe_id PK, e.g. 'CWE-79')
+cve_cpe_bridge(cve_id, cpe_key)           -- many-to-many CVE ↔ product
+cve_cwe_bridge(cve_id, cwe_id)            -- many-to-many CVE ↔ CWE
+cve_reference_bridge(cve_id, url)         -- one row per reference url
 ```
 
 ### Modeling rules
 
-- **`fact_cve` always has one row per CVE**, including CVEs with no CPE (~58%) and no CVSS (~14%). It is derived from `cve_store` (the authoritative entity list), CVSS folded in via `LEFT JOIN`.
+- **`cve_fact` always has one row per CVE**, including CVEs with no CPE (~58%) and no CVSS (~14%). It is derived from `cve_store` (the authoritative entity list), CVSS folded in via `LEFT JOIN`. `product_count` / `cwe_count` are additive breadth measures so a CVE can be ranked without joining the bridges.
 - **Missing data is `NULL`, never a sentinel.** Aggregates over the float `base_score` (`AVG`, `MIN`, percentiles) ignore the NULL rows automatically; `COUNT(base_score)` vs `COUNT(*)` gives scored-coverage for free. Apply `COALESCE(base_severity, 'UNKNOWN')` **at query time** for a labeled bucket.
-- **`dim_date` is one-row-per-day**, not per-CVE: many CVEs sharing a date all reference the same day row. `published` and `last_modified` are a role-playing dimension (two FKs into the same `dim_date`).
-- **Keys:** natural where clean (`cwe_id`, `date_key`); a deterministic md5 hash only for `dim_product`, recomputed identically in the bridge so no join-back is needed.
-- `references` is a DuckDB `LIST(VARCHAR)` column on `fact_cve` (explode with `unnest`); FK constraints and manual indexes are intentionally omitted (columnar engine + clean derivation make them redundant).
+- **`date_dim` is one-row-per-day**, not per-CVE: many CVEs sharing a date all reference the same day row. `published` and `last_modified` are a role-playing dimension (two FKs into the same `date_dim`).
+- **Keys:** natural where clean (`cwe_id`, `date_key`); a deterministic md5 hash only for `cpe_dim`, recomputed identically in the bridge so no join-back is needed.
+- References are exploded into `cve_reference_bridge` (one row per url); FK constraints and manual indexes are intentionally omitted (columnar engine + clean derivation make them redundant).
+
+### Marts layer
+
+`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. The two-layer harness (`build_marts`, `MART_VIEWS`) is in place; concrete marts (`mart_severity_trends`, `mart_vendor_risk`, `mart_cvss_methodology`, `mart_exploitability`) land in later slices.
 
 ### Example queries
 
 ```sql
 -- Severity breakdown, with the no-CVSS CVEs as an explicit bucket
 SELECT COALESCE(base_severity, '(none)') AS severity, count(*)
-FROM fact_cve GROUP BY 1 ORDER BY 2 DESC;
+FROM cve_fact GROUP BY 1 ORDER BY 2 DESC;
 
 -- Top vendors by CVE count
 SELECT d.vendor, count(DISTINCT b.cve_id) AS cves
-FROM bridge_cve_product b JOIN dim_product d USING (product_key)
+FROM cve_cpe_bridge b JOIN cpe_dim d USING (cpe_key)
 GROUP BY 1 ORDER BY 2 DESC LIMIT 10;
 
--- CVEs published per month (gap-free thanks to dim_date)
+-- CVEs published per month (gap-free thanks to date_dim)
 SELECT dd.year, dd.month, count(*) 
-FROM fact_cve f JOIN dim_date dd ON f.published_date_key = dd.date_key
+FROM cve_fact f JOIN date_dim dd ON f.published_date_key = dd.date_key
 GROUP BY 1, 2 ORDER BY 1, 2;
 ```
 
@@ -323,4 +332,4 @@ Set these in a `.env` file at the project root (loaded automatically via `python
 python -m pytest
 ```
 
-Tests do not touch the real `data/processed/` directory or `data/warehouse.duckdb`. Store tests use `InMemoryBackend`; filesystem tests use `tmp_path` fixtures. Warehouse loader tests (`tests/test_load_warehouse.py`) build the star schema in an in-memory DuckDB (`:memory:`) from tiny JSON fixtures and assert row counts, referential integrity, dimension dedup, NULL-on-missing-CVSS, and load idempotency.
+Tests do not touch the real `data/processed/` directory or `data/warehouse.duckdb`. Store tests use `InMemoryBackend`; filesystem tests use `tmp_path` fixtures. Warehouse loader tests (`tests/test_load_warehouse.py`) build the core star + marts in an in-memory DuckDB (`:memory:`) from tiny JSON fixtures and assert the suffix naming, grains, referential integrity, dimension dedup, NULL-on-missing-CVSS, count measures, gap-free dates, the marts harness, and load idempotency.
