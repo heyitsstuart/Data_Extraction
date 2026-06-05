@@ -5,23 +5,38 @@ import duckdb
 from ..config.config import OUTPUT_DIR
 
 _SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
+_MARTS_PATH = os.path.join(os.path.dirname(__file__), "marts.sql")
 DATA_DIR = os.path.dirname(OUTPUT_DIR)
 DEFAULT_DB_PATH = os.path.join(DATA_DIR, "warehouse.duckdb")
 
-# Tables built by schema.sql, in no particular order — used for the row-count summary.
-TABLES = [
-    "dim_date",
-    "dim_product",
-    "bridge_cve_product",
-    "bridge_cve_cwe",
-    "dim_cwe",
-    "fact_cve",
+# Core star tables built by schema.sql, in no particular order — used for the
+# row-count summary and the test suite. Suffix naming: *_fact / *_dim / *_bridge.
+STAR_TABLES = [
+    "date_dim",
+    "cpe_dim",
+    "cwe_dim",
+    "cvss_dim",
+    "cve_cpe_bridge",
+    "cve_cwe_bridge",
+    "cve_reference_bridge",
+    "cve_cvss_bridge",
+    "cve_fact",
 ]
 
+# Derived marts built by marts.sql, in the order they are built. Later slices add
+# mart_vendor_risk, mart_exploitability.
+MART_VIEWS = [
+    "mart_cvss_methodology",
+    "mart_severity_trends",
+]
 
-def _render_schema(store_dir):
-    """Read schema.sql and substitute the store directory (forward slashes for DuckDB)."""
-    with open(_SCHEMA_PATH, encoding="utf-8") as f:
+# Everything the loader reports row counts for.
+TABLES = STAR_TABLES + MART_VIEWS
+
+
+def _render(path, store_dir):
+    """Read a SQL file and substitute the store directory (forward slashes for DuckDB)."""
+    with open(path, encoding="utf-8") as f:
         sql = f.read()
     return sql.replace("{{STORE_DIR}}", store_dir.replace("\\", "/"))
 
@@ -35,17 +50,33 @@ def _split_statements(sql):
     return [stmt.strip() for stmt in no_comments.split(";") if stmt.strip()]
 
 
-def load_warehouse(con, store_dir=OUTPUT_DIR):
-    """Rebuild the full star schema in ``con`` from the JSON stores in ``store_dir``.
+def build_star(con, store_dir=OUTPUT_DIR):
+    """Build the core star schema (source-of-truth layer) from the JSON stores."""
+    for stmt in _split_statements(_render(_SCHEMA_PATH, store_dir)):
+        con.execute(stmt)
 
-    Every statement runs inside a single transaction: on any failure the prior
-    warehouse is left untouched. Returns a dict of table name -> row count.
+
+def build_marts(con, store_dir=OUTPUT_DIR):
+    """Build the derived marts layer as thin projections off the star.
+
+    Currently a harness: marts.sql holds no concrete marts yet (they land in later
+    slices), so this runs cleanly and creates nothing.
     """
-    statements = _split_statements(_render_schema(store_dir))
+    for stmt in _split_statements(_render(_MARTS_PATH, store_dir)):
+        con.execute(stmt)
+
+
+def load_warehouse(con, store_dir=OUTPUT_DIR):
+    """Rebuild the full two-layer warehouse in ``con`` from the JSON stores.
+
+    The core star and the marts layer build inside a single transaction: on any
+    failure the prior warehouse is left untouched. The load is a full, idempotent
+    rebuild and performs no API calls. Returns a dict of table name -> row count.
+    """
     con.execute("BEGIN TRANSACTION")
     try:
-        for stmt in statements:
-            con.execute(stmt)
+        build_star(con, store_dir)
+        build_marts(con, store_dir)
     except Exception:
         con.execute("ROLLBACK")
         raise

@@ -3,25 +3,40 @@ import json
 import duckdb
 import pytest
 
-from src.load.run_load import TABLES, load_warehouse
+from src.load.run_load import (
+    MART_VIEWS,
+    STAR_TABLES,
+    TABLES,
+    build_marts,
+    load_warehouse,
+)
 
 # Three CVEs exercising the edge cases that matter:
-#   0001 - has 2 CPEs (one shared with 0002), CVSS, 2 CWEs, a reference, last_modified
-#   0002 - shares a product with 0001 (dim dedup), CVSS, 1 CWE, no last_modified
-#   0003 - NO CPE, NO CVSS, empty cwe  (the ~58%/14% "still belongs in fact_cve" case)
+#   0001 - 2 CPEs (one shared with 0002), CVSS, 2 CWEs, 2 references, last_modified;
+#          Analyzed, first_ingested set (date role)
+#   0002 - shares a product with 0001 (dim dedup), CVSS, 1 CWE, no refs, no
+#          last_modified; Awaiting Analysis, first_ingested set
+#   0003 - NO CPE, NO CVSS, empty cwe, no refs (the "still belongs in cve_fact" case);
+#          Rejected (is_rejected), NO first_ingested (NULL date role)
 _CVE = [
     {
         "cve_id": "CVE-2024-0001",
         "descriptions": "first",
         "published": "2024-01-01T00:00:00",
         "last_modified": "2024-02-01T00:00:00",
-        "references": ["http://example.com/a"],
+        "first_ingested": "2024-02-15T10:00:00",
+        "vuln_status": "Analyzed",
+        "source_identifier": "nvd@nist.gov",
+        "references": ["http://example.com/a", "http://example.com/b"],
         "cwe": ["CWE-79", "CWE-89"],
     },
     {
         "cve_id": "CVE-2024-0002",
         "descriptions": "second",
         "published": "2024-01-05T00:00:00",
+        "first_ingested": "2024-02-20T10:00:00",
+        "vuln_status": "Awaiting Analysis",
+        "source_identifier": "cna@vendor.com",
         "references": [],
         "cwe": ["CWE-79"],
     },
@@ -29,32 +44,55 @@ _CVE = [
         "cve_id": "CVE-2024-0003",
         "descriptions": "third",
         "published": "2024-03-01T00:00:00",
+        "vuln_status": "Rejected",
+        "source_identifier": "nvd@nist.gov",
         "references": [],
         "cwe": [],
     },
 ]
 
+_NO_WINDOW = {
+    "version_start_including": None, "version_start_excluding": None,
+    "version_end_including": None, "version_end_excluding": None, "is_vulnerable": True,
+}
 _SHARED_PRODUCT = {
     "part": "APPLICATION", "vendor": "apache", "product": "syncope", "version": "ANY",
     "update": "ANY", "edition": "ANY", "target_software": "ANY", "target_hardware": "ANY",
 }
 _CPE = [
-    {"cve_id": "CVE-2024-0001", **_SHARED_PRODUCT},
-    {"cve_id": "CVE-2024-0002", **_SHARED_PRODUCT},  # same product -> 1 dim row, 2 bridge rows
+    {"cve_id": "CVE-2024-0001", **_SHARED_PRODUCT, **_NO_WINDOW},
+    # same product -> 1 dim row, 2 bridge rows (windows live on the bridge, not the dim)
+    {"cve_id": "CVE-2024-0002", **_SHARED_PRODUCT, **_NO_WINDOW},
     {
         "cve_id": "CVE-2024-0001",
-        "part": "OPERATING_SYSTEM", "vendor": "linux", "product": "ubuntu", "version": "22.04",
+        "part": "OPERATING_SYSTEM", "vendor": "linux", "product": "ubuntu", "version": "ANY",
         "update": "ANY", "edition": "ANY", "target_software": "ANY", "target_hardware": "ANY",
+        "version_start_including": "20.04", "version_start_excluding": None,
+        "version_end_including": None, "version_end_excluding": "22.10", "is_vulnerable": True,
     },
 ]
 
+def _cvss(cve_id, version, scorer, source, vector, score, severity, av="NETWORK"):
+    return {
+        "cve_id": cve_id, "cvss_version": version, "source_type": scorer,
+        "source_identifier": source, "vector_string": vector,
+        "attack_vector": av, "attack_complexity": "LOW",
+        "privileges_required": "NONE", "user_interaction": "NONE", "scope": "UNCHANGED",
+        "confidentiality_impact": "HIGH", "integrity_impact": "HIGH",
+        "availability_impact": "HIGH", "base_severity": severity, "base_score": score,
+        "exploitability_score": 3.9, "impact_score": 5.9,
+    }
+
+
+# Multi-version / multi-scorer CVSS:
+#   0001 - Primary v3.1 (headline) + Secondary v3.1 (higher, ignored) + Primary v2.0 (older)
+#   0002 - Secondary v3.1 only -> has CVSS rows but NO Primary -> headline NULL
+#   0003 - no CVSS at all -> headline NULL
 _CVSS = [
-    {"cve_id": "CVE-2024-0001", "base_score": 9.8, "base_severity": "CRITICAL",
-     "attack_vector": "NETWORK", "attack_complexity": "LOW",
-     "privileges_required": "NONE", "user_interaction": "NONE"},
-    {"cve_id": "CVE-2024-0002", "base_score": 5.4, "base_severity": "MEDIUM",
-     "attack_vector": "NETWORK", "attack_complexity": "LOW",
-     "privileges_required": "LOW", "user_interaction": "REQUIRED"},
+    _cvss("CVE-2024-0001", "2.0", "Primary", "nvd@nist.gov", "AV:N/AC:L/Au:N/C:C/I:C/A:C", 10.0, "HIGH"),
+    _cvss("CVE-2024-0001", "3.1", "Primary", "nvd@nist.gov", "CVSS:3.1/AV:N/.../A", 9.8, "CRITICAL"),
+    _cvss("CVE-2024-0001", "3.1", "Secondary", "vendor@x.com", "CVSS:3.1/AV:N/.../B", 9.9, "CRITICAL"),
+    _cvss("CVE-2024-0002", "3.1", "Secondary", "vendor@x.com", "CVSS:3.1/AV:L/.../D", 5.4, "MEDIUM", av="LOCAL"),
 ]
 
 
@@ -79,84 +117,242 @@ def _scalar(con, sql):
     return con.execute(sql).fetchone()[0]
 
 
-def test_fact_cve_has_one_row_per_cve(con):
+def test_suffix_naming_convention():
+    # The new model uses *_fact / *_dim / *_bridge suffix naming, snake_case.
+    assert set(STAR_TABLES) == {
+        "date_dim", "cpe_dim", "cwe_dim", "cvss_dim",
+        "cve_cpe_bridge", "cve_cwe_bridge", "cve_reference_bridge", "cve_cvss_bridge",
+        "cve_fact",
+    }
+
+
+def test_cve_fact_has_one_row_per_cve(con):
     # All three CVEs appear, including the one with no CPE and no CVSS.
-    assert _scalar(con, "SELECT count(*) FROM fact_cve") == 3
-    assert _scalar(con, "SELECT count(*) FROM fact_cve WHERE cve_id = 'CVE-2024-0003'") == 1
+    assert _scalar(con, "SELECT count(*) FROM cve_fact") == 3
+    assert _scalar(con, "SELECT count(*) FROM cve_fact WHERE cve_id = 'CVE-2024-0003'") == 1
 
 
-def test_missing_cvss_is_null(con):
+def test_headline_is_primary_newest_version(con):
+    # 0001: headline = Primary v3.1 (9.8), beating its higher Secondary v3.1 (9.9)
+    # and its older Primary v2.0 (10.0).
     row = con.execute(
         "SELECT base_score, base_severity, attack_vector "
-        "FROM fact_cve WHERE cve_id = 'CVE-2024-0003'"
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0001'"
     ).fetchone()
-    assert row == (None, None, None)
-    # Present CVSS is folded in correctly.
-    assert _scalar(con, "SELECT base_score FROM fact_cve WHERE cve_id = 'CVE-2024-0001'") == 9.8
+    assert row == (9.8, "CRITICAL", "NETWORK")
+
+
+def test_headline_null_when_no_primary(con):
+    # 0002 has a Secondary score but no Primary -> headline is NULL (no fallback).
+    assert con.execute(
+        "SELECT base_score, base_severity FROM cve_fact WHERE cve_id = 'CVE-2024-0002'"
+    ).fetchone() == (None, None)
+    # 0003 has no CVSS at all -> also NULL.
+    assert con.execute(
+        "SELECT base_score, base_severity FROM cve_fact WHERE cve_id = 'CVE-2024-0003'"
+    ).fetchone() == (None, None)
 
 
 def test_aggregates_ignore_missing_scores(con):
-    # AVG over the float measure skips the NULL row automatically: (9.8 + 5.4) / 2.
-    assert _scalar(con, "SELECT round(avg(base_score), 2) FROM fact_cve") == 7.6
-    assert _scalar(con, "SELECT count(base_score) FROM fact_cve") == 2  # scored coverage
+    # Only 0001 has a Primary headline; the two NULL rows drop out of the aggregate.
+    assert _scalar(con, "SELECT round(avg(base_score), 2) FROM cve_fact") == 9.8
+    assert _scalar(con, "SELECT count(base_score) FROM cve_fact") == 1  # headline coverage
 
 
-def test_dim_product_dedupes_shared_product(con):
-    assert _scalar(con, "SELECT count(*) FROM dim_product") == 2
+def test_cvss_dim_holds_distinct_profiles(con):
+    # One row per distinct (version, vector); all four fixture vectors are distinct.
+    assert _scalar(con, "SELECT count(*) FROM cvss_dim") == 4
+    # Profile fields are carried on the dim.
+    row = con.execute(
+        "SELECT cvss_version, base_score, base_severity, scope, impact_score "
+        "FROM cvss_dim WHERE vector_string = 'CVSS:3.1/AV:N/.../A'"
+    ).fetchone()
+    assert row == ("3.1", 9.8, "CRITICAL", "UNCHANGED", 5.9)
+
+
+def test_cve_cvss_bridge_links_all_records(con):
+    # Every CVSS record is linked, carrying source_type + source_identifier.
+    assert _scalar(con, "SELECT count(*) FROM cve_cvss_bridge") == 4
+    assert _scalar(
+        con, "SELECT count(*) FROM cve_cvss_bridge WHERE cve_id = 'CVE-2024-0001'"
+    ) == 3
+    scorers = con.execute(
+        "SELECT source_type FROM cve_cvss_bridge WHERE cve_id = 'CVE-2024-0001' "
+        "ORDER BY source_type"
+    ).fetchall()
+    assert [s[0] for s in scorers] == ["Primary", "Primary", "Secondary"]
+
+
+def test_cvss_key_recomputed_identically(con):
+    # The bridge's cvss_key must resolve into cvss_dim (hash recomputed identically).
+    orphans = _scalar(
+        con,
+        "SELECT count(*) FROM cve_cvss_bridge b "
+        "LEFT JOIN cvss_dim d USING (cvss_key) WHERE d.cvss_key IS NULL",
+    )
+    assert orphans == 0
+
+
+def test_mart_cvss_methodology(con):
+    # Version x scorer comparison rows.
+    rows = con.execute(
+        "SELECT cvss_version, source_type, score_count "
+        "FROM mart_cvss_methodology ORDER BY cvss_version, source_type"
+    ).fetchall()
+    assert rows == [
+        ("2.0", "Primary", 1),
+        ("3.1", "Primary", 1),
+        ("3.1", "Secondary", 2),
+    ]
+
+
+def test_mart_severity_trends(con):
+    # Severity/volume over time: one row per (year, month, severity), every CVE
+    # counted whether scored or not (NULL severity = unscored volume).
+    rows = con.execute(
+        "SELECT year, month, base_severity, cve_count "
+        "FROM mart_severity_trends ORDER BY year, month, base_severity NULLS FIRST"
+    ).fetchall()
+    # 0001 is CRITICAL in 2024-01; 0002 unscored in 2024-01; 0003 unscored in 2024-03.
+    assert (2024, 1, "CRITICAL", 1) in rows
+    assert [r for r in rows if r[1] == 3] == [(2024, 3, None, 1)]
+    assert sum(r[3] for r in rows) == 3  # no CVE dropped from the trend
+
+
+def test_count_measures(con):
+    # product_count / cwe_count let CVEs be ranked by breadth without joining bridges.
+    rows = dict(con.execute(
+        "SELECT cve_id, product_count FROM cve_fact"
+    ).fetchall())
+    assert rows == {"CVE-2024-0001": 2, "CVE-2024-0002": 1, "CVE-2024-0003": 0}
+    cwe = dict(con.execute("SELECT cve_id, cwe_count FROM cve_fact").fetchall())
+    assert cwe == {"CVE-2024-0001": 2, "CVE-2024-0002": 1, "CVE-2024-0003": 0}
+
+
+def test_cpe_dim_dedupes_shared_product(con):
+    assert _scalar(con, "SELECT count(*) FROM cpe_dim") == 2
     shared_key = _scalar(
-        con, "SELECT product_key FROM dim_product WHERE product = 'syncope'"
+        con, "SELECT cpe_key FROM cpe_dim WHERE product = 'syncope'"
     )
     # Shared product -> single dim row, two bridge rows (0001 and 0002).
     rows = con.execute(
-        "SELECT cve_id FROM bridge_cve_product WHERE product_key = ? ORDER BY cve_id",
+        "SELECT cve_id FROM cve_cpe_bridge WHERE cpe_key = ? ORDER BY cve_id",
         [shared_key],
     ).fetchall()
     assert [r[0] for r in rows] == ["CVE-2024-0001", "CVE-2024-0002"]
-    assert _scalar(con, "SELECT count(*) FROM bridge_cve_product") == 3
+    assert _scalar(con, "SELECT count(*) FROM cve_cpe_bridge") == 3
+
+
+def test_cve_cpe_bridge_carries_version_windows(con):
+    # Version windows + is_vulnerable ride on the bridge (the dim stays identity-only).
+    row = con.execute(
+        "SELECT b.version_start_including, b.version_start_excluding, "
+        "b.version_end_including, b.version_end_excluding, b.is_vulnerable "
+        "FROM cve_cpe_bridge b JOIN cpe_dim d USING (cpe_key) WHERE d.product = 'ubuntu'"
+    ).fetchone()
+    assert row == ("20.04", None, None, "22.10", True)
+    # A product with no window passes through as NULLs, still flagged vulnerable.
+    shared = con.execute(
+        "SELECT version_start_including, version_end_excluding, is_vulnerable "
+        "FROM cve_cpe_bridge b JOIN cpe_dim d USING (cpe_key) "
+        "WHERE d.product = 'syncope' AND b.cve_id = 'CVE-2024-0001'"
+    ).fetchone()
+    assert shared == (None, None, True)
 
 
 def test_cwe_dimension_and_bridge(con):
-    assert _scalar(con, "SELECT count(*) FROM dim_cwe") == 2  # CWE-79, CWE-89
-    assert _scalar(con, "SELECT count(*) FROM bridge_cve_cwe") == 3  # 2 + 1 + 0
+    assert _scalar(con, "SELECT count(*) FROM cwe_dim") == 2  # CWE-79, CWE-89
+    assert _scalar(con, "SELECT count(*) FROM cve_cwe_bridge") == 3  # 2 + 1 + 0
     assert _scalar(
-        con, "SELECT count(*) FROM bridge_cve_cwe WHERE cve_id = 'CVE-2024-0003'"
+        con, "SELECT count(*) FROM cve_cwe_bridge WHERE cve_id = 'CVE-2024-0003'"
     ) == 0
 
 
-def test_references_list_preserved(con):
-    refs = _scalar(con, "SELECT \"references\" FROM fact_cve WHERE cve_id = 'CVE-2024-0001'")
-    assert refs == ["http://example.com/a"]
+def test_reference_bridge_explodes_urls(con):
+    # references become bridge rows (url only for this slice), one per url.
+    urls = con.execute(
+        "SELECT url FROM cve_reference_bridge WHERE cve_id = 'CVE-2024-0001' ORDER BY url"
+    ).fetchall()
+    assert [r[0] for r in urls] == ["http://example.com/a", "http://example.com/b"]
+    # CVEs with no references contribute no bridge rows.
+    assert _scalar(con, "SELECT count(*) FROM cve_reference_bridge") == 2
+    assert _scalar(
+        con, "SELECT count(*) FROM cve_reference_bridge WHERE cve_id = 'CVE-2024-0003'"
+    ) == 0
 
 
 def test_role_playing_date_keys(con):
     pub, mod = con.execute(
         "SELECT published_date_key, last_modified_date_key "
-        "FROM fact_cve WHERE cve_id = 'CVE-2024-0001'"
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0001'"
     ).fetchone()
     assert pub == 20240101
     assert mod == 20240201
     # No last_modified -> NULL modified key.
     assert _scalar(
-        con, "SELECT last_modified_date_key FROM fact_cve WHERE cve_id = 'CVE-2024-0002'"
+        con, "SELECT last_modified_date_key FROM cve_fact WHERE cve_id = 'CVE-2024-0002'"
     ) is None
 
 
-def test_dim_date_is_gap_free(con):
+def test_status_and_source_on_fact(con):
+    # vuln_status and source_identifier are degenerate attributes on cve_fact.
+    rows = dict(con.execute(
+        "SELECT cve_id, vuln_status FROM cve_fact"
+    ).fetchall())
+    assert rows == {
+        "CVE-2024-0001": "Analyzed",
+        "CVE-2024-0002": "Awaiting Analysis",
+        "CVE-2024-0003": "Rejected",
+    }
+    src = dict(con.execute("SELECT cve_id, source_identifier FROM cve_fact").fetchall())
+    assert src == {
+        "CVE-2024-0001": "nvd@nist.gov",
+        "CVE-2024-0002": "cna@vendor.com",
+        "CVE-2024-0003": "nvd@nist.gov",
+    }
+
+
+def test_is_rejected_flag(con):
+    # is_rejected is derived from vuln_status; non-rejected (incl. NULL status) is False.
+    rows = dict(con.execute("SELECT cve_id, is_rejected FROM cve_fact").fetchall())
+    assert rows == {
+        "CVE-2024-0001": False,
+        "CVE-2024-0002": False,
+        "CVE-2024-0003": True,
+    }
+
+
+def test_first_ingested_date_role(con):
+    # first_ingested resolves to a third role-playing date key; NULL when unset.
+    fi = dict(con.execute(
+        "SELECT cve_id, first_ingested_date_key FROM cve_fact"
+    ).fetchall())
+    assert fi["CVE-2024-0001"] == 20240215
+    assert fi["CVE-2024-0002"] == 20240220
+    assert fi["CVE-2024-0003"] is None  # no first_ingested -> NULL
+
+
+def test_date_dim_is_gap_free(con):
     # Calendar spans 2024-01-01 .. 2024-03-01 inclusive with no gaps.
-    assert _scalar(con, "SELECT min(date_key) FROM dim_date") == 20240101
-    assert _scalar(con, "SELECT max(date_key) FROM dim_date") == 20240301
+    assert _scalar(con, "SELECT min(date_key) FROM date_dim") == 20240101
+    assert _scalar(con, "SELECT max(date_key) FROM date_dim") == 20240301
     expected_days = _scalar(con, "SELECT datediff('day', DATE '2024-01-01', DATE '2024-03-01') + 1")
-    assert _scalar(con, "SELECT count(*) FROM dim_date") == expected_days
+    assert _scalar(con, "SELECT count(*) FROM date_dim") == expected_days
 
 
 @pytest.mark.parametrize(
     "child, child_key, parent, parent_key",
     [
-        ("bridge_cve_product", "cve_id", "fact_cve", "cve_id"),
-        ("bridge_cve_product", "product_key", "dim_product", "product_key"),
-        ("bridge_cve_cwe", "cve_id", "fact_cve", "cve_id"),
-        ("bridge_cve_cwe", "cwe_id", "dim_cwe", "cwe_id"),
-        ("fact_cve", "published_date_key", "dim_date", "date_key"),
+        ("cve_cpe_bridge", "cve_id", "cve_fact", "cve_id"),
+        ("cve_cpe_bridge", "cpe_key", "cpe_dim", "cpe_key"),
+        ("cve_cwe_bridge", "cve_id", "cve_fact", "cve_id"),
+        ("cve_cwe_bridge", "cwe_id", "cwe_dim", "cwe_id"),
+        ("cve_reference_bridge", "cve_id", "cve_fact", "cve_id"),
+        ("cve_cvss_bridge", "cve_id", "cve_fact", "cve_id"),
+        ("cve_cvss_bridge", "cvss_key", "cvss_dim", "cvss_key"),
+        ("cve_fact", "published_date_key", "date_dim", "date_key"),
+        ("cve_fact", "last_modified_date_key", "date_dim", "date_key"),
+        ("cve_fact", "first_ingested_date_key", "date_dim", "date_key"),
     ],
 )
 def test_referential_integrity(con, child, child_key, parent, parent_key):
@@ -169,8 +365,64 @@ def test_referential_integrity(con, child, child_key, parent, parent_key):
     assert orphans == 0
 
 
+def test_marts_harness_runs_as_part_of_load(con, store_dir):
+    # The two-layer harness builds the marts during the load.
+    assert isinstance(MART_VIEWS, list)
+    assert "mart_cvss_methodology" in MART_VIEWS
+    # Every declared mart exists after the load and re-running is safe.
+    for view in MART_VIEWS:
+        assert _scalar(con, f"SELECT count(*) FROM {view}") >= 0
+    build_marts(con, store_dir)
+
+
 def test_load_is_idempotent(con, store_dir):
-    before = {t: _scalar(con, f"SELECT count(*) FROM {t}") for t in TABLES}
+    before = {t: _scalar(con, f"SELECT count(*) FROM {t}") for t in STAR_TABLES}
     load_warehouse(con, store_dir)  # full rebuild a second time
-    after = {t: _scalar(con, f"SELECT count(*) FROM {t}") for t in TABLES}
+    after = {t: _scalar(con, f"SELECT count(*) FROM {t}") for t in STAR_TABLES}
     assert before == after
+
+
+def test_tables_export_is_star_plus_marts():
+    assert TABLES == STAR_TABLES + MART_VIEWS
+
+
+def test_load_tolerates_unenriched_store(tmp_path):
+    # The migrated on-disk store before live re-ingestion: the new fields are present
+    # but NULL on every record, so read_json_auto infers them as JSON. JSON columns
+    # can't be compared to a string or cast to a timestamp directly, so the
+    # status/rejected/date-role logic must TRY_CAST them. This reproduces the case
+    # that fails without that guard.
+    d = tmp_path / "processed"
+    d.mkdir()
+    (d / "cve_store.json").write_text(json.dumps([
+        {"cve_id": "CVE-2024-9000", "descriptions": "legacy",
+         "published": "2024-01-01T00:00:00", "last_modified": "2024-01-02T00:00:00",
+         "references": [], "cwe": [],
+         "vuln_status": None, "source_identifier": None, "first_ingested": None},
+    ]), encoding="utf-8")
+    # A CPE store whose version-window + is_vulnerable columns are present but all
+    # NULL (also JSON-inferred) — the cve_cpe_bridge must TRY_CAST them too.
+    (d / "cpe_store.json").write_text(json.dumps([
+        {"cve_id": "CVE-2024-9000", "part": "APPLICATION", "vendor": "x",
+         "product": "y", "version": "ANY", "update": "ANY", "edition": "ANY",
+         "target_software": "ANY", "target_hardware": "ANY",
+         "version_start_including": None, "version_start_excluding": None,
+         "version_end_including": None, "version_end_excluding": None,
+         "is_vulnerable": None},
+    ]), encoding="utf-8")
+    (d / "cvss_store.json").write_text(json.dumps(_CVSS), encoding="utf-8")
+
+    connection = duckdb.connect(":memory:")
+    load_warehouse(connection, str(d))  # must not raise
+
+    row = connection.execute(
+        "SELECT vuln_status, source_identifier, is_rejected, first_ingested_date_key "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert row == (None, None, False, None)
+    # All-NULL CPE windows come through as NULL; missing is_vulnerable defaults TRUE.
+    cpe = connection.execute(
+        "SELECT version_start_including, version_end_excluding, is_vulnerable "
+        "FROM cve_cpe_bridge WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert cpe == (None, None, True)

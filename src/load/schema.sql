@@ -1,12 +1,19 @@
--- Star-schema build for the CVE data warehouse.
+-- Core star-schema build for the CVE data warehouse (source-of-truth layer).
 -- All transformation is declarative SQL; DuckDB reads the JSON stores natively.
 -- {{STORE_DIR}} is substituted by the loader with the forward-slash path to
--- data/processed. The loader wraps every statement in a single transaction so a
--- mid-build failure rolls back to the prior good warehouse.
+-- data/processed. The loader wraps every statement (star + marts) in a single
+-- transaction so a mid-build failure rolls back to the prior good warehouse.
+--
+-- Naming uses the suffix convention `*_fact` / `*_dim` / `*_bridge` (snake_case).
+-- This slice builds the spine entirely from data already in the JSON stores:
+-- enrichments owned by later slices (multi-version CVSS, version ranges, ref
+-- tags/source, status/source, first_ingested, CPE titles, cwe_type) are absent.
 
--- dim_date: one row per calendar day, generated gap-free across the full span of
--- published/last_modified so time-series queries never skip an empty period.
-CREATE OR REPLACE TABLE dim_date AS
+-- date_dim: one row per calendar day, generated gap-free across the full span of
+-- published/last_modified/first_ingested so time-series queries never skip an empty
+-- period. Role-played by the published, last_modified, and first_ingested date keys
+-- on cve_fact.
+CREATE OR REPLACE TABLE date_dim AS
 WITH bounds AS (
     SELECT min(d) AS min_d, max(d) AS max_d
     FROM (
@@ -16,6 +23,10 @@ WITH bounds AS (
         SELECT CAST(last_modified AS TIMESTAMP)::DATE
         FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
         WHERE last_modified IS NOT NULL
+        UNION ALL
+        SELECT CAST(first_ingested AS TIMESTAMP)::DATE
+        FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
+        WHERE first_ingested IS NOT NULL
     )
 ),
 days AS (
@@ -34,26 +45,38 @@ SELECT
     dayofweek(full_date) IN (0, 6)                  AS is_weekend
 FROM days;
 
--- dim_product: deduped affected products, keyed by a deterministic hash of the
--- eight CPE identity fields so the bridge can recompute the key independently.
-CREATE OR REPLACE TABLE dim_product AS
+-- cpe_dim: deduped affected products, keyed by a deterministic md5 hash of the
+-- eight CPE identity fields so each bridge can recompute the key independently.
+-- (cpe_title / is_deprecated from the NVD CPE dictionary are added in a later slice.)
+CREATE OR REPLACE TABLE cpe_dim AS
 SELECT DISTINCT
     md5(concat_ws('|~|', part, vendor, product, version, "update",
-                  edition, target_software, target_hardware)) AS product_key,
+                  edition, target_software, target_hardware)) AS cpe_key,
     part, vendor, product, version, "update",
     edition, target_software, target_hardware
 FROM read_json_auto('{{STORE_DIR}}/cpe_store.json');
 
--- bridge_cve_product: many-to-many link between CVEs and products.
-CREATE OR REPLACE TABLE bridge_cve_product AS
+-- cve_cpe_bridge: many-to-many link between CVEs and products, carrying the
+-- affected-version window (start/end including/excluding) and is_vulnerable. The
+-- windows live HERE, not on cpe_dim, so a product shared across CVEs (or appearing
+-- with different ranges) is still one dim row but many bridge rows. version_*
+-- columns are TRY_CAST to VARCHAR so an all-NULL column (read_json_auto infers it
+-- as JSON on stores written before this slice) still loads as the expected type.
+CREATE OR REPLACE TABLE cve_cpe_bridge AS
 SELECT DISTINCT
     cve_id,
     md5(concat_ws('|~|', part, vendor, product, version, "update",
-                  edition, target_software, target_hardware)) AS product_key
+                  edition, target_software, target_hardware)) AS cpe_key,
+    TRY_CAST(version_start_including AS VARCHAR) AS version_start_including,
+    TRY_CAST(version_start_excluding AS VARCHAR) AS version_start_excluding,
+    TRY_CAST(version_end_including AS VARCHAR)   AS version_end_including,
+    TRY_CAST(version_end_excluding AS VARCHAR)   AS version_end_excluding,
+    COALESCE(TRY_CAST(is_vulnerable AS BOOLEAN), TRUE) AS is_vulnerable
 FROM read_json_auto('{{STORE_DIR}}/cpe_store.json');
 
--- bridge_cve_cwe: explode the per-CVE cwe[] array into link rows.
-CREATE OR REPLACE TABLE bridge_cve_cwe AS
+-- cve_cwe_bridge: explode the per-CVE cwe[] array into link rows.
+-- (cwe_type is added in a later slice; cwe stays a bare id array for now.)
+CREATE OR REPLACE TABLE cve_cwe_bridge AS
 SELECT DISTINCT cve_id, cwe_id
 FROM (
     SELECT cve_id, unnest(cwe) AS cwe_id
@@ -61,15 +84,71 @@ FROM (
     WHERE cwe IS NOT NULL AND len(cwe) > 0
 );
 
--- dim_cwe: distinct CWE identifiers, natural-keyed by the CWE id string.
-CREATE OR REPLACE TABLE dim_cwe AS
-SELECT DISTINCT cwe_id FROM bridge_cve_cwe;
+-- cwe_dim: distinct CWE identifiers, natural-keyed by the CWE id string.
+CREATE OR REPLACE TABLE cwe_dim AS SELECT DISTINCT cwe_id FROM cve_cwe_bridge;
 
--- fact_cve: one row per CVE (from cve_store, the authoritative entity list), with
--- the 1:1 CVSS measures folded in via LEFT JOIN. Missing CVSS stays NULL so
--- aggregates ignore it. published_date_key / last_modified_date_key are a
--- role-playing reference to dim_date; published_ts is kept for precise recency.
-CREATE OR REPLACE TABLE fact_cve AS
+-- cvss_dim: distinct CVSS profiles, hash-keyed on version + vector. Scores are a
+-- deterministic function of version + vector, so cardinality is bounded and the
+-- DISTINCT collapses repeated profiles to one row. Source type/identifier live on
+-- the bridge, not here, so the same profile shared by many CVEs is one dim row.
+CREATE OR REPLACE TABLE cvss_dim AS
+SELECT DISTINCT
+    md5(concat_ws('|~|', cvss_version, vector_string)) AS cvss_key,
+    cvss_version, vector_string, attack_vector, attack_complexity,
+    privileges_required, user_interaction, scope,
+    confidentiality_impact, integrity_impact, availability_impact,
+    base_severity, base_score, exploitability_score, impact_score
+FROM read_json_auto('{{STORE_DIR}}/cvss_store.json');
+
+-- cve_cvss_bridge: links each CVE to all its CVSS records (every version x scorer),
+-- carrying source_type (Primary/Secondary) and source_identifier. The cvss_key is
+-- recomputed identically to cvss_dim so no join-back is needed.
+CREATE OR REPLACE TABLE cve_cvss_bridge AS
+SELECT DISTINCT
+    cve_id,
+    md5(concat_ws('|~|', cvss_version, vector_string)) AS cvss_key,
+    source_type,
+    source_identifier
+FROM read_json_auto('{{STORE_DIR}}/cvss_store.json');
+
+-- cve_reference_bridge: explode the per-CVE references[] array into link rows.
+-- This slice carries the url only; source + tags LIST are added in a later slice.
+CREATE OR REPLACE TABLE cve_reference_bridge AS
+SELECT DISTINCT cve_id, url
+FROM (
+    SELECT cve_id, unnest("references") AS url
+    FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
+    WHERE "references" IS NOT NULL AND len("references") > 0
+);
+
+-- headline_cvss: the single Primary / newest-version CVSS record per CVE, folded
+-- onto cve_fact. Mirrors select_headline_cvss() in src/transform/cvss_extractor.py:
+-- Primary scorer only, preferring v4.0 -> v3.1 -> v3.0 -> v2.0; NULL when a CVE has
+-- no Primary record (no fallback to Secondary). The full set stays in cvss_dim via
+-- cve_cvss_bridge.
+CREATE OR REPLACE TABLE headline_cvss AS
+SELECT cve_id, base_score, base_severity, attack_vector, attack_complexity,
+       privileges_required, user_interaction
+FROM (
+    SELECT *, row_number() OVER (
+        PARTITION BY cve_id
+        ORDER BY CASE cvss_version
+            WHEN '4.0' THEN 4 WHEN '3.1' THEN 3 WHEN '3.0' THEN 2 WHEN '2.0' THEN 1
+            ELSE 0 END DESC
+    ) AS rn
+    FROM read_json_auto('{{STORE_DIR}}/cvss_store.json')
+    WHERE source_type = 'Primary'
+) WHERE rn = 1;
+
+-- cve_fact: one row per CVE (from cve_store, the authoritative entity list), even
+-- when it has no CPE and no CVSS. The headline CVSS measures are folded in from the
+-- Primary/newest selection above; missing (no Primary) stays NULL so aggregates
+-- ignore it. product_count / cwe_count are additive breadth measures so a CVE can be
+-- ranked without joining the bridges. published_date_key / last_modified_date_key /
+-- first_ingested_date_key are role-playing references into date_dim (first_ingested
+-- NULL until a CVE is re-seen after first-ingested tracking shipped). vuln_status /
+-- source_identifier are degenerate attributes; is_rejected is derived from status.
+CREATE OR REPLACE TABLE cve_fact AS
 SELECT
     c.cve_id,
     CAST(strftime(CAST(c.published AS TIMESTAMP), '%Y%m%d') AS INTEGER) AS published_date_key,
@@ -77,14 +156,34 @@ SELECT
         WHEN c.last_modified IS NOT NULL
         THEN CAST(strftime(CAST(c.last_modified AS TIMESTAMP), '%Y%m%d') AS INTEGER)
     END                                                                 AS last_modified_date_key,
-    CAST(c.published AS TIMESTAMP)                                       AS published_ts,
-    c.descriptions,
-    c."references",
-    v.base_score,
-    v.base_severity,
-    v.attack_vector,
-    v.attack_complexity,
-    v.privileges_required,
-    v.user_interaction
+    -- TRY_CAST AS VARCHAR normalizes these sparse enrichment columns: read_json_auto
+    -- infers an all-NULL column as JSON, which can't be compared to a string or cast
+    -- to a timestamp directly. TRY_CAST collapses JSON-null to SQL NULL and is an
+    -- identity on the populated VARCHAR shape, so both load paths behave identically.
+    CASE
+        WHEN c.first_ingested IS NOT NULL
+        THEN CAST(strftime(CAST(TRY_CAST(c.first_ingested AS VARCHAR) AS TIMESTAMP), '%Y%m%d') AS INTEGER)
+    END                                                                 AS first_ingested_date_key,
+    TRY_CAST(c.vuln_status AS VARCHAR)                                  AS vuln_status,
+    TRY_CAST(c.source_identifier AS VARCHAR)                            AS source_identifier,
+    COALESCE(TRY_CAST(c.vuln_status AS VARCHAR) = 'Rejected', FALSE)    AS is_rejected,
+    c.descriptions                                                      AS description,
+    h.base_score,
+    h.base_severity,
+    h.attack_vector,
+    h.attack_complexity,
+    h.privileges_required,
+    h.user_interaction,
+    COALESCE(p.product_count, 0)                                        AS product_count,
+    COALESCE(w.cwe_count, 0)                                            AS cwe_count
 FROM read_json_auto('{{STORE_DIR}}/cve_store.json') c
-LEFT JOIN read_json_auto('{{STORE_DIR}}/cvss_store.json') v USING (cve_id);
+LEFT JOIN headline_cvss h USING (cve_id)
+LEFT JOIN (
+    SELECT cve_id, count(*) AS product_count FROM cve_cpe_bridge GROUP BY cve_id
+) p USING (cve_id)
+LEFT JOIN (
+    SELECT cve_id, count(*) AS cwe_count FROM cve_cwe_bridge GROUP BY cve_id
+) w USING (cve_id);
+
+-- headline_cvss is an internal build scaffold, not part of the published star.
+DROP TABLE headline_cvss;
