@@ -54,13 +54,27 @@ _CPE = [
     },
 ]
 
+def _cvss(cve_id, version, scorer, source, vector, score, severity, av="NETWORK"):
+    return {
+        "cve_id": cve_id, "cvss_version": version, "source_type": scorer,
+        "source_identifier": source, "vector_string": vector,
+        "attack_vector": av, "attack_complexity": "LOW",
+        "privileges_required": "NONE", "user_interaction": "NONE", "scope": "UNCHANGED",
+        "confidentiality_impact": "HIGH", "integrity_impact": "HIGH",
+        "availability_impact": "HIGH", "base_severity": severity, "base_score": score,
+        "exploitability_score": 3.9, "impact_score": 5.9,
+    }
+
+
+# Multi-version / multi-scorer CVSS:
+#   0001 - Primary v3.1 (headline) + Secondary v3.1 (higher, ignored) + Primary v2.0 (older)
+#   0002 - Secondary v3.1 only -> has CVSS rows but NO Primary -> headline NULL
+#   0003 - no CVSS at all -> headline NULL
 _CVSS = [
-    {"cve_id": "CVE-2024-0001", "base_score": 9.8, "base_severity": "CRITICAL",
-     "attack_vector": "NETWORK", "attack_complexity": "LOW",
-     "privileges_required": "NONE", "user_interaction": "NONE"},
-    {"cve_id": "CVE-2024-0002", "base_score": 5.4, "base_severity": "MEDIUM",
-     "attack_vector": "NETWORK", "attack_complexity": "LOW",
-     "privileges_required": "LOW", "user_interaction": "REQUIRED"},
+    _cvss("CVE-2024-0001", "2.0", "Primary", "nvd@nist.gov", "AV:N/AC:L/Au:N/C:C/I:C/A:C", 10.0, "HIGH"),
+    _cvss("CVE-2024-0001", "3.1", "Primary", "nvd@nist.gov", "CVSS:3.1/AV:N/.../A", 9.8, "CRITICAL"),
+    _cvss("CVE-2024-0001", "3.1", "Secondary", "vendor@x.com", "CVSS:3.1/AV:N/.../B", 9.9, "CRITICAL"),
+    _cvss("CVE-2024-0002", "3.1", "Secondary", "vendor@x.com", "CVSS:3.1/AV:L/.../D", 5.4, "MEDIUM", av="LOCAL"),
 ]
 
 
@@ -88,8 +102,8 @@ def _scalar(con, sql):
 def test_suffix_naming_convention():
     # The new model uses *_fact / *_dim / *_bridge suffix naming, snake_case.
     assert set(STAR_TABLES) == {
-        "date_dim", "cpe_dim", "cwe_dim",
-        "cve_cpe_bridge", "cve_cwe_bridge", "cve_reference_bridge",
+        "date_dim", "cpe_dim", "cwe_dim", "cvss_dim",
+        "cve_cpe_bridge", "cve_cwe_bridge", "cve_reference_bridge", "cve_cvss_bridge",
         "cve_fact",
     }
 
@@ -100,20 +114,78 @@ def test_cve_fact_has_one_row_per_cve(con):
     assert _scalar(con, "SELECT count(*) FROM cve_fact WHERE cve_id = 'CVE-2024-0003'") == 1
 
 
-def test_headline_cvss_folded_in_missing_is_null(con):
+def test_headline_is_primary_newest_version(con):
+    # 0001: headline = Primary v3.1 (9.8), beating its higher Secondary v3.1 (9.9)
+    # and its older Primary v2.0 (10.0).
     row = con.execute(
         "SELECT base_score, base_severity, attack_vector "
-        "FROM cve_fact WHERE cve_id = 'CVE-2024-0003'"
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0001'"
     ).fetchone()
-    assert row == (None, None, None)  # NULL, not a sentinel
-    # Present headline CVSS is folded in correctly.
-    assert _scalar(con, "SELECT base_score FROM cve_fact WHERE cve_id = 'CVE-2024-0001'") == 9.8
+    assert row == (9.8, "CRITICAL", "NETWORK")
+
+
+def test_headline_null_when_no_primary(con):
+    # 0002 has a Secondary score but no Primary -> headline is NULL (no fallback).
+    assert con.execute(
+        "SELECT base_score, base_severity FROM cve_fact WHERE cve_id = 'CVE-2024-0002'"
+    ).fetchone() == (None, None)
+    # 0003 has no CVSS at all -> also NULL.
+    assert con.execute(
+        "SELECT base_score, base_severity FROM cve_fact WHERE cve_id = 'CVE-2024-0003'"
+    ).fetchone() == (None, None)
 
 
 def test_aggregates_ignore_missing_scores(con):
-    # AVG over the float measure skips the NULL row automatically: (9.8 + 5.4) / 2.
-    assert _scalar(con, "SELECT round(avg(base_score), 2) FROM cve_fact") == 7.6
-    assert _scalar(con, "SELECT count(base_score) FROM cve_fact") == 2  # scored coverage
+    # Only 0001 has a Primary headline; the two NULL rows drop out of the aggregate.
+    assert _scalar(con, "SELECT round(avg(base_score), 2) FROM cve_fact") == 9.8
+    assert _scalar(con, "SELECT count(base_score) FROM cve_fact") == 1  # headline coverage
+
+
+def test_cvss_dim_holds_distinct_profiles(con):
+    # One row per distinct (version, vector); all four fixture vectors are distinct.
+    assert _scalar(con, "SELECT count(*) FROM cvss_dim") == 4
+    # Profile fields are carried on the dim.
+    row = con.execute(
+        "SELECT cvss_version, base_score, base_severity, scope, impact_score "
+        "FROM cvss_dim WHERE vector_string = 'CVSS:3.1/AV:N/.../A'"
+    ).fetchone()
+    assert row == ("3.1", 9.8, "CRITICAL", "UNCHANGED", 5.9)
+
+
+def test_cve_cvss_bridge_links_all_records(con):
+    # Every CVSS record is linked, carrying source_type + source_identifier.
+    assert _scalar(con, "SELECT count(*) FROM cve_cvss_bridge") == 4
+    assert _scalar(
+        con, "SELECT count(*) FROM cve_cvss_bridge WHERE cve_id = 'CVE-2024-0001'"
+    ) == 3
+    scorers = con.execute(
+        "SELECT source_type FROM cve_cvss_bridge WHERE cve_id = 'CVE-2024-0001' "
+        "ORDER BY source_type"
+    ).fetchall()
+    assert [s[0] for s in scorers] == ["Primary", "Primary", "Secondary"]
+
+
+def test_cvss_key_recomputed_identically(con):
+    # The bridge's cvss_key must resolve into cvss_dim (hash recomputed identically).
+    orphans = _scalar(
+        con,
+        "SELECT count(*) FROM cve_cvss_bridge b "
+        "LEFT JOIN cvss_dim d USING (cvss_key) WHERE d.cvss_key IS NULL",
+    )
+    assert orphans == 0
+
+
+def test_mart_cvss_methodology(con):
+    # Version x scorer comparison rows.
+    rows = con.execute(
+        "SELECT cvss_version, source_type, score_count "
+        "FROM mart_cvss_methodology ORDER BY cvss_version, source_type"
+    ).fetchall()
+    assert rows == [
+        ("2.0", "Primary", 1),
+        ("3.1", "Primary", 1),
+        ("3.1", "Secondary", 2),
+    ]
 
 
 def test_count_measures(con):
@@ -190,6 +262,8 @@ def test_date_dim_is_gap_free(con):
         ("cve_cwe_bridge", "cve_id", "cve_fact", "cve_id"),
         ("cve_cwe_bridge", "cwe_id", "cwe_dim", "cwe_id"),
         ("cve_reference_bridge", "cve_id", "cve_fact", "cve_id"),
+        ("cve_cvss_bridge", "cve_id", "cve_fact", "cve_id"),
+        ("cve_cvss_bridge", "cvss_key", "cvss_dim", "cvss_key"),
         ("cve_fact", "published_date_key", "date_dim", "date_key"),
         ("cve_fact", "last_modified_date_key", "date_dim", "date_key"),
     ],
@@ -205,11 +279,12 @@ def test_referential_integrity(con, child, child_key, parent, parent_key):
 
 
 def test_marts_harness_runs_as_part_of_load(con, store_dir):
-    # The two-layer harness is in place: the marts build step runs during the load
-    # (even though concrete marts land in later slices).
+    # The two-layer harness builds the marts during the load.
     assert isinstance(MART_VIEWS, list)
-    assert MART_VIEWS == []  # no concrete marts yet in this slice
-    # Re-running the marts step alone is safe (idempotent, no error).
+    assert "mart_cvss_methodology" in MART_VIEWS
+    # Every declared mart exists after the load and re-running is safe.
+    for view in MART_VIEWS:
+        assert _scalar(con, f"SELECT count(*) FROM {view}") >= 0
     build_marts(con, store_dir)
 
 

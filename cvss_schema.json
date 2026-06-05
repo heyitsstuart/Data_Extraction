@@ -2,15 +2,25 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "CVSS",
   "type": "object",
-  "required": ["cve_id", "base_score", "base_severity", "attack_vector", "attack_complexity", "privileges_required", "user_interaction"],
+  "required": ["cve_id", "cvss_version", "source_type", "vector_string", "base_score"],
   "properties": {
     "cve_id": {"type": "string"},
+    "cvss_version": {"type": "string"},
+    "source_type": {"type": "string"},
+    "source_identifier": {"type": ["string", "null"]},
+    "vector_string": {"type": ["string", "null"]},
+    "attack_vector": {"type": ["string", "null"]},
+    "attack_complexity": {"type": ["string", "null"]},
+    "privileges_required": {"type": ["string", "null"]},
+    "user_interaction": {"type": ["string", "null"]},
+    "scope": {"type": ["string", "null"]},
+    "confidentiality_impact": {"type": ["string", "null"]},
+    "integrity_impact": {"type": ["string", "null"]},
+    "availability_impact": {"type": ["string", "null"]},
+    "base_severity": {"type": ["string", "null"]},
     "base_score": {"type": ["number", "null"]},
-    "base_severity": {"type": "string"},
-    "attack_vector": {"type": "string"},
-    "attack_complexity": {"type": "string"},
-    "privileges_required": {"type": "string"},
-    "user_interaction": {"type": "string"}
+    "exploitability_score": {"type": ["number", "null"]},
+    "impact_score": {"type": ["number", "null"]}
   },
   "additionalProperties": false
 }

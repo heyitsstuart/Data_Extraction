@@ -2,7 +2,7 @@
 
 ## What This Project Does
 
-Incrementally ingests CVE (Common Vulnerabilities and Exposures) data from the NVD API v2 and transforms it into three structured JSON stores: one for CVE records, one for associated CPE (Common Platform Enumeration) records, and one for CVSS v3.1 scoring metrics. Each pipeline run fetches only data published or modified since the last run, so the stores grow incrementally rather than being rebuilt from scratch.
+Incrementally ingests CVE (Common Vulnerabilities and Exposures) data from the NVD API v2 and transforms it into three structured JSON stores: one for CVE records, one for associated CPE (Common Platform Enumeration) records, and one for CVSS scoring metrics (all versions — v2.0/v3.0/v3.1/v4.0 — and both Primary and Secondary scorers, multiple rows per CVE). Each pipeline run fetches only data published or modified since the last run, so the stores grow incrementally rather than being rebuilt from scratch.
 
 A separate **load** step (`src/load/`) builds a DuckDB star-schema data warehouse from those JSON stores for analytical / research SQL. The load is a full rebuild — it re-derives the whole warehouse from the current stores each run — and is decoupled from extraction, so it can run independently without hitting the NVD API.
 
@@ -14,7 +14,7 @@ A separate **load** step (`src/load/`) builds a DuckDB star-schema data warehous
 |--------|-------|
 | CVEs in store | 4,202 |
 | CPEs in store | 20,800 |
-| CVSS records in store | 3,610 |
+| CVSS records in store | 99 (multi-version; offline snapshot — see note) |
 | Last pipeline run | 2026-06-03T13:53:53 |
 | Store location | `data/processed/` |
 | Warehouse location | `data/warehouse.duckdb` (generated; git-ignored) |
@@ -53,7 +53,7 @@ NVD API v2
                            _build_cpe_records()
                            (extract criteria strings → normalize)
                            extract_cvss()
-                           (extract CVSS v3.1 metrics)
+                           (list: one record per version × scorer)
                                         ▼
                          CVEStore.bulk_update()
                            (one load + one atomic save)
@@ -74,9 +74,9 @@ data/processed/*.json
         │  (DuckDB read_json_auto + CREATE OR REPLACE, single transaction)
         ▼
 data/warehouse.duckdb
-   core star:  cve_fact · date_dim · cpe_dim · cwe_dim
-               cve_cpe_bridge · cve_cwe_bridge · cve_reference_bridge
-   marts:      (harness in place; concrete marts land in later slices)
+   core star:  cve_fact · date_dim · cpe_dim · cwe_dim · cvss_dim
+               cve_cpe_bridge · cve_cwe_bridge · cve_reference_bridge · cve_cvss_bridge
+   marts:      mart_cvss_methodology (more land in later slices)
 ```
 
 ---
@@ -89,7 +89,7 @@ data/warehouse.duckdb
 | `src/transform/merger.py` | Deduplicates CVEs from both feeds; keeps the record with the newer timestamp |
 | `src/transform/cpe_extractor.py` | Walks `configurations → nodes → cpeMatch` and extracts `criteria` strings for vulnerable entries |
 | `src/transform/normalizer.py` | Parses CPE 2.3 strings into structured dicts; applies normalization rules |
-| `src/transform/cvss_extractor.py` | Extracts CVSS v3.1 metrics from `metrics.cvssMetricV31`; prefers `"Primary"` entry, falls back to first available |
+| `src/transform/cvss_extractor.py` | `extract_cvss()` returns a list of CVSS records (one per version × scorer) across v2/v3.0/v3.1/v4.0; `select_headline_cvss()` is the pure Primary/newest headline selector |
 | `src/store/cve_store.py` | `CVEStore` class with `append`, `replace`, and `bulk_update` operations; `StoreBackend` protocol |
 | `src/store/backends.py` | `FilesystemBackend` (atomic writes, checkpoint) and `InMemoryBackend` (test double) |
 | `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows) |
@@ -146,23 +146,41 @@ CVEs with no extractable CPE data have no entry in the CPE store.
 
 ### `data/processed/cvss_store.json`
 
-Array of CVSS v3.1 metric records, one per CVE:
+Array of CVSS records, **multiple per CVE** — one per (CVSS version × scorer type),
+across v2.0 / v3.0 / v3.1 / v4.0 and Primary / Secondary:
 
 ```json
 {
   "cve_id": "CVE-2025-13118",
-  "base_score": 4.3,
-  "base_severity": "MEDIUM",
+  "cvss_version": "3.1",
+  "source_type": "Primary",
+  "source_identifier": "nvd@nist.gov",
+  "vector_string": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N",
   "attack_vector": "NETWORK",
   "attack_complexity": "LOW",
   "privileges_required": "LOW",
-  "user_interaction": "NONE"
+  "user_interaction": "NONE",
+  "scope": "UNCHANGED",
+  "confidentiality_impact": "LOW",
+  "integrity_impact": "NONE",
+  "availability_impact": "NONE",
+  "base_severity": "MEDIUM",
+  "base_score": 4.3,
+  "exploitability_score": 2.8,
+  "impact_score": 1.4
 }
 ```
 
-- Only CVEs that have a CVSS v3.1 entry get a row — a CVE with no v3.1 metrics has **no** entry in this store (≈14% of CVEs). It is not represented with a null-filled row.
-- `base_score` — float; `"NULL"` string fallback applies only to the individual string sub-fields when a v3.1 entry exists but a specific field is missing.
-- The record is replaced when a newer modified-CVE version arrives.
+- A CVE with no CVSS metrics at all contributes **no** rows (it is not null-filled).
+- Missing dimensions are JSON `null`, never a `"NULL"` sentinel. Version-specific
+  gaps (e.g. v2.0 has no `scope`/`user_interaction`; v4.0 has no
+  `exploitability_score`/`impact_score`) are `null`.
+- All of a CVE's rows are replaced together when a newer modified-CVE version arrives.
+- **Offline-snapshot note:** the multi-version model shipped after the accumulated
+  old-shape store (single v3.1 row per CVE) could no longer be upgraded in place
+  (it lacked version/vector/scorer). The committed store was rebuilt from the local
+  raw NVD feeds, which only overlap a subset of the accumulated CVEs — hence the lower
+  count (99). A live pipeline run repopulates full multi-version coverage from NVD.
 
 ### `data/processed/checkpoint.json`
 
@@ -194,9 +212,9 @@ ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate
 ```
 cve_fact            -- grain: 1 row per CVE (from cve_store)
   cve_id (PK), published_date_key → date_dim, last_modified_date_key → date_dim,
-  description, product_count, cwe_count, and the headline 1:1 CVSS measures
-  folded in: base_score, base_severity, attack_vector, attack_complexity,
-  privileges_required, user_interaction
+  description, product_count, cwe_count, and the headline CVSS measures folded in
+  from the Primary/newest selection: base_score, base_severity, attack_vector,
+  attack_complexity, privileges_required, user_interaction (NULL when no Primary)
 date_dim            -- 1 row per calendar day, generated gap-free across the data span
   date_key (PK, YYYYMMDD), full_date, year, quarter, month, month_name, day,
   day_of_week, is_weekend
@@ -204,9 +222,15 @@ cpe_dim             -- deduped affected products
   cpe_key (PK = md5 of the 8 CPE fields), part, vendor, product, version,
   update, edition, target_software, target_hardware
 cwe_dim             -- distinct CWE ids (cwe_id PK, e.g. 'CWE-79')
+cvss_dim            -- distinct CVSS profiles (cvss_key PK = md5 of version+vector)
+  cvss_version, vector_string, attack_vector, attack_complexity,
+  privileges_required, user_interaction, scope, confidentiality/integrity/
+  availability_impact, base_severity, base_score, exploitability_score, impact_score
 cve_cpe_bridge(cve_id, cpe_key)           -- many-to-many CVE ↔ product
 cve_cwe_bridge(cve_id, cwe_id)            -- many-to-many CVE ↔ CWE
 cve_reference_bridge(cve_id, url)         -- one row per reference url
+cve_cvss_bridge(cve_id, cvss_key, source_type, source_identifier)
+                                          -- every version × scorer score per CVE
 ```
 
 ### Modeling rules
@@ -219,7 +243,7 @@ cve_reference_bridge(cve_id, url)         -- one row per reference url
 
 ### Marts layer
 
-`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. The two-layer harness (`build_marts`, `MART_VIEWS`) is in place; concrete marts (`mart_severity_trends`, `mart_vendor_risk`, `mart_cvss_methodology`, `mart_exploitability`) land in later slices.
+`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. **`mart_cvss_methodology`** (one row per version × scorer with coverage + average score composition) is built; `mart_severity_trends`, `mart_vendor_risk`, and `mart_exploitability` land in later slices. The harness is `build_marts` / `MART_VIEWS` in `run_load.py`.
 
 ### Example queries
 
@@ -263,16 +287,23 @@ Fields extracted: `part`, `vendor`, `product`, `version`, `update`, `edition`, `
 
 ## CVSS Extraction Rules
 
-Source: `metrics.cvssMetricV31` array in the NVD API response.
+Source: the `metrics.cvssMetricV40` / `cvssMetricV31` / `cvssMetricV30` / `cvssMetricV2`
+arrays in the NVD API response. `extract_cvss(cve)` returns a **list** — one record per
+(version × scorer) — folding the version-specific field names into one canonical shape
+(v2's `accessVector`/`accessComplexity` → `attack_vector`/`attack_complexity`; v4's
+`vuln*Impact` → the impact fields; v2's entry-level `baseSeverity`). Missing fields are
+`None` (NULL). A CVE with no metrics yields `[]`.
 
-| Condition | Behaviour |
-|-----------|-----------|
-| `"Primary"` entry present | Use it |
-| No `"Primary"`, other v3.1 entries present | Use first available entry |
-| No v3.1 entries at all | Returns `None` → the CVE gets **no** CVSS record (skipped by the store) |
-| Entry present but a string sub-field missing | That field stored as `"NULL"` |
+`select_headline_cvss(records)` is a **pure** function that picks the single headline
+record folded onto `cve_fact`: the **Primary** scorer, preferring the newest version
+(v4.0 → v3.1 → v3.0 → v2.0), or `None` when no Primary exists (no Secondary fallback).
+The same rule is mirrored in SQL in `schema.sql`'s `headline_cvss` build step.
 
-Fields stored: `cve_id`, `base_score`, `base_severity`, `attack_vector`, `attack_complexity`, `privileges_required`, `user_interaction`.
+Fields per record: `cve_id`, `cvss_version`, `source_type`, `source_identifier`,
+`vector_string`, `attack_vector`, `attack_complexity`, `privileges_required`,
+`user_interaction`, `scope`, `confidentiality_impact`, `integrity_impact`,
+`availability_impact`, `base_severity`, `base_score`, `exploitability_score`,
+`impact_score`.
 
 ---
 
@@ -332,4 +363,4 @@ Set these in a `.env` file at the project root (loaded automatically via `python
 python -m pytest
 ```
 
-Tests do not touch the real `data/processed/` directory or `data/warehouse.duckdb`. Store tests use `InMemoryBackend`; filesystem tests use `tmp_path` fixtures. Warehouse loader tests (`tests/test_load_warehouse.py`) build the core star + marts in an in-memory DuckDB (`:memory:`) from tiny JSON fixtures and assert the suffix naming, grains, referential integrity, dimension dedup, NULL-on-missing-CVSS, count measures, gap-free dates, the marts harness, and load idempotency.
+Tests do not touch the real `data/processed/` directory or `data/warehouse.duckdb`. Store tests use `InMemoryBackend`; filesystem tests use `tmp_path` fixtures. Warehouse loader tests (`tests/test_load_warehouse.py`) build the core star + marts in an in-memory DuckDB (`:memory:`) from tiny JSON fixtures and assert the suffix naming, grains, referential integrity, dimension dedup, the Primary/newest headline rule (and NULL when no Primary), `cvss_dim`/`cve_cvss_bridge` shape, count measures, gap-free dates, the marts (incl. `mart_cvss_methodology`), and load idempotency. `tests/test_cvss_extractor.py` covers the multi-version extractor and the pure headline selector; `tests/test_cvss_store.py` covers multi-CVSS store/replace.

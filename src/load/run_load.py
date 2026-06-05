@@ -15,15 +15,19 @@ STAR_TABLES = [
     "date_dim",
     "cpe_dim",
     "cwe_dim",
+    "cvss_dim",
     "cve_cpe_bridge",
     "cve_cwe_bridge",
     "cve_reference_bridge",
+    "cve_cvss_bridge",
     "cve_fact",
 ]
 
-# Derived marts built by marts.sql. The two-layer harness is in place; concrete
-# marts land in later slices, each appending its view name here.
-MART_VIEWS = []
+# Derived marts built by marts.sql, in the order they are built. Later slices add
+# mart_severity_trends, mart_vendor_risk, mart_exploitability.
+MART_VIEWS = [
+    "mart_cvss_methodology",
+]
 
 # Everything the loader reports row counts for.
 TABLES = STAR_TABLES + MART_VIEWS
