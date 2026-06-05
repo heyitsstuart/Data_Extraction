@@ -70,19 +70,30 @@ def _validate_output(cve_data, cpe_data, cvss_data):
 def _build_cpe_records(cve, cve_id):
     """Extract and normalize CPEs for a CVE; returns empty list if there are none.
 
-    Distinct raw CPE strings can collapse to identical normalized records because
-    the normalizer drops fields (language, sw_edition, other) and folds version
-    variants, so duplicates are removed while preserving first-seen order.
+    Each extracted match carries the CPE criteria, its version-window bounds, and
+    the vulnerable flag. The criteria is normalized into the 8 identity fields and
+    merged with the version windows (which live on the bridge, not the dim) and
+    ``is_vulnerable``. Distinct raw CPE strings can collapse to identical records
+    because the normalizer drops fields (language, sw_edition, other) and folds
+    version variants; when their windows match too, duplicates are removed while
+    preserving first-seen order.
     """
-    cpe_strings = extract_cpes(cve)
-    records = [normalize_cpe_string(s) for s in cpe_strings if s]
     seen = set()
     unique = []
-    for r in records:
-        if r is None:
+    for match in extract_cpes(cve):
+        identity = normalize_cpe_string(match["criteria"])
+        if identity is None:
             continue
-        record = {"cve_id": cve_id, **r}
-        key = tuple(sorted(record.items()))
+        record = {
+            "cve_id": cve_id,
+            **identity,
+            "version_start_including": match.get("version_start_including"),
+            "version_start_excluding": match.get("version_start_excluding"),
+            "version_end_including": match.get("version_end_including"),
+            "version_end_excluding": match.get("version_end_excluding"),
+            "is_vulnerable": match.get("vulnerable", True),
+        }
+        key = tuple(sorted((k, v) for k, v in record.items()))
         if key not in seen:
             seen.add(key)
             unique.append(record)

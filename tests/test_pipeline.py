@@ -64,6 +64,23 @@ def test_build_cpe_records_empty_when_no_configurations():
     assert _build_cpe_records({}, "CVE-2026-0001") == []
 
 
+def test_build_cpe_records_merges_version_windows():
+    cve = {
+        "configurations": [{"nodes": [{"cpeMatch": [{
+            "vulnerable": True,
+            "criteria": "cpe:2.3:a:apache:syncope:*:*:*:*:*:*:*:*",
+            "versionStartIncluding": "2.0.0",
+            "versionEndExcluding": "2.1.12",
+        }]}]}]
+    }
+    [record] = _build_cpe_records(cve, "CVE-2026-42782")
+    assert record["product"] == "syncope"  # identity from the criteria
+    assert record["version_start_including"] == "2.0.0"
+    assert record["version_end_excluding"] == "2.1.12"
+    assert record["version_start_excluding"] is None
+    assert record["is_vulnerable"] is True
+
+
 def _nvd_entry(**overrides):
     """A minimal raw NVD API vulnerability entry for _transform_cve."""
     cve = {
@@ -131,6 +148,35 @@ def test_cve_schema_accepts_status_source_first_ingested():
         "first_ingested": "2024-06-01T00:00:00+00:00",
     }
     jsonschema.validate(record, _cve_schema())  # must not raise
+
+
+def _cpe_schema():
+    base = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    with open(os.path.join(base, "cpe_schema.json")) as f:
+        return json.load(f)
+
+
+def test_cpe_schema_accepts_version_windows():
+    record = {
+        "cve_id": "CVE-2024-0001", "part": "APPLICATION", "vendor": "apache",
+        "product": "syncope", "version": "ANY", "update": "ANY", "edition": "ANY",
+        "target_software": "ANY", "target_hardware": "ANY",
+        "version_start_including": "2.0.0", "version_start_excluding": None,
+        "version_end_including": None, "version_end_excluding": "2.1.12",
+        "is_vulnerable": True,
+    }
+    jsonschema.validate(record, _cpe_schema())  # must not raise
+
+
+def test_cpe_schema_rejects_wrong_window_type():
+    record = {
+        "cve_id": "CVE-2024-0001", "part": "APPLICATION", "vendor": "apache",
+        "product": "syncope", "version": "ANY", "update": "ANY", "edition": "ANY",
+        "target_software": "ANY", "target_hardware": "ANY",
+        "is_vulnerable": "yes",  # must be boolean
+    }
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(record, _cpe_schema())
 
 
 def test_cve_schema_still_accepts_minimal_record():

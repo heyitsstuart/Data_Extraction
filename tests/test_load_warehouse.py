@@ -51,17 +51,24 @@ _CVE = [
     },
 ]
 
+_NO_WINDOW = {
+    "version_start_including": None, "version_start_excluding": None,
+    "version_end_including": None, "version_end_excluding": None, "is_vulnerable": True,
+}
 _SHARED_PRODUCT = {
     "part": "APPLICATION", "vendor": "apache", "product": "syncope", "version": "ANY",
     "update": "ANY", "edition": "ANY", "target_software": "ANY", "target_hardware": "ANY",
 }
 _CPE = [
-    {"cve_id": "CVE-2024-0001", **_SHARED_PRODUCT},
-    {"cve_id": "CVE-2024-0002", **_SHARED_PRODUCT},  # same product -> 1 dim row, 2 bridge rows
+    {"cve_id": "CVE-2024-0001", **_SHARED_PRODUCT, **_NO_WINDOW},
+    # same product -> 1 dim row, 2 bridge rows (windows live on the bridge, not the dim)
+    {"cve_id": "CVE-2024-0002", **_SHARED_PRODUCT, **_NO_WINDOW},
     {
         "cve_id": "CVE-2024-0001",
-        "part": "OPERATING_SYSTEM", "vendor": "linux", "product": "ubuntu", "version": "22.04",
+        "part": "OPERATING_SYSTEM", "vendor": "linux", "product": "ubuntu", "version": "ANY",
         "update": "ANY", "edition": "ANY", "target_software": "ANY", "target_hardware": "ANY",
+        "version_start_including": "20.04", "version_start_excluding": None,
+        "version_end_including": None, "version_end_excluding": "22.10", "is_vulnerable": True,
     },
 ]
 
@@ -236,6 +243,23 @@ def test_cpe_dim_dedupes_shared_product(con):
     assert _scalar(con, "SELECT count(*) FROM cve_cpe_bridge") == 3
 
 
+def test_cve_cpe_bridge_carries_version_windows(con):
+    # Version windows + is_vulnerable ride on the bridge (the dim stays identity-only).
+    row = con.execute(
+        "SELECT b.version_start_including, b.version_start_excluding, "
+        "b.version_end_including, b.version_end_excluding, b.is_vulnerable "
+        "FROM cve_cpe_bridge b JOIN cpe_dim d USING (cpe_key) WHERE d.product = 'ubuntu'"
+    ).fetchone()
+    assert row == ("20.04", None, None, "22.10", True)
+    # A product with no window passes through as NULLs, still flagged vulnerable.
+    shared = con.execute(
+        "SELECT version_start_including, version_end_excluding, is_vulnerable "
+        "FROM cve_cpe_bridge b JOIN cpe_dim d USING (cpe_key) "
+        "WHERE d.product = 'syncope' AND b.cve_id = 'CVE-2024-0001'"
+    ).fetchone()
+    assert shared == (None, None, True)
+
+
 def test_cwe_dimension_and_bridge(con):
     assert _scalar(con, "SELECT count(*) FROM cwe_dim") == 2  # CWE-79, CWE-89
     assert _scalar(con, "SELECT count(*) FROM cve_cwe_bridge") == 3  # 2 + 1 + 0
@@ -376,8 +400,16 @@ def test_load_tolerates_unenriched_store(tmp_path):
          "references": [], "cwe": [],
          "vuln_status": None, "source_identifier": None, "first_ingested": None},
     ]), encoding="utf-8")
-    # Populated side stores so read_json_auto still infers their columns.
-    (d / "cpe_store.json").write_text(json.dumps(_CPE), encoding="utf-8")
+    # A CPE store whose version-window + is_vulnerable columns are present but all
+    # NULL (also JSON-inferred) — the cve_cpe_bridge must TRY_CAST them too.
+    (d / "cpe_store.json").write_text(json.dumps([
+        {"cve_id": "CVE-2024-9000", "part": "APPLICATION", "vendor": "x",
+         "product": "y", "version": "ANY", "update": "ANY", "edition": "ANY",
+         "target_software": "ANY", "target_hardware": "ANY",
+         "version_start_including": None, "version_start_excluding": None,
+         "version_end_including": None, "version_end_excluding": None,
+         "is_vulnerable": None},
+    ]), encoding="utf-8")
     (d / "cvss_store.json").write_text(json.dumps(_CVSS), encoding="utf-8")
 
     connection = duckdb.connect(":memory:")
@@ -388,3 +420,9 @@ def test_load_tolerates_unenriched_store(tmp_path):
         "FROM cve_fact WHERE cve_id = 'CVE-2024-9000'"
     ).fetchone()
     assert row == (None, None, False, None)
+    # All-NULL CPE windows come through as NULL; missing is_vulnerable defaults TRUE.
+    cpe = connection.execute(
+        "SELECT version_start_including, version_end_excluding, is_vulnerable "
+        "FROM cve_cpe_bridge WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert cpe == (None, None, True)

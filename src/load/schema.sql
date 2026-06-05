@@ -56,13 +56,22 @@ SELECT DISTINCT
     edition, target_software, target_hardware
 FROM read_json_auto('{{STORE_DIR}}/cpe_store.json');
 
--- cve_cpe_bridge: many-to-many link between CVEs and products.
--- (version-window fields + is_vulnerable are added in a later slice.)
+-- cve_cpe_bridge: many-to-many link between CVEs and products, carrying the
+-- affected-version window (start/end including/excluding) and is_vulnerable. The
+-- windows live HERE, not on cpe_dim, so a product shared across CVEs (or appearing
+-- with different ranges) is still one dim row but many bridge rows. version_*
+-- columns are TRY_CAST to VARCHAR so an all-NULL column (read_json_auto infers it
+-- as JSON on stores written before this slice) still loads as the expected type.
 CREATE OR REPLACE TABLE cve_cpe_bridge AS
 SELECT DISTINCT
     cve_id,
     md5(concat_ws('|~|', part, vendor, product, version, "update",
-                  edition, target_software, target_hardware)) AS cpe_key
+                  edition, target_software, target_hardware)) AS cpe_key,
+    TRY_CAST(version_start_including AS VARCHAR) AS version_start_including,
+    TRY_CAST(version_start_excluding AS VARCHAR) AS version_start_excluding,
+    TRY_CAST(version_end_including AS VARCHAR)   AS version_end_including,
+    TRY_CAST(version_end_excluding AS VARCHAR)   AS version_end_excluding,
+    COALESCE(TRY_CAST(is_vulnerable AS BOOLEAN), TRUE) AS is_vulnerable
 FROM read_json_auto('{{STORE_DIR}}/cpe_store.json');
 
 -- cve_cwe_bridge: explode the per-CVE cwe[] array into link rows.
