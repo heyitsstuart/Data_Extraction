@@ -63,6 +63,12 @@ NVD API v2
                       data/processed/cvss_store.json
                       data/processed/checkpoint.json
                       data/last_run.txt
+                                        │
+                         _harvest_cpe_titles()  (best-effort)
+                           (NVD CPE API: titles/deprecation for
+                            newly-seen CPE names only)
+                                        ▼
+                      data/processed/cpe_dictionary_store.json
 ```
 
 The warehouse load is a separate, decoupled step that reads those JSON stores:
@@ -76,7 +82,8 @@ data/processed/*.json
 data/warehouse.duckdb
    core star:  cve_fact · date_dim · cpe_dim · cwe_dim · cvss_dim
                cve_cpe_bridge · cve_cwe_bridge · cve_reference_bridge · cve_cvss_bridge
-   marts:      mart_cvss_methodology · mart_severity_trends (more land in later slices)
+   marts:      mart_cvss_methodology · mart_severity_trends · mart_exploitability
+               mart_vendor_risk
 ```
 
 ---
@@ -86,6 +93,7 @@ data/warehouse.duckdb
 | Module | Responsibility |
 |--------|---------------|
 | `src/extract/cve_api.py` | Fetches published and modified CVEs from NVD API v2 with pagination and retry/backoff; extracts `descriptions`, `references`, `cwe`, `configurations`, `metrics`, and the NVD `vuln_status` / `source_identifier` from each raw entry via `_transform_cve()`. `_clean_description()` folds whitespace artifacts and Unicode punctuation (smart quotes, en/em dashes, non-breaking hyphen, ellipsis) to ASCII |
+| `src/extract/cpe_dictionary.py` | NVD CPE dictionary client. `harvest_cpe_names(names)` looks up titles + deprecation from the CPE API (`/cpes/2.0`) for a list of CPE names (referenced-only), reusing `_request_with_retry` and the shared `NVD_API_KEY`. Pure HTTP + parsing; returns `name → {title, deprecated}` |
 | `src/transform/merger.py` | Deduplicates CVEs from both feeds; keeps the record with the newer timestamp |
 | `src/transform/cpe_extractor.py` | `extract_cpes()` walks `configurations → nodes → cpeMatch` and returns one record per vulnerable match: the `criteria` string, the four version-window bounds, and the `vulnerable` flag |
 | `src/transform/normalizer.py` | Parses CPE 2.3 strings into structured dicts; applies normalization rules |
@@ -93,10 +101,11 @@ data/warehouse.duckdb
 | `src/transform/reference_extractor.py` | `extract_references()` maps raw NVD reference dicts to `{url, source, tags}` records, dropping url-less entries and defaulting `source` to `None` / `tags` to `[]` |
 | `src/store/cve_store.py` | `CVEStore` class with `append`, `replace`, and `bulk_update` operations; `StoreBackend` protocol |
 | `src/store/backends.py` | `FilesystemBackend` (atomic writes, checkpoint) and `InMemoryBackend` (test double) |
-| `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows) |
+| `src/store/cpe_dictionary_store.py` | `CPEDictionaryStore` — file-backed, upsert-by-`cpe_name` persistence for harvested CPE titles/deprecation (schema-validated, atomic write). `to_dictionary_record()` attaches the 8 normalized identity fields so the warehouse joins by `cpe_key`; `known_names()` is the harvest skip-list |
+| `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows). `_harvest_cpe_titles()` is the pipeline-triggered, referenced-only CPE dictionary harvest (best-effort; only newly-seen names, never on the offline path) |
 | `src/load/run_load.py` | `load_warehouse(con, store_dir)` runs `build_star` (schema.sql) then `build_marts` (marts.sql) in a single transaction and returns table row counts; `run()` connects to the on-disk warehouse. `STAR_TABLES` / `MART_VIEWS` / `TABLES` name the built objects. `__main__.py` is the `python -m src.load` CLI |
-| `src/load/schema.sql` | Declarative core star build: `cve_fact`, `date_dim`, `cpe_dim`, `cwe_dim`, `cvss_dim`, and the four bridges via DuckDB `read_json_auto`. Sparse enrichment columns (`vuln_status`/`source_identifier`/`first_ingested`, reference `source`/`tags`, `cwe_type`) are `TRY_CAST`/`CAST` to VARCHAR / VARCHAR[] so an all-NULL/all-empty column inferred as JSON still loads |
-| `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star): `mart_cvss_methodology`, `mart_severity_trends`; more land in later slices |
+| `src/load/schema.sql` | Declarative core star build: `cve_fact`, `date_dim`, `cpe_dim`, `cwe_dim`, `cvss_dim`, and the four bridges via DuckDB `read_json_auto`. `cpe_dim` LEFT JOINs the persisted CPE dictionary (`read_json` with explicit `columns` + `format='array'`, so an empty `[]` store still types) to add `cpe_title` / `is_deprecated`. Sparse enrichment columns (`vuln_status`/`source_identifier`/`first_ingested`, reference `source`/`tags`, `cwe_type`) are `TRY_CAST`/`CAST` to VARCHAR / VARCHAR[] so an all-NULL/all-empty column inferred as JSON still loads |
+| `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star): `mart_cvss_methodology`, `mart_severity_trends`, `mart_exploitability`, `mart_vendor_risk` |
 | `src/config/config.py` | Constants: `OUTPUT_DIR`, `LAST_RUN_FILE`, `API_URL`, `API_KEY` |
 
 ---
@@ -197,6 +206,30 @@ across v2.0 / v3.0 / v3.1 / v4.0 and Primary / Secondary:
   raw NVD feeds, which only overlap a subset of the accumulated CVEs — hence the lower
   count (99). A live pipeline run repopulates full multi-version coverage from NVD.
 
+### `data/processed/cpe_dictionary_store.json`
+
+Array of harvested CPE dictionary entries — slow-changing reference data, **referenced-only** (just the CPE names seen on stored CVEs, never the full NVD dictionary). Keyed by the full `cpe_name`; each entry also carries the 8 normalized identity fields so the warehouse can recompute the `cpe_dim` `cpe_key` and join titles on in pure SQL:
+
+```json
+{
+  "cpe_name": "cpe:2.3:a:apache:syncope:*:*:*:*:*:*:*:*",
+  "part": "APPLICATION",
+  "vendor": "apache",
+  "product": "syncope",
+  "version": "ANY",
+  "update": "ANY",
+  "edition": "ANY",
+  "target_software": "ANY",
+  "target_hardware": "ANY",
+  "title": "Apache Syncope",
+  "is_deprecated": false
+}
+```
+
+- Harvested **pipeline-triggered**: each run looks up only the newly-seen CPE names (those not already in the store) via the NVD CPE API and upserts them by `cpe_name`. Best-effort — a dictionary API failure never fails the core ingest, and the warehouse load only **reads** this store (no API calls).
+- `title` is the English dictionary title (`null` when the entry has none); `is_deprecated` is the CPE's deprecation flag.
+- Ships as `[]` and fills incrementally as CVEs are ingested, so `cpe_dim.cpe_title` / `is_deprecated` are `NULL` until a product's CPE name is first harvested.
+
 ### `data/processed/checkpoint.json`
 
 Written after every successful save:
@@ -220,7 +253,7 @@ ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate
 
 `python -m src.load` builds a **two-layer** DuckDB warehouse at `data/warehouse.duckdb` for analytical / research SQL: a single-fact **core star** (source of truth) plus a derived **marts layer** (thin projections, one per analytical goal). The build is **SQL-first** (`src/load/schema.sql` + `src/load/marts.sql`): DuckDB reads the JSON stores natively via `read_json_auto`, and every object is a `CREATE OR REPLACE … AS SELECT`. The star and marts build in **one transaction**, so a mid-load failure rolls back to the prior good warehouse. It is a **full, idempotent rebuild** each run — the JSON stores already hold the deduped current state, so 20K rows rebuild in well under a second (and this scales to ~full-NVD before rebuild time becomes a concern). Table naming uses the suffix convention `*_fact` / `*_dim` / `*_bridge`.
 
-> Enrichments still owned by later slices — CPE titles/deprecation and `mart_vendor_risk` — are intentionally absent for now. Multi-version CVSS, `vuln_status`/`source_identifier`/set-once `first_ingested` (+ `mart_severity_trends`), CPE version ranges (`cve_cpe_bridge` windows + `is_vulnerable`), `cwe_type` (Primary/Secondary on `cve_cwe_bridge`), and reference source/tags (+ `has_patch_ref`/`has_exploit_ref`/`has_vendor_advisory`/`reference_count` + `mart_exploitability`) have landed. See `issues/prd.md`.
+> The full enriched model has landed: multi-version CVSS, `vuln_status`/`source_identifier`/set-once `first_ingested` (+ `mart_severity_trends`), CPE version ranges (`cve_cpe_bridge` windows + `is_vulnerable`), `cwe_type` (Primary/Secondary on `cve_cwe_bridge`), reference source/tags (+ `has_patch_ref`/`has_exploit_ref`/`has_vendor_advisory`/`reference_count` + `mart_exploitability`), and CPE dictionary titles/deprecation on `cpe_dim` (+ `mart_vendor_risk`). See `issues/prd.md`.
 
 ### Core star schema
 
@@ -239,7 +272,9 @@ date_dim            -- 1 row per calendar day, generated gap-free across the dat
   day_of_week, is_weekend
 cpe_dim             -- deduped affected products
   cpe_key (PK = md5 of the 8 CPE fields), part, vendor, product, version,
-  update, edition, target_software, target_hardware
+  update, edition, target_software, target_hardware,
+  cpe_title, is_deprecated (joined from the CPE dictionary store; NULL when a
+  product has not been harvested yet)
 cwe_dim             -- distinct CWE ids (cwe_id PK, e.g. 'CWE-79')
 cvss_dim            -- distinct CVSS profiles (cvss_key PK = md5 of version+vector)
   cvss_version, vector_string, attack_vector, attack_complexity,
@@ -266,7 +301,7 @@ cve_cvss_bridge(cve_id, cvss_key, source_type, source_identifier)
 
 ### Marts layer
 
-`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. Built: **`mart_cvss_methodology`** (one row per version × scorer with coverage + average score composition), **`mart_severity_trends`** (one row per published year × month × headline severity, with `cve_count` + `avg_base_score`; unscored CVEs keep a NULL-severity row so volume is never truncated), and **`mart_exploitability`** (one row per headline `attack_vector` × `has_exploit_ref` × `has_patch_ref` with `cve_count` + `avg_base_score`; the NULL-attack-vector cohort is kept so coverage gaps stay visible). `mart_vendor_risk` lands in a later slice. The harness is `build_marts` / `MART_VIEWS` in `run_load.py`.
+`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. Built: **`mart_cvss_methodology`** (one row per version × scorer with coverage + average score composition), **`mart_severity_trends`** (one row per published year × month × headline severity, with `cve_count` + `avg_base_score`; unscored CVEs keep a NULL-severity row so volume is never truncated), **`mart_exploitability`** (one row per headline `attack_vector` × `has_exploit_ref` × `has_patch_ref` with `cve_count` + `avg_base_score`; the NULL-attack-vector cohort is kept so coverage gaps stay visible), and **`mart_vendor_risk`** (one row per `vendor` × `product` with `cpe_title`, `is_deprecated`, distinct `cve_count`, `avg`/`max_base_score`, and `ranged_cve_count` — the count of affected CVEs that pin a version window, so the mart is richer where the CPE ranges are present). The harness is `build_marts` / `MART_VIEWS` in `run_load.py`.
 
 ### Example queries
 
@@ -364,6 +399,7 @@ All output records are validated against JSON schemas before the stores are writ
 | `cve_schema.json` | Every record in `cve_store.json` |
 | `cpe_schema.json` | Every record in `cpe_store.json` |
 | `cvss_schema.json` | Every record in `cvss_store.json` |
+| `cpe_dictionary_schema.json` | Every record in `cpe_dictionary_store.json` (validated by `CPEDictionaryStore.upsert` before write) |
 
 `jsonschema` is a declared project dependency (installed via `uv sync`). Validation is skipped silently if it is somehow unavailable.
 
@@ -373,8 +409,9 @@ All output records are validated against JSON schemas before the stores are writ
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `NVD_API_URL` | `https://services.nvd.nist.gov/rest/json/cves/2.0` | NVD API endpoint |
-| `NVD_API_KEY` | _(empty)_ | API key — unauthenticated requests are rate-limited more aggressively |
+| `NVD_API_URL` | `https://services.nvd.nist.gov/rest/json/cves/2.0` | NVD CVE API endpoint |
+| `NVD_CPE_API_URL` | `https://services.nvd.nist.gov/rest/json/cpes/2.0` | NVD CPE dictionary API endpoint (titles/deprecation harvest) |
+| `NVD_API_KEY` | _(empty)_ | API key — the same key works for both the CVE and CPE endpoints; unauthenticated requests are rate-limited more aggressively |
 
 Set these in a `.env` file at the project root (loaded automatically via `python-dotenv`).
 

@@ -11,7 +11,12 @@ import jsonschema
 import pytest
 
 from src.extract.cve_api import _clean_description, _transform_cve
-from src.pipeline.run_pipeline import _build_cpe_records, _build_cve_record
+from src.pipeline.run_pipeline import (
+    _build_cpe_records,
+    _build_cve_record,
+    _harvest_cpe_titles,
+)
+from src.store.cpe_dictionary_store import CPEDictionaryStore, to_dictionary_record
 
 
 def _cve_with_criteria(*criteria):
@@ -79,6 +84,38 @@ def test_build_cpe_records_merges_version_windows():
     assert record["version_end_excluding"] == "2.1.12"
     assert record["version_start_excluding"] is None
     assert record["is_vulnerable"] is True
+
+
+def test_harvest_cpe_titles_only_queries_new_names(tmp_path):
+    # A known name is skipped; only the unseen criteria is harvested and persisted.
+    store = CPEDictionaryStore(str(tmp_path))
+    known = "cpe:2.3:a:apache:syncope:*:*:*:*:*:*:*:*"
+    new = "cpe:2.3:a:apache:tomcat:9.0:*:*:*:*:*:*:*"
+    store.upsert([to_dictionary_record(known, "Apache Syncope", False)])
+
+    queried = {}
+
+    def fake_harvester(names):
+        queried["names"] = list(names)
+        return {n: {"title": "Harvested", "deprecated": False} for n in names}
+
+    cve = _cve_with_criteria(known, new)
+    written = _harvest_cpe_titles([cve], store, harvester=fake_harvester)
+
+    assert queried["names"] == [new]  # known name not re-queried
+    assert [r["cpe_name"] for r in written] == [new]
+    assert store.known_names() == {known, new}
+
+
+def test_harvest_cpe_titles_noop_when_all_known(tmp_path):
+    store = CPEDictionaryStore(str(tmp_path))
+    name = "cpe:2.3:a:apache:syncope:*:*:*:*:*:*:*:*"
+    store.upsert([to_dictionary_record(name, "Apache Syncope", False)])
+
+    def boom(_names):  # must not be called when nothing is new
+        raise AssertionError("harvester should not run when all names are known")
+
+    assert _harvest_cpe_titles([_cve_with_criteria(name)], store, harvester=boom) == []
 
 
 def _nvd_entry(**overrides):

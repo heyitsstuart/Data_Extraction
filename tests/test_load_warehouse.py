@@ -78,6 +78,19 @@ _CPE = [
     },
 ]
 
+# CPE dictionary entries (referenced-only harvest). Covers both fixture products:
+#   syncope -> current title; ubuntu -> deprecated title. Each normalizes to the same
+#   cpe_key as its cpe_store row, so the warehouse joins titles on by hash.
+_CPE_DICT = [
+    {"cpe_name": "cpe:2.3:a:apache:syncope:*:*:*:*:*:*:*:*", **_SHARED_PRODUCT,
+     "title": "Apache Syncope", "is_deprecated": False},
+    {"cpe_name": "cpe:2.3:o:linux:ubuntu:*:*:*:*:*:*:*:*",
+     "part": "OPERATING_SYSTEM", "vendor": "linux", "product": "ubuntu", "version": "ANY",
+     "update": "ANY", "edition": "ANY", "target_software": "ANY", "target_hardware": "ANY",
+     "title": "Ubuntu Linux", "is_deprecated": True},
+]
+
+
 def _cvss(cve_id, version, scorer, source, vector, score, severity, av="NETWORK"):
     return {
         "cve_id": cve_id, "cvss_version": version, "source_type": scorer,
@@ -109,6 +122,7 @@ def store_dir(tmp_path):
     (d / "cve_store.json").write_text(json.dumps(_CVE), encoding="utf-8")
     (d / "cpe_store.json").write_text(json.dumps(_CPE), encoding="utf-8")
     (d / "cvss_store.json").write_text(json.dumps(_CVSS), encoding="utf-8")
+    (d / "cpe_dictionary_store.json").write_text(json.dumps(_CPE_DICT), encoding="utf-8")
     return str(d)
 
 
@@ -247,6 +261,36 @@ def test_cpe_dim_dedupes_shared_product(con):
     ).fetchall()
     assert [r[0] for r in rows] == ["CVE-2024-0001", "CVE-2024-0002"]
     assert _scalar(con, "SELECT count(*) FROM cve_cpe_bridge") == 3
+
+
+def test_cpe_dim_enriched_with_title_and_deprecation(con):
+    # cpe_title / is_deprecated are joined on from the persisted dictionary by cpe_key.
+    rows = dict(con.execute(
+        "SELECT product, cpe_title FROM cpe_dim"
+    ).fetchall())
+    assert rows == {"syncope": "Apache Syncope", "ubuntu": "Ubuntu Linux"}
+    dep = dict(con.execute("SELECT product, is_deprecated FROM cpe_dim").fetchall())
+    assert dep == {"syncope": False, "ubuntu": True}
+
+
+def test_mart_vendor_risk_shape(con):
+    cols = [r[1] for r in con.execute("PRAGMA table_info('mart_vendor_risk')").fetchall()]
+    assert cols == [
+        "vendor", "product", "cpe_title", "is_deprecated",
+        "cve_count", "avg_base_score", "max_base_score", "ranged_cve_count",
+    ]
+    rows = {
+        (r[0], r[1]): r
+        for r in con.execute("SELECT * FROM mart_vendor_risk").fetchall()
+    }
+    # apache/syncope: 2 CVEs (0001 scored 9.8, 0002 unscored), no version window.
+    assert rows[("apache", "syncope")] == (
+        "apache", "syncope", "Apache Syncope", False, 2, 9.8, 9.8, 0,
+    )
+    # linux/ubuntu: 1 CVE, deprecated, and it pins a version window (the 004 enrichment).
+    assert rows[("linux", "ubuntu")] == (
+        "linux", "ubuntu", "Ubuntu Linux", True, 1, 9.8, 9.8, 1,
+    )
 
 
 def test_cve_cpe_bridge_carries_version_windows(con):
@@ -484,6 +528,9 @@ def test_load_tolerates_unenriched_store(tmp_path):
          "is_vulnerable": None},
     ]), encoding="utf-8")
     (d / "cvss_store.json").write_text(json.dumps(_CVSS), encoding="utf-8")
+    # No titles harvested yet: an empty dictionary store ('[]') must still load, with
+    # cpe_dim title/deprecation LEFT JOINing to NULL (missing, never a sentinel).
+    (d / "cpe_dictionary_store.json").write_text("[]", encoding="utf-8")
 
     connection = duckdb.connect(":memory:")
     load_warehouse(connection, str(d))  # must not raise
@@ -515,3 +562,8 @@ def test_load_tolerates_unenriched_store(tmp_path):
         "FROM cve_fact WHERE cve_id = 'CVE-2024-9000'"
     ).fetchone()
     assert flags == (1, False, False, False)
+    # No dictionary entry -> cpe_dim enrichment is NULL, not a sentinel.
+    enrich = connection.execute(
+        "SELECT cpe_title, is_deprecated FROM cpe_dim WHERE product = 'y'"
+    ).fetchone()
+    assert enrich == (None, None)

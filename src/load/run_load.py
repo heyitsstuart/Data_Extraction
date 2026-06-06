@@ -23,12 +23,12 @@ STAR_TABLES = [
     "cve_fact",
 ]
 
-# Derived marts built by marts.sql, in the order they are built. Later slices add
-# mart_vendor_risk.
+# Derived marts built by marts.sql, in the order they are built.
 MART_VIEWS = [
     "mart_cvss_methodology",
     "mart_severity_trends",
     "mart_exploitability",
+    "mart_vendor_risk",
 ]
 
 # Everything the loader reports row counts for.

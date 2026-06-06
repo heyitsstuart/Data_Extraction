@@ -47,14 +47,43 @@ FROM days;
 
 -- cpe_dim: deduped affected products, keyed by a deterministic md5 hash of the
 -- eight CPE identity fields so each bridge can recompute the key independently.
--- (cpe_title / is_deprecated from the NVD CPE dictionary are added in a later slice.)
+-- cpe_title / is_deprecated are enriched from the persisted NVD CPE dictionary
+-- store (harvested by the pipeline, never the load — this join makes no API call).
+-- The dictionary is keyed by full cpe_name; many names normalize to one cpe_key, so
+-- it is collapsed per key here: a product is is_deprecated only when EVERY mapped
+-- entry is deprecated (min over the flag), and the title is taken from a preferred
+-- non-deprecated entry (arg_min over the same flag). read_json with explicit
+-- columns + format='array' types the result even when the store is empty ('[]'),
+-- so products with no dictionary entry simply LEFT JOIN to NULL title/deprecation.
 CREATE OR REPLACE TABLE cpe_dim AS
-SELECT DISTINCT
-    md5(concat_ws('|~|', part, vendor, product, version, "update",
-                  edition, target_software, target_hardware)) AS cpe_key,
-    part, vendor, product, version, "update",
-    edition, target_software, target_hardware
-FROM read_json_auto('{{STORE_DIR}}/cpe_store.json');
+WITH dict AS (
+    SELECT
+        md5(concat_ws('|~|', part, vendor, product, version, "update",
+                      edition, target_software, target_hardware)) AS cpe_key,
+        arg_min(title, CAST(is_deprecated AS INTEGER))      AS cpe_title,
+        (min(CAST(is_deprecated AS INTEGER)) = 1)           AS is_deprecated
+    FROM read_json('{{STORE_DIR}}/cpe_dictionary_store.json', format='array',
+        columns={cpe_name: 'VARCHAR', part: 'VARCHAR', vendor: 'VARCHAR',
+                 product: 'VARCHAR', version: 'VARCHAR', "update": 'VARCHAR',
+                 edition: 'VARCHAR', target_software: 'VARCHAR',
+                 target_hardware: 'VARCHAR', title: 'VARCHAR',
+                 is_deprecated: 'BOOLEAN'})
+    GROUP BY cpe_key
+)
+SELECT
+    p.cpe_key, p.part, p.vendor, p.product, p.version, p."update",
+    p.edition, p.target_software, p.target_hardware,
+    d.cpe_title,
+    d.is_deprecated
+FROM (
+    SELECT DISTINCT
+        md5(concat_ws('|~|', part, vendor, product, version, "update",
+                      edition, target_software, target_hardware)) AS cpe_key,
+        part, vendor, product, version, "update",
+        edition, target_software, target_hardware
+    FROM read_json_auto('{{STORE_DIR}}/cpe_store.json')
+) p
+LEFT JOIN dict d USING (cpe_key);
 
 -- cve_cpe_bridge: many-to-many link between CVEs and products, carrying the
 -- affected-version window (start/end including/excluding) and is_vulnerable. The
