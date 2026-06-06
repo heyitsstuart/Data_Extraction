@@ -132,6 +132,19 @@ def test_transform_cve_no_weaknesses_yields_empty_cwe():
     assert _transform_cve(_nvd_entry(weaknesses=[]))["cwe"] == []
 
 
+def test_transform_cve_maps_references_to_records():
+    # references carry url + source + tags (not bare urls); url-less entries drop.
+    record = _transform_cve(_nvd_entry(references=[
+        {"url": "http://a/patch", "source": "nvd@nist.gov",
+         "tags": ["Patch", "Vendor Advisory"]},
+        {"source": "x", "tags": ["Exploit"]},  # no url -> dropped
+    ]))
+    assert record["references"] == [
+        {"url": "http://a/patch", "source": "nvd@nist.gov",
+         "tags": ["Patch", "Vendor Advisory"]},
+    ]
+
+
 def test_build_cve_record_carries_status_and_source():
     cve = {
         "cve_id": "CVE-2024-1000",
@@ -184,6 +197,25 @@ def test_cve_schema_rejects_bare_string_cwe():
     record = {
         "cve_id": "CVE-2024-1000", "descriptions": "x", "published": "2024-01-01T00:00:00",
         "references": [], "cwe": ["CWE-79"],  # pre-slice bare-string shape
+    }
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(record, _cve_schema())
+
+
+def test_cve_schema_accepts_reference_records():
+    record = {
+        "cve_id": "CVE-2024-1000", "descriptions": "x", "published": "2024-01-01T00:00:00",
+        "cwe": [],
+        "references": [{"url": "http://a", "source": "nvd@nist.gov", "tags": ["Patch"]},
+                       {"url": "http://b", "source": None, "tags": []}],
+    }
+    jsonschema.validate(record, _cve_schema())  # must not raise
+
+
+def test_cve_schema_rejects_bare_string_reference():
+    record = {
+        "cve_id": "CVE-2024-1000", "descriptions": "x", "published": "2024-01-01T00:00:00",
+        "cwe": [], "references": ["http://a"],  # pre-slice bare-url shape
     }
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(record, _cve_schema())

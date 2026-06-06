@@ -119,14 +119,26 @@ SELECT DISTINCT
     source_identifier
 FROM read_json_auto('{{STORE_DIR}}/cvss_store.json');
 
--- cve_reference_bridge: explode the per-CVE references[] array into link rows.
--- This slice carries the url only; source + tags LIST are added in a later slice.
+-- cve_reference_bridge: explode the per-CVE references[] array of {url, source,
+-- tags} records into link rows. source is the contributing NVD source; tags is a
+-- DuckDB LIST classifying the link (Patch / Exploit / Vendor Advisory / ...).
+-- TRY_CAST(source) + CAST(tags AS VARCHAR[]) keep the load robust: on the migrated
+-- store every reference has source NULL and tags [], which read_json_auto infers as
+-- JSON / JSON[]; the casts normalize both to VARCHAR / VARCHAR[] so the populated
+-- (post-reingestion) shape and the empty shape load identically.
 CREATE OR REPLACE TABLE cve_reference_bridge AS
-SELECT DISTINCT cve_id, url
+SELECT DISTINCT cve_id, url, source, tags
 FROM (
-    SELECT cve_id, unnest("references") AS url
-    FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
-    WHERE "references" IS NOT NULL AND len("references") > 0
+    SELECT
+        cve_id,
+        r.url                          AS url,
+        TRY_CAST(r.source AS VARCHAR)  AS source,
+        CAST(r.tags AS VARCHAR[])      AS tags
+    FROM (
+        SELECT cve_id, unnest("references") AS r
+        FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
+        WHERE "references" IS NOT NULL AND len("references") > 0
+    )
 );
 
 -- headline_cvss: the single Primary / newest-version CVSS record per CVE, folded
@@ -183,7 +195,14 @@ SELECT
     h.privileges_required,
     h.user_interaction,
     COALESCE(p.product_count, 0)                                        AS product_count,
-    COALESCE(w.cwe_count, 0)                                            AS cwe_count
+    COALESCE(w.cwe_count, 0)                                            AS cwe_count,
+    -- Reference breadth + the common "is there a patch/exploit/advisory" booleans,
+    -- derived from the tags LIST on cve_reference_bridge. COALESCE so a CVE with no
+    -- references is 0 / FALSE rather than NULL.
+    COALESCE(r.reference_count, 0)                                      AS reference_count,
+    COALESCE(r.has_patch_ref, FALSE)                                    AS has_patch_ref,
+    COALESCE(r.has_exploit_ref, FALSE)                                  AS has_exploit_ref,
+    COALESCE(r.has_vendor_advisory, FALSE)                              AS has_vendor_advisory
 FROM read_json_auto('{{STORE_DIR}}/cve_store.json') c
 LEFT JOIN headline_cvss h USING (cve_id)
 LEFT JOIN (
@@ -191,7 +210,16 @@ LEFT JOIN (
 ) p USING (cve_id)
 LEFT JOIN (
     SELECT cve_id, count(*) AS cwe_count FROM cve_cwe_bridge GROUP BY cve_id
-) w USING (cve_id);
+) w USING (cve_id)
+LEFT JOIN (
+    SELECT
+        cve_id,
+        count(*)                                       AS reference_count,
+        bool_or(list_contains(tags, 'Patch'))          AS has_patch_ref,
+        bool_or(list_contains(tags, 'Exploit'))        AS has_exploit_ref,
+        bool_or(list_contains(tags, 'Vendor Advisory')) AS has_vendor_advisory
+    FROM cve_reference_bridge GROUP BY cve_id
+) r USING (cve_id);
 
 -- headline_cvss is an internal build scaffold, not part of the published star.
 DROP TABLE headline_cvss;

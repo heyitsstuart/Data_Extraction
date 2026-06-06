@@ -8,6 +8,8 @@ import time
 import random
 from datetime import datetime
 
+from ..transform.reference_extractor import extract_references
+
 dotenv.load_dotenv()
 
 API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0")
@@ -152,9 +154,7 @@ def _transform_cve(entry):
         "last_modified": raw.get("lastModified"),
         "vuln_status": raw.get("vulnStatus"),
         "source_identifier": raw.get("sourceIdentifier"),
-        "references": [
-            ref["url"] for ref in raw.get("references", []) if ref.get("url")
-        ],
+        "references": extract_references(raw.get("references", [])),
         "cwe": [
             {"cwe_id": desc["value"], "type": weakness.get("type")}
             for weakness in raw.get("weaknesses", [])

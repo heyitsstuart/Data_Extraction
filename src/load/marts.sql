@@ -8,7 +8,6 @@
 -- {{STORE_DIR}} is available for substitution but marts read the star, not the
 -- stores. Marts still to land in later slices:
 --   - mart_vendor_risk       (vendor/product risk ranking)
---   - mart_exploitability    (attack vector + patch/exploit availability)
 
 -- mart_severity_trends: severity/volume over time. One row per
 -- (publication year, month, headline severity), so volume and severity mix can be
@@ -43,3 +42,20 @@ FROM cve_cvss_bridge b
 JOIN cvss_dim d USING (cvss_key)
 GROUP BY d.cvss_version, b.source_type
 ORDER BY d.cvss_version, b.source_type;
+
+-- mart_exploitability: cross the headline attack vector with patch/exploit
+-- availability so "remotely exploitable, has a public exploit, no patch" cohorts
+-- can be sized and triaged. One row per (attack_vector x has_exploit_ref x
+-- has_patch_ref) with volume + average headline score. attack_vector is NULL for
+-- CVEs with no Primary CVSS — that cohort is kept, not dropped, so coverage gaps
+-- stay visible.
+CREATE OR REPLACE TABLE mart_exploitability AS
+SELECT
+    attack_vector,
+    has_exploit_ref,
+    has_patch_ref,
+    count(*)                    AS cve_count,
+    round(avg(base_score), 2)   AS avg_base_score
+FROM cve_fact
+GROUP BY attack_vector, has_exploit_ref, has_patch_ref
+ORDER BY attack_vector, has_exploit_ref, has_patch_ref;

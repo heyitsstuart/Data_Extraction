@@ -13,7 +13,16 @@
     "first_ingested": {"type": "string"},
     "references": {
       "type": "array",
-      "items": {"type": "string"}
+      "items": {
+        "type": "object",
+        "required": ["url", "source", "tags"],
+        "properties": {
+          "url": {"type": "string"},
+          "source": {"type": ["string", "null"]},
+          "tags": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": false
+      }
     },
     "cwe": {
       "type": "array",

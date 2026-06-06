@@ -12,8 +12,8 @@ from src.load.run_load import (
 )
 
 # Three CVEs exercising the edge cases that matter:
-#   0001 - 2 CPEs (one shared with 0002), CVSS, 2 CWEs, 2 references, last_modified;
-#          Analyzed, first_ingested set (date role)
+#   0001 - 2 CPEs (one shared with 0002), CVSS, 2 CWEs, 2 references (tags Patch +
+#          Vendor Advisory, Exploit), last_modified; Analyzed, first_ingested set
 #   0002 - shares a product with 0001 (dim dedup), CVSS, 1 CWE, no refs, no
 #          last_modified; Awaiting Analysis, first_ingested set
 #   0003 - NO CPE, NO CVSS, empty cwe, no refs (the "still belongs in cve_fact" case);
@@ -27,7 +27,12 @@ _CVE = [
         "first_ingested": "2024-02-15T10:00:00",
         "vuln_status": "Analyzed",
         "source_identifier": "nvd@nist.gov",
-        "references": ["http://example.com/a", "http://example.com/b"],
+        "references": [
+            {"url": "http://example.com/a", "source": "nvd@nist.gov",
+             "tags": ["Patch", "Vendor Advisory"]},
+            {"url": "http://example.com/b", "source": "cna@vendor.com",
+             "tags": ["Exploit"]},
+        ],
         "cwe": [{"cwe_id": "CWE-79", "type": "Primary"},
                 {"cwe_id": "CWE-89", "type": "Secondary"}],
     },
@@ -286,16 +291,62 @@ def test_cwe_type_passthrough_to_bridge(con):
 
 
 def test_reference_bridge_explodes_urls(con):
-    # references become bridge rows (url only for this slice), one per url.
-    urls = con.execute(
-        "SELECT url FROM cve_reference_bridge WHERE cve_id = 'CVE-2024-0001' ORDER BY url"
+    # references become bridge rows, one per url, carrying source + the tags LIST.
+    rows = con.execute(
+        "SELECT url, source, tags FROM cve_reference_bridge "
+        "WHERE cve_id = 'CVE-2024-0001' ORDER BY url"
     ).fetchall()
-    assert [r[0] for r in urls] == ["http://example.com/a", "http://example.com/b"]
+    assert rows == [
+        ("http://example.com/a", "nvd@nist.gov", ["Patch", "Vendor Advisory"]),
+        ("http://example.com/b", "cna@vendor.com", ["Exploit"]),
+    ]
     # CVEs with no references contribute no bridge rows.
     assert _scalar(con, "SELECT count(*) FROM cve_reference_bridge") == 2
     assert _scalar(
         con, "SELECT count(*) FROM cve_reference_bridge WHERE cve_id = 'CVE-2024-0003'"
     ) == 0
+
+
+def test_reference_tags_is_a_list_column(con):
+    # tags is a DuckDB LIST (VARCHAR[]), not a scalar — queryable element-wise.
+    col_type = con.execute(
+        "SELECT data_type FROM information_schema.columns "
+        "WHERE table_name = 'cve_reference_bridge' AND column_name = 'tags'"
+    ).fetchone()[0]
+    assert col_type == "VARCHAR[]"
+    patched = con.execute(
+        "SELECT url FROM cve_reference_bridge WHERE list_contains(tags, 'Patch')"
+    ).fetchall()
+    assert patched == [("http://example.com/a",)]
+
+
+def test_reference_flags_and_count_on_fact(con):
+    # has_patch_ref / has_exploit_ref / has_vendor_advisory + reference_count are
+    # derived from the tags LIST at build time; no-reference CVEs are 0 / FALSE.
+    rows = con.execute(
+        "SELECT cve_id, reference_count, has_patch_ref, has_exploit_ref, "
+        "has_vendor_advisory FROM cve_fact ORDER BY cve_id"
+    ).fetchall()
+    assert rows == [
+        ("CVE-2024-0001", 2, True, True, True),
+        ("CVE-2024-0002", 0, False, False, False),
+        ("CVE-2024-0003", 0, False, False, False),
+    ]
+
+
+def test_mart_exploitability_shape(con):
+    # One row per (attack_vector x has_exploit_ref x has_patch_ref) with volume.
+    cols = [r[1] for r in con.execute("PRAGMA table_info('mart_exploitability')").fetchall()]
+    assert cols == [
+        "attack_vector", "has_exploit_ref", "has_patch_ref", "cve_count", "avg_base_score",
+    ]
+    # 0001 is NETWORK + Exploit + Patch; total volume across rows equals all CVEs.
+    assert _scalar(con, "SELECT sum(cve_count) FROM mart_exploitability") == 3
+    row = con.execute(
+        "SELECT cve_count FROM mart_exploitability "
+        "WHERE attack_vector = 'NETWORK' AND has_exploit_ref AND has_patch_ref"
+    ).fetchone()
+    assert row == (1,)
 
 
 def test_role_playing_date_keys(con):
@@ -414,7 +465,10 @@ def test_load_tolerates_unenriched_store(tmp_path):
     (d / "cve_store.json").write_text(json.dumps([
         {"cve_id": "CVE-2024-9000", "descriptions": "legacy",
          "published": "2024-01-01T00:00:00", "last_modified": "2024-01-02T00:00:00",
-         "references": [],
+         # Migrated references: present as {url, source, tags} but source is NULL and
+         # tags [] on every row, which read_json_auto infers as JSON / JSON[]; the
+         # bridge casts must normalize both to VARCHAR / VARCHAR[].
+         "references": [{"url": "http://legacy/x", "source": None, "tags": []}],
          # Migrated cwe: present as {cwe_id, type} but type is NULL until re-ingestion.
          "cwe": [{"cwe_id": "CWE-79", "type": None}],
          "vuln_status": None, "source_identifier": None, "first_ingested": None},
@@ -450,3 +504,14 @@ def test_load_tolerates_unenriched_store(tmp_path):
         "SELECT cwe_id, cwe_type FROM cve_cwe_bridge WHERE cve_id = 'CVE-2024-9000'"
     ).fetchone()
     assert cwe == ("CWE-79", None)
+    # Migrated reference (NULL source, empty tags) loads; tags is an empty LIST and
+    # the fact flags default FALSE with reference_count 1.
+    ref = connection.execute(
+        "SELECT url, source, tags FROM cve_reference_bridge WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert ref == ("http://legacy/x", None, [])
+    flags = connection.execute(
+        "SELECT reference_count, has_patch_ref, has_exploit_ref, has_vendor_advisory "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert flags == (1, False, False, False)
