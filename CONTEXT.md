@@ -115,7 +115,7 @@ Array of CVE records. Each entry:
   "references": [
     "https://github.com/Hwwg/cve/issues/14"
   ],
-  "cwe": ["CWE-266", "CWE-285"],
+  "cwe": [{"cwe_id": "CWE-266", "type": "Primary"}, {"cwe_id": "CWE-285", "type": "Secondary"}],
   "vuln_status": "Analyzed",
   "source_identifier": "nvd@nist.gov",
   "first_ingested": "2026-06-05T12:00:00+00:00"
@@ -124,7 +124,7 @@ Array of CVE records. Each entry:
 
 - `descriptions` — English description string extracted from the NVD `descriptions` array.
 - `references` — flat array of URL strings; `[]` when none.
-- `cwe` — array of CWE ID strings (e.g. `"CWE-79"`); `[]` when none.
+- `cwe` — array of `{cwe_id, type}` records (e.g. `{"cwe_id": "CWE-79", "type": "Primary"}`); `type` is the weakness-level assignment confidence (Primary/Secondary), `null` on records migrated before this tracking shipped. `[]` when none.
 - `last_modified` — present only when the CVE has been modified after initial publication.
 - `vuln_status` / `source_identifier` — NVD analysis state (Analyzed / Awaiting Analysis / Modified / Rejected) and reporting source; carried straight from the API. `NULL` on records ingested before this tracking shipped.
 - `first_ingested` — **set-once** ingestion timestamp, stamped by `CVEStore` on first append and never overwritten by a later (newer) replacement. `NULL` on pre-existing records until they are next re-seen.
@@ -219,7 +219,7 @@ ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate
 
 `python -m src.load` builds a **two-layer** DuckDB warehouse at `data/warehouse.duckdb` for analytical / research SQL: a single-fact **core star** (source of truth) plus a derived **marts layer** (thin projections, one per analytical goal). The build is **SQL-first** (`src/load/schema.sql` + `src/load/marts.sql`): DuckDB reads the JSON stores natively via `read_json_auto`, and every object is a `CREATE OR REPLACE … AS SELECT`. The star and marts build in **one transaction**, so a mid-load failure rolls back to the prior good warehouse. It is a **full, idempotent rebuild** each run — the JSON stores already hold the deduped current state, so 20K rows rebuild in well under a second (and this scales to ~full-NVD before rebuild time becomes a concern). Table naming uses the suffix convention `*_fact` / `*_dim` / `*_bridge`.
 
-> Enrichments still owned by later slices — reference tags/source, CPE titles/deprecation, `cwe_type`, and the remaining marts — are intentionally absent for now. Multi-version CVSS, `vuln_status`/`source_identifier`/set-once `first_ingested` (+ `mart_severity_trends`), and CPE version ranges (`cve_cpe_bridge` windows + `is_vulnerable`) have landed. See `issues/prd.md`.
+> Enrichments still owned by later slices — reference tags/source and CPE titles/deprecation, plus the remaining marts — are intentionally absent for now. Multi-version CVSS, `vuln_status`/`source_identifier`/set-once `first_ingested` (+ `mart_severity_trends`), CPE version ranges (`cve_cpe_bridge` windows + `is_vulnerable`), and `cwe_type` (Primary/Secondary on `cve_cwe_bridge`) have landed. See `issues/prd.md`.
 
 ### Core star schema
 
@@ -245,7 +245,7 @@ cvss_dim            -- distinct CVSS profiles (cvss_key PK = md5 of version+vect
 cve_cpe_bridge(cve_id, cpe_key, version_start_including, version_start_excluding,
                version_end_including, version_end_excluding, is_vulnerable)
                                           -- many-to-many CVE ↔ product + version window
-cve_cwe_bridge(cve_id, cwe_id)            -- many-to-many CVE ↔ CWE
+cve_cwe_bridge(cve_id, cwe_id, cwe_type)  -- many-to-many CVE ↔ CWE (+ Primary/Secondary)
 cve_reference_bridge(cve_id, url)         -- one row per reference url
 cve_cvss_bridge(cve_id, cvss_key, source_type, source_identifier)
                                           -- every version × scorer score per CVE

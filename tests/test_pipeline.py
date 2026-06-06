@@ -112,6 +112,26 @@ def test_transform_cve_status_source_absent_is_none():
     assert record["source_identifier"] is None
 
 
+def test_transform_cve_maps_weaknesses_to_cwe_type_records():
+    # Each English CWE-* description becomes a {cwe_id, type} record carrying the
+    # weakness-level assignment confidence; non-CWE values (NVD-CWE-Other) drop.
+    record = _transform_cve(_nvd_entry(weaknesses=[
+        {"source": "nvd@nist.gov", "type": "Primary",
+         "description": [{"lang": "en", "value": "CWE-79"}]},
+        {"source": "cna@vendor.com", "type": "Secondary",
+         "description": [{"lang": "en", "value": "CWE-89"},
+                         {"lang": "en", "value": "NVD-CWE-Other"}]},
+    ]))
+    assert record["cwe"] == [
+        {"cwe_id": "CWE-79", "type": "Primary"},
+        {"cwe_id": "CWE-89", "type": "Secondary"},
+    ]
+
+
+def test_transform_cve_no_weaknesses_yields_empty_cwe():
+    assert _transform_cve(_nvd_entry(weaknesses=[]))["cwe"] == []
+
+
 def test_build_cve_record_carries_status_and_source():
     cve = {
         "cve_id": "CVE-2024-1000",
@@ -148,6 +168,25 @@ def test_cve_schema_accepts_status_source_first_ingested():
         "first_ingested": "2024-06-01T00:00:00+00:00",
     }
     jsonschema.validate(record, _cve_schema())  # must not raise
+
+
+def test_cve_schema_accepts_cwe_type_records():
+    record = {
+        "cve_id": "CVE-2024-1000", "descriptions": "x", "published": "2024-01-01T00:00:00",
+        "references": [],
+        "cwe": [{"cwe_id": "CWE-79", "type": "Primary"},
+                {"cwe_id": "CWE-89", "type": None}],
+    }
+    jsonschema.validate(record, _cve_schema())  # must not raise
+
+
+def test_cve_schema_rejects_bare_string_cwe():
+    record = {
+        "cve_id": "CVE-2024-1000", "descriptions": "x", "published": "2024-01-01T00:00:00",
+        "references": [], "cwe": ["CWE-79"],  # pre-slice bare-string shape
+    }
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(record, _cve_schema())
 
 
 def _cpe_schema():

@@ -28,7 +28,8 @@ _CVE = [
         "vuln_status": "Analyzed",
         "source_identifier": "nvd@nist.gov",
         "references": ["http://example.com/a", "http://example.com/b"],
-        "cwe": ["CWE-79", "CWE-89"],
+        "cwe": [{"cwe_id": "CWE-79", "type": "Primary"},
+                {"cwe_id": "CWE-89", "type": "Secondary"}],
     },
     {
         "cve_id": "CVE-2024-0002",
@@ -38,7 +39,7 @@ _CVE = [
         "vuln_status": "Awaiting Analysis",
         "source_identifier": "cna@vendor.com",
         "references": [],
-        "cwe": ["CWE-79"],
+        "cwe": [{"cwe_id": "CWE-79", "type": "Primary"}],
     },
     {
         "cve_id": "CVE-2024-0003",
@@ -261,11 +262,27 @@ def test_cve_cpe_bridge_carries_version_windows(con):
 
 
 def test_cwe_dimension_and_bridge(con):
+    # CWE-79 is shared across 0001/0002 -> one identity-only dim row, two bridge rows.
     assert _scalar(con, "SELECT count(*) FROM cwe_dim") == 2  # CWE-79, CWE-89
     assert _scalar(con, "SELECT count(*) FROM cve_cwe_bridge") == 3  # 2 + 1 + 0
     assert _scalar(
         con, "SELECT count(*) FROM cve_cwe_bridge WHERE cve_id = 'CVE-2024-0003'"
     ) == 0
+    # cwe_dim stays bare cwe_id (no type column).
+    cols = [r[1] for r in con.execute("PRAGMA table_info('cwe_dim')").fetchall()]
+    assert cols == ["cwe_id"]
+
+
+def test_cwe_type_passthrough_to_bridge(con):
+    # cwe_type (Primary/Secondary) is carried per link row onto the bridge.
+    rows = con.execute(
+        "SELECT cve_id, cwe_id, cwe_type FROM cve_cwe_bridge ORDER BY cve_id, cwe_id"
+    ).fetchall()
+    assert rows == [
+        ("CVE-2024-0001", "CWE-79", "Primary"),
+        ("CVE-2024-0001", "CWE-89", "Secondary"),
+        ("CVE-2024-0002", "CWE-79", "Primary"),
+    ]
 
 
 def test_reference_bridge_explodes_urls(con):
@@ -397,7 +414,9 @@ def test_load_tolerates_unenriched_store(tmp_path):
     (d / "cve_store.json").write_text(json.dumps([
         {"cve_id": "CVE-2024-9000", "descriptions": "legacy",
          "published": "2024-01-01T00:00:00", "last_modified": "2024-01-02T00:00:00",
-         "references": [], "cwe": [],
+         "references": [],
+         # Migrated cwe: present as {cwe_id, type} but type is NULL until re-ingestion.
+         "cwe": [{"cwe_id": "CWE-79", "type": None}],
          "vuln_status": None, "source_identifier": None, "first_ingested": None},
     ]), encoding="utf-8")
     # A CPE store whose version-window + is_vulnerable columns are present but all
@@ -426,3 +445,8 @@ def test_load_tolerates_unenriched_store(tmp_path):
         "FROM cve_cpe_bridge WHERE cve_id = 'CVE-2024-9000'"
     ).fetchone()
     assert cpe == (None, None, True)
+    # Migrated cwe with a NULL type loads; cwe_type comes through NULL on the bridge.
+    cwe = connection.execute(
+        "SELECT cwe_id, cwe_type FROM cve_cwe_bridge WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert cwe == ("CWE-79", None)

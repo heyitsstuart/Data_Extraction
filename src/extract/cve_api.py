@@ -156,7 +156,7 @@ def _transform_cve(entry):
             ref["url"] for ref in raw.get("references", []) if ref.get("url")
         ],
         "cwe": [
-            desc["value"]
+            {"cwe_id": desc["value"], "type": weakness.get("type")}
             for weakness in raw.get("weaknesses", [])
             for desc in weakness.get("description", [])
             if desc.get("lang") == "en" and desc.get("value", "").startswith("CWE-")

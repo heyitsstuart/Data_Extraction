@@ -74,14 +74,22 @@ SELECT DISTINCT
     COALESCE(TRY_CAST(is_vulnerable AS BOOLEAN), TRUE) AS is_vulnerable
 FROM read_json_auto('{{STORE_DIR}}/cpe_store.json');
 
--- cve_cwe_bridge: explode the per-CVE cwe[] array into link rows.
--- (cwe_type is added in a later slice; cwe stays a bare id array for now.)
+-- cve_cwe_bridge: explode the per-CVE cwe[] array of {cwe_id, type} records into
+-- link rows. cwe_type (Primary/Secondary) records the assignment confidence and
+-- lives on the bridge; cwe_dim stays identity-only. TRY_CAST keeps the load robust
+-- when a sparse type column is JSON-null on pre-slice stores.
 CREATE OR REPLACE TABLE cve_cwe_bridge AS
-SELECT DISTINCT cve_id, cwe_id
+SELECT DISTINCT cve_id, cwe_id, cwe_type
 FROM (
-    SELECT cve_id, unnest(cwe) AS cwe_id
-    FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
-    WHERE cwe IS NOT NULL AND len(cwe) > 0
+    SELECT
+        cve_id,
+        w.cwe_id                    AS cwe_id,
+        TRY_CAST(w.type AS VARCHAR) AS cwe_type
+    FROM (
+        SELECT cve_id, unnest(cwe) AS w
+        FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
+        WHERE cwe IS NOT NULL AND len(cwe) > 0
+    )
 );
 
 -- cwe_dim: distinct CWE identifiers, natural-keyed by the CWE id string.

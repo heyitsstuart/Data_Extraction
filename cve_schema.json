@@ -17,7 +17,15 @@
     },
     "cwe": {
       "type": "array",
-      "items": {"type": "string"}
+      "items": {
+        "type": "object",
+        "required": ["cwe_id", "type"],
+        "properties": {
+          "cwe_id": {"type": "string"},
+          "type": {"type": ["string", "null"]}
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false
