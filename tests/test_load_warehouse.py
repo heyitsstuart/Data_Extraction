@@ -12,8 +12,8 @@ from src.load.run_load import (
 )
 
 # Three CVEs exercising the edge cases that matter:
-#   0001 - 2 CPEs (one shared with 0002), CVSS, 2 CWEs, 2 references, last_modified;
-#          Analyzed, first_ingested set (date role)
+#   0001 - 2 CPEs (one shared with 0002), CVSS, 2 CWEs, 2 references (tags Patch +
+#          Vendor Advisory, Exploit), last_modified; Analyzed, first_ingested set
 #   0002 - shares a product with 0001 (dim dedup), CVSS, 1 CWE, no refs, no
 #          last_modified; Awaiting Analysis, first_ingested set
 #   0003 - NO CPE, NO CVSS, empty cwe, no refs (the "still belongs in cve_fact" case);
@@ -27,8 +27,14 @@ _CVE = [
         "first_ingested": "2024-02-15T10:00:00",
         "vuln_status": "Analyzed",
         "source_identifier": "nvd@nist.gov",
-        "references": ["http://example.com/a", "http://example.com/b"],
-        "cwe": ["CWE-79", "CWE-89"],
+        "references": [
+            {"url": "http://example.com/a", "source": "nvd@nist.gov",
+             "tags": ["Patch", "Vendor Advisory"]},
+            {"url": "http://example.com/b", "source": "cna@vendor.com",
+             "tags": ["Exploit"]},
+        ],
+        "cwe": [{"cwe_id": "CWE-79", "type": "Primary"},
+                {"cwe_id": "CWE-89", "type": "Secondary"}],
     },
     {
         "cve_id": "CVE-2024-0002",
@@ -38,7 +44,7 @@ _CVE = [
         "vuln_status": "Awaiting Analysis",
         "source_identifier": "cna@vendor.com",
         "references": [],
-        "cwe": ["CWE-79"],
+        "cwe": [{"cwe_id": "CWE-79", "type": "Primary"}],
     },
     {
         "cve_id": "CVE-2024-0003",
@@ -72,6 +78,19 @@ _CPE = [
     },
 ]
 
+# CPE dictionary entries (referenced-only harvest). Covers both fixture products:
+#   syncope -> current title; ubuntu -> deprecated title. Each normalizes to the same
+#   cpe_key as its cpe_store row, so the warehouse joins titles on by hash.
+_CPE_DICT = [
+    {"cpe_name": "cpe:2.3:a:apache:syncope:*:*:*:*:*:*:*:*", **_SHARED_PRODUCT,
+     "title": "Apache Syncope", "is_deprecated": False},
+    {"cpe_name": "cpe:2.3:o:linux:ubuntu:*:*:*:*:*:*:*:*",
+     "part": "OPERATING_SYSTEM", "vendor": "linux", "product": "ubuntu", "version": "ANY",
+     "update": "ANY", "edition": "ANY", "target_software": "ANY", "target_hardware": "ANY",
+     "title": "Ubuntu Linux", "is_deprecated": True},
+]
+
+
 def _cvss(cve_id, version, scorer, source, vector, score, severity, av="NETWORK"):
     return {
         "cve_id": cve_id, "cvss_version": version, "source_type": scorer,
@@ -103,6 +122,7 @@ def store_dir(tmp_path):
     (d / "cve_store.json").write_text(json.dumps(_CVE), encoding="utf-8")
     (d / "cpe_store.json").write_text(json.dumps(_CPE), encoding="utf-8")
     (d / "cvss_store.json").write_text(json.dumps(_CVSS), encoding="utf-8")
+    (d / "cpe_dictionary_store.json").write_text(json.dumps(_CPE_DICT), encoding="utf-8")
     return str(d)
 
 
@@ -243,6 +263,36 @@ def test_cpe_dim_dedupes_shared_product(con):
     assert _scalar(con, "SELECT count(*) FROM cve_cpe_bridge") == 3
 
 
+def test_cpe_dim_enriched_with_title_and_deprecation(con):
+    # cpe_title / is_deprecated are joined on from the persisted dictionary by cpe_key.
+    rows = dict(con.execute(
+        "SELECT product, cpe_title FROM cpe_dim"
+    ).fetchall())
+    assert rows == {"syncope": "Apache Syncope", "ubuntu": "Ubuntu Linux"}
+    dep = dict(con.execute("SELECT product, is_deprecated FROM cpe_dim").fetchall())
+    assert dep == {"syncope": False, "ubuntu": True}
+
+
+def test_mart_vendor_risk_shape(con):
+    cols = [r[1] for r in con.execute("PRAGMA table_info('mart_vendor_risk')").fetchall()]
+    assert cols == [
+        "vendor", "product", "cpe_title", "is_deprecated",
+        "cve_count", "avg_base_score", "max_base_score", "ranged_cve_count",
+    ]
+    rows = {
+        (r[0], r[1]): r
+        for r in con.execute("SELECT * FROM mart_vendor_risk").fetchall()
+    }
+    # apache/syncope: 2 CVEs (0001 scored 9.8, 0002 unscored), no version window.
+    assert rows[("apache", "syncope")] == (
+        "apache", "syncope", "Apache Syncope", False, 2, 9.8, 9.8, 0,
+    )
+    # linux/ubuntu: 1 CVE, deprecated, and it pins a version window (the 004 enrichment).
+    assert rows[("linux", "ubuntu")] == (
+        "linux", "ubuntu", "Ubuntu Linux", True, 1, 9.8, 9.8, 1,
+    )
+
+
 def test_cve_cpe_bridge_carries_version_windows(con):
     # Version windows + is_vulnerable ride on the bridge (the dim stays identity-only).
     row = con.execute(
@@ -261,24 +311,92 @@ def test_cve_cpe_bridge_carries_version_windows(con):
 
 
 def test_cwe_dimension_and_bridge(con):
+    # CWE-79 is shared across 0001/0002 -> one identity-only dim row, two bridge rows.
     assert _scalar(con, "SELECT count(*) FROM cwe_dim") == 2  # CWE-79, CWE-89
     assert _scalar(con, "SELECT count(*) FROM cve_cwe_bridge") == 3  # 2 + 1 + 0
     assert _scalar(
         con, "SELECT count(*) FROM cve_cwe_bridge WHERE cve_id = 'CVE-2024-0003'"
     ) == 0
+    # cwe_dim stays bare cwe_id (no type column).
+    cols = [r[1] for r in con.execute("PRAGMA table_info('cwe_dim')").fetchall()]
+    assert cols == ["cwe_id"]
+
+
+def test_cwe_type_passthrough_to_bridge(con):
+    # cwe_type (Primary/Secondary) is carried per link row onto the bridge.
+    rows = con.execute(
+        "SELECT cve_id, cwe_id, cwe_type FROM cve_cwe_bridge ORDER BY cve_id, cwe_id"
+    ).fetchall()
+    assert rows == [
+        ("CVE-2024-0001", "CWE-79", "Primary"),
+        ("CVE-2024-0001", "CWE-89", "Secondary"),
+        ("CVE-2024-0002", "CWE-79", "Primary"),
+    ]
 
 
 def test_reference_bridge_explodes_urls(con):
-    # references become bridge rows (url only for this slice), one per url.
-    urls = con.execute(
-        "SELECT url FROM cve_reference_bridge WHERE cve_id = 'CVE-2024-0001' ORDER BY url"
+    # references become bridge rows, one per url, carrying source + the tags LIST.
+    rows = con.execute(
+        "SELECT url, source, tags FROM cve_reference_bridge "
+        "WHERE cve_id = 'CVE-2024-0001' ORDER BY url"
     ).fetchall()
-    assert [r[0] for r in urls] == ["http://example.com/a", "http://example.com/b"]
+    assert rows == [
+        ("http://example.com/a", "nvd@nist.gov", ["Patch", "Vendor Advisory"]),
+        ("http://example.com/b", "cna@vendor.com", ["Exploit"]),
+    ]
     # CVEs with no references contribute no bridge rows.
     assert _scalar(con, "SELECT count(*) FROM cve_reference_bridge") == 2
     assert _scalar(
         con, "SELECT count(*) FROM cve_reference_bridge WHERE cve_id = 'CVE-2024-0003'"
     ) == 0
+
+
+def test_reference_tags_is_a_list_column(con):
+    # tags is a DuckDB LIST (VARCHAR[]), not a scalar — queryable element-wise.
+    col_type = con.execute(
+        "SELECT data_type FROM information_schema.columns "
+        "WHERE table_name = 'cve_reference_bridge' AND column_name = 'tags'"
+    ).fetchone()[0]
+    assert col_type == "VARCHAR[]"
+    patched = con.execute(
+        "SELECT url FROM cve_reference_bridge WHERE list_contains(tags, 'Patch')"
+    ).fetchall()
+    assert patched == [("http://example.com/a",)]
+
+
+def test_reference_flags_and_count_on_fact(con):
+    # has_patch_ref / has_exploit_ref / has_vendor_advisory + reference_count are
+    # derived from the tags LIST at build time; no-reference CVEs are 0 / FALSE.
+    rows = con.execute(
+        "SELECT cve_id, reference_count, has_patch_ref, has_exploit_ref, "
+        "has_vendor_advisory FROM cve_fact ORDER BY cve_id"
+    ).fetchall()
+    assert rows == [
+        ("CVE-2024-0001", 2, True, True, True),
+        ("CVE-2024-0002", 0, False, False, False),
+        ("CVE-2024-0003", 0, False, False, False),
+    ]
+
+
+def test_mart_exploitability_shape(con):
+    # One row per (attack_vector x is_analyzed x has_exploit_ref x has_patch_ref) with volume.
+    cols = [r[1] for r in con.execute("PRAGMA table_info('mart_exploitability')").fetchall()]
+    assert cols == [
+        "attack_vector", "is_analyzed", "has_exploit_ref", "has_patch_ref",
+        "cve_count", "avg_base_score",
+    ]
+    # 0001 is NETWORK + Exploit + Patch; total volume across rows equals all CVEs.
+    assert _scalar(con, "SELECT sum(cve_count) FROM mart_exploitability") == 3
+    row = con.execute(
+        "SELECT cve_count, is_analyzed FROM mart_exploitability "
+        "WHERE attack_vector = 'NETWORK' AND has_exploit_ref AND has_patch_ref"
+    ).fetchone()
+    assert row == (1, True)  # 0001 is Analyzed
+    # 0002 (Awaiting Analysis) and 0003 (Rejected) are untagged because unanalyzed,
+    # not because they are patch/exploit-free: is_analyzed keeps them distinguishable.
+    assert _scalar(
+        con, "SELECT sum(cve_count) FROM mart_exploitability WHERE NOT is_analyzed"
+    ) == 2
 
 
 def test_role_playing_date_keys(con):
@@ -397,7 +515,12 @@ def test_load_tolerates_unenriched_store(tmp_path):
     (d / "cve_store.json").write_text(json.dumps([
         {"cve_id": "CVE-2024-9000", "descriptions": "legacy",
          "published": "2024-01-01T00:00:00", "last_modified": "2024-01-02T00:00:00",
-         "references": [], "cwe": [],
+         # Migrated references: present as {url, source, tags} but source is NULL and
+         # tags [] on every row, which read_json_auto infers as JSON / JSON[]; the
+         # bridge casts must normalize both to VARCHAR / VARCHAR[].
+         "references": [{"url": "http://legacy/x", "source": None, "tags": []}],
+         # Migrated cwe: present as {cwe_id, type} but type is NULL until re-ingestion.
+         "cwe": [{"cwe_id": "CWE-79", "type": None}],
          "vuln_status": None, "source_identifier": None, "first_ingested": None},
     ]), encoding="utf-8")
     # A CPE store whose version-window + is_vulnerable columns are present but all
@@ -411,6 +534,9 @@ def test_load_tolerates_unenriched_store(tmp_path):
          "is_vulnerable": None},
     ]), encoding="utf-8")
     (d / "cvss_store.json").write_text(json.dumps(_CVSS), encoding="utf-8")
+    # No titles harvested yet: an empty dictionary store ('[]') must still load, with
+    # cpe_dim title/deprecation LEFT JOINing to NULL (missing, never a sentinel).
+    (d / "cpe_dictionary_store.json").write_text("[]", encoding="utf-8")
 
     connection = duckdb.connect(":memory:")
     load_warehouse(connection, str(d))  # must not raise
@@ -426,3 +552,24 @@ def test_load_tolerates_unenriched_store(tmp_path):
         "FROM cve_cpe_bridge WHERE cve_id = 'CVE-2024-9000'"
     ).fetchone()
     assert cpe == (None, None, True)
+    # Migrated cwe with a NULL type loads; cwe_type comes through NULL on the bridge.
+    cwe = connection.execute(
+        "SELECT cwe_id, cwe_type FROM cve_cwe_bridge WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert cwe == ("CWE-79", None)
+    # Migrated reference (NULL source, empty tags) loads; tags is an empty LIST and
+    # the fact flags default FALSE with reference_count 1.
+    ref = connection.execute(
+        "SELECT url, source, tags FROM cve_reference_bridge WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert ref == ("http://legacy/x", None, [])
+    flags = connection.execute(
+        "SELECT reference_count, has_patch_ref, has_exploit_ref, has_vendor_advisory "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-9000'"
+    ).fetchone()
+    assert flags == (1, False, False, False)
+    # No dictionary entry -> cpe_dim enrichment is NULL, not a sentinel.
+    enrich = connection.execute(
+        "SELECT cpe_title, is_deprecated FROM cpe_dim WHERE product = 'y'"
+    ).fetchone()
+    assert enrich == (None, None)

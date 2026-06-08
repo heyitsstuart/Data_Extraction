@@ -20,6 +20,19 @@ not call the API.
 vs. only the CPE names referenced by stored CVEs, the refresh cadence, and API-key
 handling.
 
+## Decisions (settled 2026-06-06)
+
+- **Harvest scope:** referenced-only — harvest titles/deprecation only for CPE names
+  already referenced by stored CVEs (the pipeline has the raw `criteria` strings at
+  ingest time). Never the full ~1.3M-entry NVD dictionary.
+- **Refresh cadence:** pipeline-triggered — each ingest run looks up the CPE names it
+  has not harvested before and upserts them. Slow-changing reference data: a known
+  name is never re-queried. Best-effort, so a dictionary API failure never fails the
+  core ingest. The warehouse load only *reads* the persisted store (no API calls).
+- **API key:** optional `NVD_API_KEY` from `.env`, reusing the existing CVE-feed key —
+  the **same key works for the NVD CPE endpoint** (`/cpes/2.0`) as for `/cves/2.0`
+  (one key, one shared rate limit). Unkeyed fallback when absent.
+
 ## Acceptance criteria
 
 - [ ] The harvest strategy (full vs. referenced-only, refresh cadence, API key) is decided and recorded.

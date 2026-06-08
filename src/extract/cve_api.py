@@ -6,7 +6,9 @@ import dotenv
 
 import time
 import random
-from datetime import datetime
+from datetime import datetime, timezone
+
+from ..transform.reference_extractor import extract_references
 
 dotenv.load_dotenv()
 
@@ -93,7 +95,7 @@ def fetch_published_cves(last_run):
     """Fetch CVEs published between last_run and now."""
     params = {
         "pubStartDate": last_run.isoformat(),
-        "pubEndDate": datetime.utcnow().isoformat(),
+        "pubEndDate": datetime.now(timezone.utc).isoformat(),
         "resultsPerPage": 50,
         "startIndex": 0,
     }
@@ -117,7 +119,7 @@ def fetch_modified_cves(last_run):
     """Fetch modified CVEs since last_run (CLAUDE.md #4.2)"""
     params = {
         "lastModStartDate": last_run.isoformat(),
-        "lastModEndDate": datetime.utcnow().isoformat(),
+        "lastModEndDate": datetime.now(timezone.utc).isoformat(),
         "resultsPerPage": 50,
         "startIndex": 0,
     }
@@ -152,11 +154,9 @@ def _transform_cve(entry):
         "last_modified": raw.get("lastModified"),
         "vuln_status": raw.get("vulnStatus"),
         "source_identifier": raw.get("sourceIdentifier"),
-        "references": [
-            ref["url"] for ref in raw.get("references", []) if ref.get("url")
-        ],
+        "references": extract_references(raw.get("references", [])),
         "cwe": [
-            desc["value"]
+            {"cwe_id": desc["value"], "type": weakness.get("type")}
             for weakness in raw.get("weaknesses", [])
             for desc in weakness.get("description", [])
             if desc.get("lang") == "en" and desc.get("value", "").startswith("CWE-")

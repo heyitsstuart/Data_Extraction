@@ -47,14 +47,43 @@ FROM days;
 
 -- cpe_dim: deduped affected products, keyed by a deterministic md5 hash of the
 -- eight CPE identity fields so each bridge can recompute the key independently.
--- (cpe_title / is_deprecated from the NVD CPE dictionary are added in a later slice.)
+-- cpe_title / is_deprecated are enriched from the persisted NVD CPE dictionary
+-- store (harvested by the pipeline, never the load — this join makes no API call).
+-- The dictionary is keyed by full cpe_name; many names normalize to one cpe_key, so
+-- it is collapsed per key here: a product is is_deprecated only when EVERY mapped
+-- entry is deprecated (min over the flag), and the title is taken from a preferred
+-- non-deprecated entry (arg_min over the same flag). read_json with explicit
+-- columns + format='array' types the result even when the store is empty ('[]'),
+-- so products with no dictionary entry simply LEFT JOIN to NULL title/deprecation.
 CREATE OR REPLACE TABLE cpe_dim AS
-SELECT DISTINCT
-    md5(concat_ws('|~|', part, vendor, product, version, "update",
-                  edition, target_software, target_hardware)) AS cpe_key,
-    part, vendor, product, version, "update",
-    edition, target_software, target_hardware
-FROM read_json_auto('{{STORE_DIR}}/cpe_store.json');
+WITH dict AS (
+    SELECT
+        md5(concat_ws('|~|', part, vendor, product, version, "update",
+                      edition, target_software, target_hardware)) AS cpe_key,
+        arg_min(title, CAST(is_deprecated AS INTEGER))      AS cpe_title,
+        (min(CAST(is_deprecated AS INTEGER)) = 1)           AS is_deprecated
+    FROM read_json('{{STORE_DIR}}/cpe_dictionary_store.json', format='array',
+        columns={cpe_name: 'VARCHAR', part: 'VARCHAR', vendor: 'VARCHAR',
+                 product: 'VARCHAR', version: 'VARCHAR', "update": 'VARCHAR',
+                 edition: 'VARCHAR', target_software: 'VARCHAR',
+                 target_hardware: 'VARCHAR', title: 'VARCHAR',
+                 is_deprecated: 'BOOLEAN'})
+    GROUP BY cpe_key
+)
+SELECT
+    p.cpe_key, p.part, p.vendor, p.product, p.version, p."update",
+    p.edition, p.target_software, p.target_hardware,
+    d.cpe_title,
+    d.is_deprecated
+FROM (
+    SELECT DISTINCT
+        md5(concat_ws('|~|', part, vendor, product, version, "update",
+                      edition, target_software, target_hardware)) AS cpe_key,
+        part, vendor, product, version, "update",
+        edition, target_software, target_hardware
+    FROM read_json_auto('{{STORE_DIR}}/cpe_store.json')
+) p
+LEFT JOIN dict d USING (cpe_key);
 
 -- cve_cpe_bridge: many-to-many link between CVEs and products, carrying the
 -- affected-version window (start/end including/excluding) and is_vulnerable. The
@@ -74,14 +103,22 @@ SELECT DISTINCT
     COALESCE(TRY_CAST(is_vulnerable AS BOOLEAN), TRUE) AS is_vulnerable
 FROM read_json_auto('{{STORE_DIR}}/cpe_store.json');
 
--- cve_cwe_bridge: explode the per-CVE cwe[] array into link rows.
--- (cwe_type is added in a later slice; cwe stays a bare id array for now.)
+-- cve_cwe_bridge: explode the per-CVE cwe[] array of {cwe_id, type} records into
+-- link rows. cwe_type (Primary/Secondary) records the assignment confidence and
+-- lives on the bridge; cwe_dim stays identity-only. TRY_CAST keeps the load robust
+-- when a sparse type column is JSON-null on pre-slice stores.
 CREATE OR REPLACE TABLE cve_cwe_bridge AS
-SELECT DISTINCT cve_id, cwe_id
+SELECT DISTINCT cve_id, cwe_id, cwe_type
 FROM (
-    SELECT cve_id, unnest(cwe) AS cwe_id
-    FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
-    WHERE cwe IS NOT NULL AND len(cwe) > 0
+    SELECT
+        cve_id,
+        w.cwe_id                    AS cwe_id,
+        TRY_CAST(w.type AS VARCHAR) AS cwe_type
+    FROM (
+        SELECT cve_id, unnest(cwe) AS w
+        FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
+        WHERE cwe IS NOT NULL AND len(cwe) > 0
+    )
 );
 
 -- cwe_dim: distinct CWE identifiers, natural-keyed by the CWE id string.
@@ -111,14 +148,26 @@ SELECT DISTINCT
     source_identifier
 FROM read_json_auto('{{STORE_DIR}}/cvss_store.json');
 
--- cve_reference_bridge: explode the per-CVE references[] array into link rows.
--- This slice carries the url only; source + tags LIST are added in a later slice.
+-- cve_reference_bridge: explode the per-CVE references[] array of {url, source,
+-- tags} records into link rows. source is the contributing NVD source; tags is a
+-- DuckDB LIST classifying the link (Patch / Exploit / Vendor Advisory / ...).
+-- TRY_CAST(source) + CAST(tags AS VARCHAR[]) keep the load robust: on the migrated
+-- store every reference has source NULL and tags [], which read_json_auto infers as
+-- JSON / JSON[]; the casts normalize both to VARCHAR / VARCHAR[] so the populated
+-- (post-reingestion) shape and the empty shape load identically.
 CREATE OR REPLACE TABLE cve_reference_bridge AS
-SELECT DISTINCT cve_id, url
+SELECT DISTINCT cve_id, url, source, tags
 FROM (
-    SELECT cve_id, unnest("references") AS url
-    FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
-    WHERE "references" IS NOT NULL AND len("references") > 0
+    SELECT
+        cve_id,
+        r.url                          AS url,
+        TRY_CAST(r.source AS VARCHAR)  AS source,
+        CAST(r.tags AS VARCHAR[])      AS tags
+    FROM (
+        SELECT cve_id, unnest("references") AS r
+        FROM read_json_auto('{{STORE_DIR}}/cve_store.json')
+        WHERE "references" IS NOT NULL AND len("references") > 0
+    )
 );
 
 -- headline_cvss: the single Primary / newest-version CVSS record per CVE, folded
@@ -175,7 +224,14 @@ SELECT
     h.privileges_required,
     h.user_interaction,
     COALESCE(p.product_count, 0)                                        AS product_count,
-    COALESCE(w.cwe_count, 0)                                            AS cwe_count
+    COALESCE(w.cwe_count, 0)                                            AS cwe_count,
+    -- Reference breadth + the common "is there a patch/exploit/advisory" booleans,
+    -- derived from the tags LIST on cve_reference_bridge. COALESCE so a CVE with no
+    -- references is 0 / FALSE rather than NULL.
+    COALESCE(r.reference_count, 0)                                      AS reference_count,
+    COALESCE(r.has_patch_ref, FALSE)                                    AS has_patch_ref,
+    COALESCE(r.has_exploit_ref, FALSE)                                  AS has_exploit_ref,
+    COALESCE(r.has_vendor_advisory, FALSE)                              AS has_vendor_advisory
 FROM read_json_auto('{{STORE_DIR}}/cve_store.json') c
 LEFT JOIN headline_cvss h USING (cve_id)
 LEFT JOIN (
@@ -183,7 +239,16 @@ LEFT JOIN (
 ) p USING (cve_id)
 LEFT JOIN (
     SELECT cve_id, count(*) AS cwe_count FROM cve_cwe_bridge GROUP BY cve_id
-) w USING (cve_id);
+) w USING (cve_id)
+LEFT JOIN (
+    SELECT
+        cve_id,
+        count(*)                                       AS reference_count,
+        bool_or(list_contains(tags, 'Patch'))          AS has_patch_ref,
+        bool_or(list_contains(tags, 'Exploit'))        AS has_exploit_ref,
+        bool_or(list_contains(tags, 'Vendor Advisory')) AS has_vendor_advisory
+    FROM cve_reference_bridge GROUP BY cve_id
+) r USING (cve_id);
 
 -- headline_cvss is an internal build scaffold, not part of the published star.
 DROP TABLE headline_cvss;
