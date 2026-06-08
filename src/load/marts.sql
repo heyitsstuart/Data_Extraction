@@ -44,20 +44,24 @@ ORDER BY d.cvss_version, b.source_type;
 
 -- mart_exploitability: cross the headline attack vector with patch/exploit
 -- availability so "remotely exploitable, has a public exploit, no patch" cohorts
--- can be sized and triaged. One row per (attack_vector x has_exploit_ref x
--- has_patch_ref) with volume + average headline score. attack_vector is NULL for
--- CVEs with no Primary CVSS — that cohort is kept, not dropped, so coverage gaps
--- stay visible.
+-- can be sized and triaged. One row per (attack_vector x is_analyzed x
+-- has_exploit_ref x has_patch_ref) with volume + average headline score.
+-- attack_vector is NULL for CVEs with no Primary CVSS — that cohort is kept, not
+-- dropped, so coverage gaps stay visible. is_analyzed flags whether NVD has run
+-- its analyst enrichment (Analyzed/Modified): reference tags are only assigned in
+-- that phase, so without it an unanalyzed CVE (empty tags) is indistinguishable
+-- from an analyzed one that genuinely has no patch/exploit ref.
 CREATE OR REPLACE TABLE mart_exploitability AS
 SELECT
     attack_vector,
+    vuln_status IN ('Analyzed', 'Modified') AS is_analyzed,
     has_exploit_ref,
     has_patch_ref,
     count(*)                    AS cve_count,
     round(avg(base_score), 2)   AS avg_base_score
 FROM cve_fact
-GROUP BY attack_vector, has_exploit_ref, has_patch_ref
-ORDER BY attack_vector, has_exploit_ref, has_patch_ref;
+GROUP BY attack_vector, is_analyzed, has_exploit_ref, has_patch_ref
+ORDER BY attack_vector, is_analyzed, has_exploit_ref, has_patch_ref;
 
 -- mart_vendor_risk: rank vendors/products by vulnerability breadth and severity.
 -- One row per (vendor, product) over cve_cpe_bridge -> cpe_dim -> cve_fact, carrying

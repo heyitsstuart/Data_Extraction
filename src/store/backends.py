@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .cve_store import CPERecord, CVERecord, CVSSRecord
 
@@ -10,7 +10,7 @@ class FilesystemBackend:
 
     def __init__(self, directory: str, clock=None) -> None:
         self._dir = directory
-        self._clock = clock or datetime.utcnow
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     def load_cves(self) -> list[CVERecord]:
         records = self._load_file(os.path.join(self._dir, "cve_store.json"))

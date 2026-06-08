@@ -379,18 +379,24 @@ def test_reference_flags_and_count_on_fact(con):
 
 
 def test_mart_exploitability_shape(con):
-    # One row per (attack_vector x has_exploit_ref x has_patch_ref) with volume.
+    # One row per (attack_vector x is_analyzed x has_exploit_ref x has_patch_ref) with volume.
     cols = [r[1] for r in con.execute("PRAGMA table_info('mart_exploitability')").fetchall()]
     assert cols == [
-        "attack_vector", "has_exploit_ref", "has_patch_ref", "cve_count", "avg_base_score",
+        "attack_vector", "is_analyzed", "has_exploit_ref", "has_patch_ref",
+        "cve_count", "avg_base_score",
     ]
     # 0001 is NETWORK + Exploit + Patch; total volume across rows equals all CVEs.
     assert _scalar(con, "SELECT sum(cve_count) FROM mart_exploitability") == 3
     row = con.execute(
-        "SELECT cve_count FROM mart_exploitability "
+        "SELECT cve_count, is_analyzed FROM mart_exploitability "
         "WHERE attack_vector = 'NETWORK' AND has_exploit_ref AND has_patch_ref"
     ).fetchone()
-    assert row == (1,)
+    assert row == (1, True)  # 0001 is Analyzed
+    # 0002 (Awaiting Analysis) and 0003 (Rejected) are untagged because unanalyzed,
+    # not because they are patch/exploit-free: is_analyzed keeps them distinguishable.
+    assert _scalar(
+        con, "SELECT sum(cve_count) FROM mart_exploitability WHERE NOT is_analyzed"
+    ) == 2
 
 
 def test_role_playing_date_keys(con):

@@ -77,31 +77,25 @@ source = { virtual = "." }
 dependencies = [
     { name = "duckdb" },
     { name = "jsonschema" },
-    { name = "pytest" },
     { name = "python-dotenv" },
     { name = "requests" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "python-dotenv" },
-    { name = "requests" },
+    { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "duckdb", specifier = ">=1.1.0" },
     { name = "jsonschema", specifier = ">=4.0.0" },
-    { name = "pytest", specifier = ">=9.0.3" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "requests", specifier = ">=2.31.0" },
 ]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "python-dotenv", specifier = "==1.0.0" },
-    { name = "requests", specifier = "==2.31.0" },
-]
+dev = [{ name = "pytest", specifier = ">=9.0.3" }]
 
 [[package]]
 name = "duckdb"

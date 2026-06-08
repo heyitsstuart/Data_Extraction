@@ -1,6 +1,6 @@
 import os
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from ..extract.cve_api import fetch_published_cves, fetch_modified_cves
 from ..transform.merger import merge_cve_records
 from ..transform.cpe_extractor import extract_cpes
@@ -191,7 +191,7 @@ def run_pipeline(use_hardcoded=False, store=None):
             print(f"CPE title harvest skipped: {e}")
 
     with open(LAST_RUN_FILE, "w") as f:
-        f.write(datetime.utcnow().isoformat())
+        f.write(datetime.now(timezone.utc).isoformat())
 
     return cve_records, cpe_records, cvss_records
 

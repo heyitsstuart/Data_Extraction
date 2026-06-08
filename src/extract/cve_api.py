@@ -6,7 +6,7 @@ import dotenv
 
 import time
 import random
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..transform.reference_extractor import extract_references
 
@@ -95,7 +95,7 @@ def fetch_published_cves(last_run):
     """Fetch CVEs published between last_run and now."""
     params = {
         "pubStartDate": last_run.isoformat(),
-        "pubEndDate": datetime.utcnow().isoformat(),
+        "pubEndDate": datetime.now(timezone.utc).isoformat(),
         "resultsPerPage": 50,
         "startIndex": 0,
     }
@@ -119,7 +119,7 @@ def fetch_modified_cves(last_run):
     """Fetch modified CVEs since last_run (CLAUDE.md #4.2)"""
     params = {
         "lastModStartDate": last_run.isoformat(),
-        "lastModEndDate": datetime.utcnow().isoformat(),
+        "lastModEndDate": datetime.now(timezone.utc).isoformat(),
         "resultsPerPage": 50,
         "startIndex": 0,
     }

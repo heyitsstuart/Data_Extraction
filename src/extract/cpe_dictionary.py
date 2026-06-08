@@ -41,10 +41,17 @@ def fetch_cpe_dictionary_entry(cpe_name):
     Returns ``{"title", "deprecated"}`` for the matched product, or ``None`` when
     the name is not in the dictionary (no ``products`` in the response). ``title``
     is ``None`` when the entry carries no title at all.
+
+    Queries via ``cpeMatchString`` rather than ``cpeName``: the names we harvest are
+    the CPE *match criteria* referenced by CVEs, which are routinely wildcarded
+    (e.g. ``cpe:2.3:a:lfprojects:mlflow:*:*:*:*:*:*:*:*``). The ``cpeName`` parameter
+    only accepts a fully-specified name and returns 404 for any wildcard, whereas
+    ``cpeMatchString`` resolves the criteria to its matching dictionary entries. The
+    first match is used as the representative title/deprecation for the criteria.
     """
     data = _request_with_retry(
         CPE_API_URL,
-        {"cpeName": cpe_name},
+        {"cpeMatchString": cpe_name},
         headers={"apiKey": API_KEY} if API_KEY else None,
     )
     products = data.get("products", []) or []
