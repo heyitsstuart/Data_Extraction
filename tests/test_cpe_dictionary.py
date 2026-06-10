@@ -82,7 +82,8 @@ def test_fetch_uses_retry_backoff_on_429():
     resp_200.json.return_value = _products(title="Recovered")
 
     with patch("src.extract.cve_api.requests.get", side_effect=[resp_429, resp_200]) as get, \
-            patch("src.extract.cve_api.time.sleep") as sleep:
+            patch("src.extract.cve_api.time.sleep") as sleep, \
+            patch("src.extract.cve_api._throttle"):  # isolate backoff from rate-limit pacing
         entry = fetch_cpe_dictionary_entry("cpe:2.3:a:x:y:*:*:*:*:*:*:*:*")
 
     assert entry["title"] == "Recovered"

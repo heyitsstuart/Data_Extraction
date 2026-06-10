@@ -13,12 +13,30 @@ module is pure HTTP + parsing so it can be unit-tested with mocked requests.
 """
 
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import dotenv
 
 from .cve_api import _request_with_retry
+from ..logging_config import get_logger
 
 dotenv.load_dotenv()
+
+logger = get_logger(__name__)
+
+# A single name that exhausts its retry budget is skipped, not fatal — one
+# transient blip shouldn't discard a multi-hour harvest. But this many *consecutive*
+# failures (in completion order) means the network/NVD is down, not flaky: bail so
+# the (resumable) harvest can be retried later instead of grinding through thousands
+# of doomed, fully-backed-off lookups.
+_MAX_CONSECUTIVE_FAILURES = 8
+
+# Per-name lookups run on a small thread pool so NVD's network round-trip (~1s+)
+# overlaps across names. This does NOT exceed the rate limit: the shared throttle
+# in cve_api governs the aggregate request rate regardless of worker count — the
+# pool only hides latency so throughput reaches the cap (~1.5 req/s) instead of
+# stalling at one-request-at-a-time (~0.5 req/s). Tune with NVD_HARVEST_WORKERS.
+_HARVEST_WORKERS = int(os.getenv("NVD_HARVEST_WORKERS", "6"))
 
 CPE_API_URL = os.getenv(
     "NVD_CPE_API_URL", "https://services.nvd.nist.gov/rest/json/cpes/2.0"
@@ -70,10 +88,48 @@ def harvest_cpe_names(cpe_names):
     Returns a mapping ``cpe_name -> {"title", "deprecated"}``. Input is de-duplicated
     (first-seen order preserved) and falsy names are skipped; names absent from the
     dictionary are simply omitted from the result.
+
+    A name whose lookup ultimately fails (retries exhausted) is logged and skipped
+    rather than aborting the whole harvest — but ``_MAX_CONSECUTIVE_FAILURES``
+    consecutive failures raises ``RuntimeError`` to abort fast (the network is down,
+    not flaky); the caller persists progress in batches, so a later run resumes.
     """
+    names = list(dict.fromkeys(n for n in cpe_names if n))
+    if not names:
+        return {}
+
     out = {}
-    for name in dict.fromkeys(n for n in cpe_names if n):
-        entry = fetch_cpe_dictionary_entry(name)
-        if entry is not None:
-            out[name] = entry
+    consecutive_failures = 0
+    processed = 0
+    with ThreadPoolExecutor(max_workers=_HARVEST_WORKERS) as pool:
+        futures = {pool.submit(fetch_cpe_dictionary_entry, n): n for n in names}
+        try:
+            for future in as_completed(futures):
+                name = futures[future]
+                processed += 1
+                try:
+                    entry = future.result()
+                except Exception as e:  # noqa: BLE001 - one bad name must not kill the harvest
+                    consecutive_failures += 1
+                    logger.warning(
+                        "harvest: skipping %s after lookup failure (%d consecutive): %s",
+                        name, consecutive_failures, e,
+                    )
+                    if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
+                        raise RuntimeError(
+                            f"aborting harvest: {consecutive_failures} consecutive lookup "
+                            f"failures (network/NVD down?)"
+                        ) from e
+                    continue
+                consecutive_failures = 0
+                if entry is not None:
+                    out[name] = entry
+                if processed % 100 == 0:
+                    logger.info(
+                        "harvest: looked up %d/%d names (%d titles)",
+                        processed, len(names), len(out),
+                    )
+        finally:
+            # On an early abort, don't wait on the remaining in-flight lookups.
+            pool.shutdown(cancel_futures=True)
     return out

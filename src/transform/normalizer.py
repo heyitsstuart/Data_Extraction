@@ -1,5 +1,9 @@
 import re
 
+from ..logging_config import get_logger
+
+logger = get_logger(__name__)
+
 _PART_CODES = {"a": "APPLICATION", "o": "OPERATING_SYSTEM", "h": "HARDWARE"}
 
 
@@ -44,5 +48,5 @@ def normalize_cpe_string(cpe_data, is_vulnerable=False):
         return normalized
 
     except Exception as e:
-        print(f"Error normalizing CPE: {e}")
+        logger.error("error normalizing CPE: %s", e)
         return None

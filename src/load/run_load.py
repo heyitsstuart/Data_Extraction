@@ -3,6 +3,9 @@ import os
 import duckdb
 
 from ..config.config import OUTPUT_DIR
+from ..logging_config import get_logger
+
+logger = get_logger(__name__)
 
 _SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
 _MARTS_PATH = os.path.join(os.path.dirname(__file__), "marts.sql")
@@ -87,9 +90,12 @@ def load_warehouse(con, store_dir=OUTPUT_DIR):
 
 def run(store_dir=OUTPUT_DIR, db_path=DEFAULT_DB_PATH):
     """Connect to the on-disk warehouse and rebuild it. Returns table row counts."""
+    logger.info("rebuilding warehouse at %s from %s", db_path, store_dir)
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     con = duckdb.connect(db_path)
     try:
-        return load_warehouse(con, store_dir)
+        counts = load_warehouse(con, store_dir)
+        logger.info("warehouse rebuilt: %s", ", ".join(f"{t}={n}" for t, n in counts.items()))
+        return counts
     finally:
         con.close()

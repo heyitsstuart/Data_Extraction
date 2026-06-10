@@ -6,18 +6,7 @@ Incrementally ingests CVE (Common Vulnerabilities and Exposures) data from the N
 
 A separate **load** step (`src/load/`) builds a DuckDB star-schema data warehouse from those JSON stores for analytical / research SQL. The load is a full rebuild — it re-derives the whole warehouse from the current stores each run — and is decoupled from extraction, so it can run independently without hitting the NVD API.
 
----
-
-## Current State
-
-| Metric | Value |
-|--------|-------|
-| CVEs in store | 4,202 |
-| CPEs in store | 20,800 |
-| CVSS records in store | 99 (multi-version; offline snapshot — see note) |
-| Last pipeline run | 2026-06-03T13:53:53 |
-| Store location | `data/processed/` |
-| Warehouse location | `data/warehouse.duckdb` (generated; git-ignored) |
+The JSON stores live in `data/processed/`; the generated (git-ignored) warehouse is `data/warehouse.duckdb`.
 
 ---
 
@@ -36,6 +25,18 @@ python -m src.load
 ```
 
 This is a full rebuild — it truncates and re-derives every table from `data/processed/*.json` inside a single transaction, then prints a row-count summary. Safe to run anytime; it never touches the NVD API.
+
+To backfill missing CPE dictionary titles (e.g. after a harvest was cut short by a network blip):
+
+```
+python -m src.pipeline.backfill_cpe_dictionary [--since 2026-05-25]
+```
+
+This (re)populates `data/processed/cpe_dictionary_store.json` **without** touching the CVE/CPE/CVSS stores or `data/last_run.txt`. It re-fetches the CVE window to recover the exact raw CPE criteria, then harvests only names not already in the dictionary — so it's safe to re-run and resumes where it left off. The harvest is rate-limited by the NVD CPE API (~50 req/30s with a key), so a full backfill takes on the order of an hour.
+
+### Logging
+
+All entry points configure logging via `src/logging_config.py`: human-readable output to the console at `INFO` (override with the `LOG_LEVEL` env var) and a full `DEBUG` trail to `logs/pipeline.log` (rotating, 5 MB × 5 backups, git-ignored). The file captures every NVD request retry, rate-limit wait, connection reset/timeout, phase boundary, and harvest-progress checkpoint — the first place to look when a run misbehaves.
 
 ---
 

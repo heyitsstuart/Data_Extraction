@@ -11,6 +11,9 @@ from ..store.cve_store import CVEStore
 from ..store.backends import FilesystemBackend
 from ..store.cpe_dictionary_store import CPEDictionaryStore, to_dictionary_record
 from ..extract.cpe_dictionary import harvest_cpe_names
+from ..logging_config import get_logger
+
+logger = get_logger(__name__)
 
 try:
     import jsonschema
@@ -41,7 +44,7 @@ def _load_schema(schema_file):
 def _validate_output(cve_data, cpe_data, cvss_data):
     """Validate output against schemas before writing."""
     if jsonschema is None:
-        print("jsonschema not installed; skipping schema validation.")
+        logger.warning("jsonschema not installed; skipping schema validation.")
         return True
 
     cve_schema = _load_schema("cve_schema.json")
@@ -102,7 +105,7 @@ def _build_cpe_records(cve, cve_id):
     return unique
 
 
-def _harvest_cpe_titles(cves, dict_store, harvester=harvest_cpe_names):
+def _harvest_cpe_titles(cves, dict_store, harvester=harvest_cpe_names, batch_size=200):
     """Pipeline-triggered CPE dictionary harvest (referenced-only).
 
     Collects the raw CPE criteria of the incoming CVEs, queries the NVD CPE API for
@@ -110,6 +113,11 @@ def _harvest_cpe_titles(cves, dict_store, harvester=harvest_cpe_names):
     never re-harvest a known name or pull the full dictionary), and upserts the
     resulting ``{title, is_deprecated}`` records. The warehouse load reads the
     persisted store and never calls the API. Returns the records written.
+
+    The harvest is paced by NVD's rate limit, so on a clean reload it is long. It
+    persists in batches of ``batch_size`` rather than once at the very end, so an
+    interrupted harvest keeps its progress: a re-run skips everything already in
+    the store (``known_names``) and resumes with the remaining names.
     """
     names = [
         match["criteria"]
@@ -122,14 +130,23 @@ def _harvest_cpe_titles(cves, dict_store, harvester=harvest_cpe_names):
     if not new_names:
         return []
 
-    records = []
-    for name, info in harvester(new_names).items():
-        record = to_dictionary_record(name, info.get("title"), info.get("deprecated", False))
-        if record is not None:
-            records.append(record)
-    if records:
-        dict_store.upsert(records)
-    return records
+    logger.info("harvesting CPE titles for %d new names (rate-limited)", len(new_names))
+    written = []
+    for start in range(0, len(new_names), batch_size):
+        chunk = new_names[start:start + batch_size]
+        records = []
+        for name, info in harvester(chunk).items():
+            record = to_dictionary_record(name, info.get("title"), info.get("deprecated", False))
+            if record is not None:
+                records.append(record)
+        if records:
+            dict_store.upsert(records)
+            written.extend(records)
+        logger.info(
+            "harvest progress: %d/%d names processed, %d titles persisted",
+            min(start + batch_size, len(new_names)), len(new_names), len(written),
+        )
+    return written
 
 
 def _build_cve_record(cve):
@@ -169,6 +186,7 @@ def run_pipeline(use_hardcoded=False, store=None):
         cves = published_cves + modified_cves
 
     incoming = merge_cve_records(cves)
+    logger.info("merged into %d unique incoming CVEs", len(incoming))
 
     batch = []
     for cve in incoming:
@@ -178,8 +196,20 @@ def run_pipeline(use_hardcoded=False, store=None):
         cvss_record = extract_cvss(cve)
         batch.append((cve_record, cpe_records, cvss_record))
 
+    # Validate the incoming records BEFORE persisting them (PRD #28: malformed
+    # data must never reach the stores). A failure here aborts with nothing
+    # written, instead of the old order which saved first and validated after.
+    _validate_output(
+        [cve_record for cve_record, _, _ in batch],
+        [cpe for _, cpe_records, _ in batch for cpe in cpe_records],
+        [cvss for _, _, cvss_records in batch for cvss in cvss_records],
+    )
+
     cve_records, cpe_records, cvss_records = store.bulk_update(batch)
-    _validate_output(cve_records, cpe_records, cvss_records)
+    logger.info(
+        "stores saved: %d CVEs, %d CPEs, %d CVSS",
+        len(cve_records), len(cpe_records), len(cvss_records),
+    )
 
     # Pipeline-triggered CPE dictionary harvest: enrich newly-seen products with
     # titles/deprecation. Best-effort — a dictionary API failure must never fail the
@@ -188,11 +218,12 @@ def run_pipeline(use_hardcoded=False, store=None):
         try:
             _harvest_cpe_titles(incoming, CPEDictionaryStore(OUTPUT_DIR))
         except Exception as e:  # noqa: BLE001 - enrichment is non-critical
-            print(f"CPE title harvest skipped: {e}")
+            logger.warning("CPE title harvest skipped: %s", e)
 
     with open(LAST_RUN_FILE, "w") as f:
         f.write(datetime.now(timezone.utc).isoformat())
 
+    logger.info("pipeline run complete")
     return cve_records, cpe_records, cvss_records
 
 
@@ -247,4 +278,7 @@ def _get_hardcoded_cve():
 
 
 if __name__ == "__main__":
+    from ..logging_config import configure_logging
+
+    configure_logging()
     run_pipeline()

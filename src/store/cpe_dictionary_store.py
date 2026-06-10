@@ -16,6 +16,9 @@ import json
 import os
 
 from ..transform.normalizer import normalize_cpe_string
+from ..logging_config import get_logger
+
+logger = get_logger(__name__)
 
 try:
     import jsonschema
@@ -67,7 +70,7 @@ class CPEDictionaryStore:
                 content = f.read().strip()
                 return json.loads(content) if content else []
         except (json.JSONDecodeError, OSError) as e:
-            print(f"Warning: could not read {self._path}: {e}. Starting fresh.")
+            logger.warning("could not read %s: %s. Starting fresh.", self._path, e)
             return []
 
     def known_names(self):
