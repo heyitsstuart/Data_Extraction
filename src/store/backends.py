@@ -3,6 +3,9 @@ import os
 from datetime import datetime, timezone
 
 from .cve_store import CPERecord, CVERecord, CVSSRecord
+from ..logging_config import get_logger
+
+logger = get_logger(__name__)
 
 
 class FilesystemBackend:
@@ -67,7 +70,7 @@ class FilesystemBackend:
                     if content:
                         return json.loads(content)
             except (json.JSONDecodeError, OSError) as e:
-                print(f"Warning: could not read {path}: {e}. Starting fresh.")
+                logger.warning("could not read %s: %s. Starting fresh.", path, e)
         return []
 
 

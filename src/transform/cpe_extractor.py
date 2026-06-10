@@ -1,3 +1,8 @@
+from ..logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
 def extract_cpes(cve):
     """Extract vulnerable CPE matches from a CVE, with their version windows.
 
@@ -34,7 +39,7 @@ def extract_cpes(cve):
                         "version_end_excluding": cpe_match.get("versionEndExcluding"),
                     })
     except Exception as e:
-        print(f"Error extracting CPEs: {e}")
+        logger.error("error extracting CPEs: %s", e)
     return cpes
 
 

@@ -14,3 +14,9 @@ wheels/
 # Generated DuckDB warehouse — rebuildable from data/processed via `python -m src.load`
 data/warehouse.duckdb
 data/warehouse.duckdb.wal
+
+# Runtime logs
+logs/
+
+# Scratch run logs
+_pipeline_run.log
