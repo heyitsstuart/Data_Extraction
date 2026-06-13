@@ -28,8 +28,8 @@ STAR_TABLES = [
 
 # Derived marts built by marts.sql, in the order they are built.
 MART_VIEWS = [
-    "mart_cvss_methodology",
     "mart_severity_trends",
+    "mart_cvss_methodology",
     "mart_exploitability",
     "mart_vendor_risk",
 ]
@@ -63,8 +63,8 @@ def build_star(con, store_dir=OUTPUT_DIR):
 def build_marts(con, store_dir=OUTPUT_DIR):
     """Build the derived marts layer as thin projections off the star.
 
-    Currently a harness: marts.sql holds no concrete marts yet (they land in later
-    slices), so this runs cleanly and creates nothing.
+    Each statement in marts.sql is a goal-oriented `CREATE OR REPLACE TABLE … AS
+    SELECT` projection off the core star (see MART_VIEWS for the current set).
     """
     for stmt in _split_statements(_render(_MARTS_PATH, store_dir)):
         con.execute(stmt)
