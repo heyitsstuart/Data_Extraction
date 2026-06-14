@@ -134197,7 +134197,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T16:16:40.707",
+    "last_modified": "2026-06-14T06:16:22.063",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -134249,7 +134249,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T16:16:40.863",
+    "last_modified": "2026-06-14T06:16:22.753",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -135531,7 +135531,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:45.277",
+    "last_modified": "2026-06-14T06:16:22.933",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -135617,7 +135617,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:45.683",
+    "last_modified": "2026-06-14T06:16:23.060",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -135893,7 +135893,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:46.957",
+    "last_modified": "2026-06-14T06:16:23.173",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -135930,7 +135930,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:47.097",
+    "last_modified": "2026-06-14T06:16:23.273",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -136275,7 +136275,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:48.393",
+    "last_modified": "2026-06-14T06:16:23.387",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -136401,7 +136401,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:48.853",
+    "last_modified": "2026-06-14T06:16:23.533",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -136453,7 +136453,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:49.053",
+    "last_modified": "2026-06-14T06:16:23.687",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -136527,7 +136527,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:49.383",
+    "last_modified": "2026-06-14T06:16:23.853",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -136579,7 +136579,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:49.547",
+    "last_modified": "2026-06-14T06:16:23.983",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -136682,7 +136682,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-08T17:16:50.053",
+    "last_modified": "2026-06-14T06:16:24.103",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145096,7 +145096,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T13:16:36.887",
+    "last_modified": "2026-06-14T06:16:24.200",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145123,7 +145123,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T13:16:37.000",
+    "last_modified": "2026-06-14T06:16:24.313",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145197,7 +145197,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T13:16:37.210",
+    "last_modified": "2026-06-14T06:16:24.420",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145219,7 +145219,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T13:16:37.373",
+    "last_modified": "2026-06-14T06:16:24.567",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145251,7 +145251,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T13:16:37.473",
+    "last_modified": "2026-06-14T06:16:24.663",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145283,7 +145283,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T13:16:37.603",
+    "last_modified": "2026-06-14T06:16:24.780",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145320,7 +145320,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T13:16:37.753",
+    "last_modified": "2026-06-14T06:16:24.880",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145347,7 +145347,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T13:16:37.893",
+    "last_modified": "2026-06-14T06:16:24.990",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145677,7 +145677,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T14:16:42.177",
+    "last_modified": "2026-06-14T06:16:25.093",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145709,7 +145709,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T14:16:42.300",
+    "last_modified": "2026-06-14T06:16:25.207",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145741,7 +145741,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T14:16:42.400",
+    "last_modified": "2026-06-14T06:16:25.307",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145793,7 +145793,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T14:16:42.500",
+    "last_modified": "2026-06-14T06:16:25.413",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145847,7 +145847,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T14:16:42.723",
+    "last_modified": "2026-06-14T06:16:25.533",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -145879,7 +145879,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T14:16:42.817",
+    "last_modified": "2026-06-14T06:16:25.630",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -146078,7 +146078,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T14:16:45.047",
+    "last_modified": "2026-06-14T06:16:25.727",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -146100,7 +146100,7 @@
       }
     ],
     "cwe": [],
-    "last_modified": "2026-06-09T14:16:45.147",
+    "last_modified": "2026-06-14T06:16:25.827",
     "vuln_status": "Received",
     "source_identifier": "416baaa9-dc9f-4396-8d5f-8c081fb06d67",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
@@ -156285,6 +156285,11 @@
           "Mitigation",
           "Third Party Advisory"
         ]
+      },
+      {
+        "url": "http://www.openwall.com/lists/oss-security/2026/06/13/21",
+        "source": "af854a3a-2127-422b-91ae-364da2661108",
+        "tags": []
       }
     ],
     "cwe": [
@@ -156293,8 +156298,8 @@
         "type": "Secondary"
       }
     ],
-    "last_modified": "2026-06-12T16:52:27.777",
-    "vuln_status": "Analyzed",
+    "last_modified": "2026-06-14T00:16:18.850",
+    "vuln_status": "Modified",
     "source_identifier": "cve@mitre.org",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
   },
@@ -156311,6 +156316,11 @@
           "Mitigation",
           "Third Party Advisory"
         ]
+      },
+      {
+        "url": "http://www.openwall.com/lists/oss-security/2026/06/13/19",
+        "source": "af854a3a-2127-422b-91ae-364da2661108",
+        "tags": []
       }
     ],
     "cwe": [
@@ -156319,8 +156329,8 @@
         "type": "Secondary"
       }
     ],
-    "last_modified": "2026-06-12T16:39:18.140",
-    "vuln_status": "Analyzed",
+    "last_modified": "2026-06-14T00:16:19.077",
+    "vuln_status": "Modified",
     "source_identifier": "cve@mitre.org",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
   },
@@ -156339,6 +156349,11 @@
         ]
       },
       {
+        "url": "http://www.openwall.com/lists/oss-security/2026/06/13/18",
+        "source": "af854a3a-2127-422b-91ae-364da2661108",
+        "tags": []
+      },
+      {
         "url": "https://github.com/sigdevel/pocs/blob/main/res/gpac/MP4Box/4/4_poc.mp4",
         "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
         "tags": [
@@ -156352,8 +156367,8 @@
         "type": "Secondary"
       }
     ],
-    "last_modified": "2026-06-12T16:39:59.680",
-    "vuln_status": "Analyzed",
+    "last_modified": "2026-06-14T00:16:19.253",
+    "vuln_status": "Modified",
     "source_identifier": "cve@mitre.org",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
   },
@@ -156370,6 +156385,11 @@
           "Mitigation",
           "Third Party Advisory"
         ]
+      },
+      {
+        "url": "http://www.openwall.com/lists/oss-security/2026/06/13/16",
+        "source": "af854a3a-2127-422b-91ae-364da2661108",
+        "tags": []
       }
     ],
     "cwe": [
@@ -156378,8 +156398,8 @@
         "type": "Secondary"
       }
     ],
-    "last_modified": "2026-06-12T16:45:41.057",
-    "vuln_status": "Analyzed",
+    "last_modified": "2026-06-14T00:16:19.440",
+    "vuln_status": "Modified",
     "source_identifier": "cve@mitre.org",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
   },
@@ -156422,6 +156442,11 @@
           "Mitigation",
           "Third Party Advisory"
         ]
+      },
+      {
+        "url": "http://www.openwall.com/lists/oss-security/2026/06/13/17",
+        "source": "af854a3a-2127-422b-91ae-364da2661108",
+        "tags": []
       }
     ],
     "cwe": [
@@ -156430,8 +156455,8 @@
         "type": "Secondary"
       }
     ],
-    "last_modified": "2026-06-12T16:51:35.420",
-    "vuln_status": "Analyzed",
+    "last_modified": "2026-06-14T00:16:19.607",
+    "vuln_status": "Modified",
     "source_identifier": "cve@mitre.org",
     "first_ingested": "2026-06-10T14:50:35.026059+00:00"
   },
@@ -304428,6 +304453,16 @@
         "url": "http://www.openwall.com/lists/oss-security/2026/06/13/1",
         "source": "af854a3a-2127-422b-91ae-364da2661108",
         "tags": []
+      },
+      {
+        "url": "http://www.openwall.com/lists/oss-security/2026/06/14/1",
+        "source": "af854a3a-2127-422b-91ae-364da2661108",
+        "tags": []
+      },
+      {
+        "url": "http://www.openwall.com/lists/oss-security/2026/06/14/2",
+        "source": "af854a3a-2127-422b-91ae-364da2661108",
+        "tags": []
       }
     ],
     "cwe": [
@@ -304436,7 +304471,7 @@
         "type": "Secondary"
       }
     ],
-    "last_modified": "2026-06-13T04:17:35.580",
+    "last_modified": "2026-06-14T13:16:16.880",
     "vuln_status": "Deferred",
     "source_identifier": "9b29abf9-4ab0-4765-b253-1875cd9b441e",
     "first_ingested": "2026-06-13T16:33:40.963198+00:00"
@@ -309443,5 +309478,386 @@
     "vuln_status": "Analyzed",
     "source_identifier": "cve@mitre.org",
     "first_ingested": "2026-06-13T16:33:40.963198+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-6428",
+    "descriptions": "SQL Injection in reports/catalogue_out.pl in Koha Community Koha through 22.11.37, 23.x, 24.x before 24.11.16, 25.05.x before 25.05.11, 25.11.x before 25.11.05, 26.05.x before 26.05.01, and 26.11.x before 26.11.00 allows an authenticated staff user with the Reports module flag to read arbitrary data from the Koha application database via the Filter URL parameter when the Criteria parameter matches /branchcode/. The vulnerable sink in sub calculate concatenates the unmodified Filter request parameter directly into a LIKE clause of the auxiliary $strsth2 statement and executes it via DBI without bound parameters: my $f = @$filters[0]; $f =~ s/\\*/%/g; $strsth2 .= \" AND $column LIKE '$f' \"; This enables error-based SQL injection (e.g., via EXTRACTVALUE) and full read access to sensitive tables including borrowers (password hashes, 2FA secrets, PII), borrower_password_recovery, api_keys, and sessions. Proof of concept (error-based, single request): GET /cgi-bin/koha/reports/catalogue_out.pl?do_it=1&output=screen&Limit=10&Criteria=branchcode&Filter=x'+AND+EXTRACTVALUE(1,CONCAT(0x7e,VERSION(),0x7c,USER(),0x7c,DATABASE(),0x7e))--+- Cookie: CGISESSID=<LIBRARIAN_SESSION> The response body contains the DBI exception leaking the MariaDB version, database user, client IP, and database name, after which arbitrary data can be paged out using LIMIT n,1 / SUBSTRING(...). The vulnerable sink was introduced in commit 6bb77ae3e4 (2008-07-09); CVE-2015-4633 patched the same class in sibling files but did not generalise the fix to reports/catalogue_out.pl. Fixed in Koha 22.11.38, 24.11.16, 25.05.11, 25.11.05, 26.05.01, and 26.11.00 by replacing the raw concatenation with a parameterised placeholder.",
+    "published": "2026-06-13T17:16:17.190",
+    "references": [
+      {
+        "url": "https://bugs.koha-community.org/bugzilla3/attachment.cgi?id=199539",
+        "source": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+        "tags": []
+      },
+      {
+        "url": "https://bugs.koha-community.org/bugzilla3/show_bug.cgi?id=42361",
+        "source": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+        "tags": []
+      },
+      {
+        "url": "https://koha-community.org/security-releases/",
+        "source": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-89",
+        "type": "Secondary"
+      }
+    ],
+    "last_modified": "2026-06-13T17:16:17.190",
+    "vuln_status": "Received",
+    "source_identifier": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-12183",
+    "descriptions": "Nefteprodukttekhnika BUK TS-G Gas Station Automation System 2.9.1 through 2.10.2 on Linux contains an Improper Authentication vulnerability (CWE-287) in the system configuration module. The /php/ajax-login.php endpoint returns userid=1 (administrator) in response to any HTTP POST request that supplies arbitrary credentials (e.g., action=dologin&login=<any_value>&pwd=<any_value>), and subsequent privileged endpoints under /php/ajax-main.php and /modules/* do not validate a server-side session. A remote unauthenticated attacker can invoke any administrative action exposed by the configuration module, including reading and modifying user rules, fuel tank gauges, fuel dispensers, relays, cash registers, bank terminals, fuel cards, price and customer displays, cash collection, and pricing rules.",
+    "published": "2026-06-13T18:16:22.310",
+    "references": [
+      {
+        "url": "https://bukts.ru/repo-bukts-current",
+        "source": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+        "tags": []
+      },
+      {
+        "url": "https://cwe.mitre.org/data/definitions/287.html",
+        "source": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+        "tags": []
+      },
+      {
+        "url": "https://cwe.mitre.org/data/definitions/306.html",
+        "source": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+        "tags": []
+      },
+      {
+        "url": "https://github.com/ciprobe/bukts_auth_bypass",
+        "source": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-287",
+        "type": "Secondary"
+      },
+      {
+        "cwe_id": "CWE-306",
+        "type": "Secondary"
+      }
+    ],
+    "last_modified": "2026-06-13T18:16:22.310",
+    "vuln_status": "Received",
+    "source_identifier": "309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-12174",
+    "descriptions": "A security vulnerability has been detected in D-Link DCS-935L 1.10.01. This issue affects the function snprintf of the file /web/cgi-bin/greece/rhea of the component HTTP Handler. Such manipulation of the argument data leads to format string. The attack may be launched remotely. The exploit has been disclosed publicly and may be used.",
+    "published": "2026-06-13T21:16:18.830",
+    "references": [
+      {
+        "url": "https://github.com/Real-Simplicity/cve-database/tree/main/CVE_Report_DLink_DCS935L_Format_String",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/cve/CVE-2026-12174",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/submit/837209",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/vuln/370815",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/vuln/370815/cti",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://www.dlink.com/",
+        "source": "cna@vuldb.com",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-119",
+        "type": "Primary"
+      },
+      {
+        "cwe_id": "CWE-134",
+        "type": "Primary"
+      }
+    ],
+    "last_modified": "2026-06-13T21:16:18.830",
+    "vuln_status": "Received",
+    "source_identifier": "cna@vuldb.com",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-12175",
+    "descriptions": "A vulnerability was detected in CodeAstro Student Attendance Management System 1.0. Impacted is an unknown function of the file /attendance-php/Admin/createStudents.php. Performing a manipulation of the argument admissionNumber results in sql injection. Remote exploitation of the attack is possible. The exploit is now public and may be used.",
+    "published": "2026-06-13T23:16:37.263",
+    "references": [
+      {
+        "url": "https://codeastro.com/",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://github.com/fgvcbv/cve/issues/1",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/cve/CVE-2026-12175",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/submit/837214",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/vuln/370816",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/vuln/370816/cti",
+        "source": "cna@vuldb.com",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-74",
+        "type": "Primary"
+      },
+      {
+        "cwe_id": "CWE-89",
+        "type": "Primary"
+      }
+    ],
+    "last_modified": "2026-06-13T23:16:37.263",
+    "vuln_status": "Received",
+    "source_identifier": "cna@vuldb.com",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-12176",
+    "descriptions": "A vulnerability has been found in SourceCodester CET Automated Grading System with AI Predictive Analytics 1.0. The impacted element is an unknown function of the file /index.php. The manipulation of the argument action leads to cross site scripting. The attack is possible to be carried out remotely. The exploit has been disclosed to the public and may be used.",
+    "published": "2026-06-14T00:16:19.790",
+    "references": [
+      {
+        "url": "https://vuldb.com/cve/CVE-2026-12176",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/submit/837732",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/vuln/370818",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://vuldb.com/vuln/370818/cti",
+        "source": "cna@vuldb.com",
+        "tags": []
+      },
+      {
+        "url": "https://www.sourcecodester.com/",
+        "source": "cna@vuldb.com",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-79",
+        "type": "Primary"
+      },
+      {
+        "cwe_id": "CWE-94",
+        "type": "Primary"
+      }
+    ],
+    "last_modified": "2026-06-14T00:16:19.790",
+    "vuln_status": "Received",
+    "source_identifier": "cna@vuldb.com",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-54420",
+    "descriptions": "LiteSpeed cPanel plugin before 2.4.8 (as distributed in LiteSpeed WHM PlugIn before 5.3.2.0) mishandles symlinks provided by a user with FTP or web shell access on a shared hosting server running CloudLinux/CageFS, as exploited in the wild in May 2026.",
+    "published": "2026-06-14T04:16:28.630",
+    "references": [
+      {
+        "url": "https://blog.litespeedtech.com/2026/06/01/security-update-for-litespeed-cpanel-plugin-2/",
+        "source": "cve@mitre.org",
+        "tags": []
+      },
+      {
+        "url": "https://www.litespeedtech.com/products/litespeed-web-server/control-panel-support/cpanel",
+        "source": "cve@mitre.org",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-61",
+        "type": "Primary"
+      }
+    ],
+    "last_modified": "2026-06-14T04:16:28.630",
+    "vuln_status": "Received",
+    "source_identifier": "cve@mitre.org",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-54421",
+    "descriptions": "In OpenStack Ironic through 35.0.1, when applying a PATCH to update fields in volume properties the user is authorized for, Ironic can return unredacted sensitive information (such as iSCSI credentials). The PATCH outcome is a security issue; the POST outcome is not a security issue.",
+    "published": "2026-06-14T04:16:30.927",
+    "references": [
+      {
+        "url": "https://bugs.launchpad.net/ironic/+bug/2155049",
+        "source": "cve@mitre.org",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-212",
+        "type": "Primary"
+      }
+    ],
+    "last_modified": "2026-06-14T04:16:30.927",
+    "vuln_status": "Received",
+    "source_identifier": "cve@mitre.org",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2025-15546",
+    "descriptions": "The Iptanus File Upload WordPress plugin before 5.1.7 does not implement proper file handling when the duplicatepolicy setting is configured to \"maintain both.\" Due to a Time-of-Check to Time-of-Use (TOCTOU) race condition between the file existence check and the actual file write operation, an authenticated attacker can overwrite files uploaded by other users.",
+    "published": "2026-06-14T08:16:17.040",
+    "references": [
+      {
+        "url": "https://wpscan.com/vulnerability/06e33418-1644-49a1-b012-122046604109/",
+        "source": "contact@wpscan.com",
+        "tags": []
+      }
+    ],
+    "cwe": [],
+    "last_modified": "2026-06-14T08:16:17.040",
+    "vuln_status": "Received",
+    "source_identifier": "contact@wpscan.com",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-11526",
+    "descriptions": "GD versions before 2.86 for Perl allow OS command injection and file overwrite via a 2-arg open() of filename arguments in _make_filehandle. GD::Image::_make_filehandle opens a filename argument with Perl's 2-arg open(), so a filename that begins or ends with a pipe (\"| cmd\", \"cmd |\") or begins with a redirect (\"> path\", \">> path\") is run as a command or redirect rather than opened as a file. _make_filehandle is the single open path behind every filename-accepting constructor (new, newFromPng, newFromJpeg, and the rest); the in-memory *Data variants do not open a path and are unaffected. Any caller that forwards untrusted input to one of these constructors as a pathname can run an arbitrary command or truncate a file under the process UID.",
+    "published": "2026-06-14T12:16:22.403",
+    "references": [
+      {
+        "url": "https://github.com/lstein/Perl-GD/commit/67b163713c6c78dfeb693da0978ae934e5cd8210.patch",
+        "source": "9b29abf9-4ab0-4765-b253-1875cd9b441e",
+        "tags": []
+      },
+      {
+        "url": "https://metacpan.org/release/RURBAN/GD-2.86/changes",
+        "source": "9b29abf9-4ab0-4765-b253-1875cd9b441e",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-73",
+        "type": "Secondary"
+      },
+      {
+        "cwe_id": "CWE-78",
+        "type": "Secondary"
+      }
+    ],
+    "last_modified": "2026-06-14T12:16:22.403",
+    "vuln_status": "Received",
+    "source_identifier": "9b29abf9-4ab0-4765-b253-1875cd9b441e",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-11527",
+    "descriptions": "Config::IniFiles versions before 3.001000 for Perl allow OS command injection and file overwrite via a 2-arg open() of the -file argument in _make_filehandle. Config::IniFiles::_make_filehandle opens a filename argument with Perl's 2-arg open(), so a filename that begins or ends with a pipe (\"| cmd\", \"cmd |\") or begins with a redirect (\"> path\", \">> path\") is run as a command or redirect rather than opened as a file. The helper is the open path behind the documented -file argument: new(-file => $thing) reaches it through ReadConfig. An in-memory scalar reference (-file => \\$text) does not open a path and is unaffected. Any caller that forwards untrusted input to the -file argument can run an arbitrary command or truncate a file under the process UID.",
+    "published": "2026-06-14T12:16:23.357",
+    "references": [
+      {
+        "url": "https://github.com/shlomif/perl-Config-IniFiles/commit/3e48f9627fbba4dae5de35be1f735cdeb7e47fb8.patch",
+        "source": "9b29abf9-4ab0-4765-b253-1875cd9b441e",
+        "tags": []
+      },
+      {
+        "url": "https://metacpan.org/release/SHLOMIF/Config-IniFiles-3.001000/changes",
+        "source": "9b29abf9-4ab0-4765-b253-1875cd9b441e",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-73",
+        "type": "Secondary"
+      },
+      {
+        "cwe_id": "CWE-78",
+        "type": "Secondary"
+      }
+    ],
+    "last_modified": "2026-06-14T12:16:23.357",
+    "vuln_status": "Received",
+    "source_identifier": "9b29abf9-4ab0-4765-b253-1875cd9b441e",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
+  },
+  {
+    "cve_id": "CVE-2026-5598",
+    "descriptions": "Covert timing channel vulnerability in Legion of the Bouncy Castle Inc. BC-JAVA core on all (core modules). This vulnerability is associated with program files FrodoEngine.Java. This issue affects BC-JAVA: from 1.71 before 1.80.2, from 1.81 before 1.81.1, from 1.82 before 1.84.",
+    "published": "2026-04-15T10:16:49.757",
+    "references": [
+      {
+        "url": "https://github.com/bcgit/bc-java/commit/8692e6b2b191fc4aafa32545c7a78bdb9bf110c5",
+        "source": "91579145-5d7b-4cc5-b925-a0262ff19630",
+        "tags": []
+      },
+      {
+        "url": "https://github.com/bcgit/bc-java/commit/94abbd56413dfdac651fd878bc60253871ef5e87",
+        "source": "91579145-5d7b-4cc5-b925-a0262ff19630",
+        "tags": []
+      },
+      {
+        "url": "https://github.com/bcgit/bc-java/wiki/CVE%E2%80%902026%E2%80%905598",
+        "source": "91579145-5d7b-4cc5-b925-a0262ff19630",
+        "tags": []
+      }
+    ],
+    "cwe": [
+      {
+        "cwe_id": "CWE-385",
+        "type": "Secondary"
+      }
+    ],
+    "last_modified": "2026-06-14T10:16:37.547",
+    "vuln_status": "Awaiting Analysis",
+    "source_identifier": "91579145-5d7b-4cc5-b925-a0262ff19630",
+    "first_ingested": "2026-06-14T14:53:10.636432+00:00"
   }
 ]
