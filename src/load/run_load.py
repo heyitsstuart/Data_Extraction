@@ -27,11 +27,12 @@ STAR_TABLES = [
 ]
 
 # Derived marts built by marts.sql, in the order they are built.
+# Suffix naming to match the star: *_mart.
 MART_VIEWS = [
-    "mart_severity_trends",
-    "mart_cvss_methodology",
-    "mart_exploitability",
-    "mart_vendor_risk",
+    "severity_trends_mart",
+    "cvss_methodology_mart",
+    "exploitability_mart",
+    "vendor_risk_mart",
 ]
 
 # Everything the loader reports row counts for.

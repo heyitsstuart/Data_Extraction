@@ -83,8 +83,8 @@ data/processed/*.json
 data/warehouse.duckdb
    core star:  cve_fact · date_dim · cpe_dim · cwe_dim · cvss_dim
                cve_cpe_bridge · cve_cwe_bridge · cve_reference_bridge · cve_cvss_bridge
-   marts:      mart_cvss_methodology · mart_severity_trends · mart_exploitability
-               mart_vendor_risk
+   marts:      cvss_methodology_mart · severity_trends_mart · exploitability_mart
+               vendor_risk_mart
 ```
 
 ---
@@ -106,7 +106,7 @@ data/warehouse.duckdb
 | `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows). `_harvest_cpe_titles()` is the pipeline-triggered, referenced-only CPE dictionary harvest (best-effort; only newly-seen names, never on the offline path) |
 | `src/load/run_load.py` | `load_warehouse(con, store_dir)` runs `build_star` (schema.sql) then `build_marts` (marts.sql) in a single transaction and returns table row counts; `run()` connects to the on-disk warehouse. `STAR_TABLES` / `MART_VIEWS` / `TABLES` name the built objects. `__main__.py` is the `python -m src.load` CLI |
 | `src/load/schema.sql` | Declarative core star build: `cve_fact`, `date_dim`, `cpe_dim`, `cwe_dim`, `cvss_dim`, and the four bridges via DuckDB `read_json_auto`. `cpe_dim` LEFT JOINs the persisted CPE dictionary (`read_json` with explicit `columns` + `format='array'`, so an empty `[]` store still types) to add `cpe_title` / `is_deprecated`. Sparse enrichment columns (`vuln_status`/`source_identifier`/`first_ingested`, reference `source`/`tags`, `cwe_type`) are `TRY_CAST`/`CAST` to VARCHAR / VARCHAR[] so an all-NULL/all-empty column inferred as JSON still loads |
-| `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star): `mart_cvss_methodology`, `mart_severity_trends`, `mart_exploitability`, `mart_vendor_risk` |
+| `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star): `cvss_methodology_mart`, `severity_trends_mart`, `exploitability_mart`, `vendor_risk_mart` |
 | `src/config/config.py` | Constants: `OUTPUT_DIR`, `LAST_RUN_FILE`, `API_URL`, `API_KEY` |
 
 ---
@@ -252,9 +252,9 @@ ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate
 
 ## Data Warehouse
 
-`python -m src.load` builds a **two-layer** DuckDB warehouse at `data/warehouse.duckdb` for analytical / research SQL: a single-fact **core star** (source of truth) plus a derived **marts layer** (thin projections, one per analytical goal). The build is **SQL-first** (`src/load/schema.sql` + `src/load/marts.sql`): DuckDB reads the JSON stores natively via `read_json_auto`, and every object is a `CREATE OR REPLACE … AS SELECT`. The star and marts build in **one transaction**, so a mid-load failure rolls back to the prior good warehouse. It is a **full, idempotent rebuild** each run — the JSON stores already hold the deduped current state, so 20K rows rebuild in well under a second (and this scales to ~full-NVD before rebuild time becomes a concern). Table naming uses the suffix convention `*_fact` / `*_dim` / `*_bridge`.
+`python -m src.load` builds a **two-layer** DuckDB warehouse at `data/warehouse.duckdb` for analytical / research SQL: a single-fact **core star** (source of truth) plus a derived **marts layer** (thin projections, one per analytical goal). The build is **SQL-first** (`src/load/schema.sql` + `src/load/marts.sql`): DuckDB reads the JSON stores natively via `read_json_auto`, and every object is a `CREATE OR REPLACE … AS SELECT`. The star and marts build in **one transaction**, so a mid-load failure rolls back to the prior good warehouse. It is a **full, idempotent rebuild** each run — the JSON stores already hold the deduped current state, so 20K rows rebuild in well under a second (and this scales to ~full-NVD before rebuild time becomes a concern). Table naming uses the suffix convention `*_fact` / `*_dim` / `*_bridge`, and the marts mirror it with `*_mart`.
 
-> The full enriched model has landed: multi-version CVSS, `vuln_status`/`source_identifier`/set-once `first_ingested` (+ `mart_severity_trends`), CPE version ranges (`cve_cpe_bridge` windows + `is_vulnerable`), `cwe_type` (Primary/Secondary on `cve_cwe_bridge`), reference source/tags (+ `has_patch_ref`/`has_exploit_ref`/`has_vendor_advisory`/`reference_count` + `mart_exploitability`), and CPE dictionary titles/deprecation on `cpe_dim` (+ `mart_vendor_risk`). See `issues/prd.md`.
+> The full enriched model has landed: multi-version CVSS, `vuln_status`/`source_identifier`/set-once `first_ingested` (+ `severity_trends_mart`), CPE version ranges (`cve_cpe_bridge` windows + `is_vulnerable`), `cwe_type` (Primary/Secondary on `cve_cwe_bridge`), reference source/tags (+ `has_patch_ref`/`has_exploit_ref`/`has_vendor_advisory`/`reference_count` + `exploitability_mart`), and CPE dictionary titles/deprecation on `cpe_dim` (+ `vendor_risk_mart`). See `issues/prd.md`.
 
 ### Core star schema
 
@@ -302,7 +302,7 @@ cve_cvss_bridge(cve_id, cvss_key, source_type, source_identifier)
 
 ### Marts layer
 
-`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. Built: **`mart_cvss_methodology`** (one row per version × scorer with coverage + average score composition), **`mart_severity_trends`** (one row per published year × month × headline severity, with `cve_count` + `avg_base_score`; unscored CVEs keep a NULL-severity row so volume is never truncated), **`mart_exploitability`** (one row per headline `attack_vector` × `has_exploit_ref` × `has_patch_ref` with `cve_count` + `avg_base_score`; the NULL-attack-vector cohort is kept so coverage gaps stay visible), and **`mart_vendor_risk`** (one row per `vendor` × `product` with `cpe_title`, `is_deprecated`, distinct `cve_count`, `avg`/`max_base_score`, and `ranged_cve_count` — the count of affected CVEs that pin a version window, so the mart is richer where the CPE ranges are present). The harness is `build_marts` / `MART_VIEWS` in `run_load.py`.
+`marts.sql` is the derived layer — thin `CREATE OR REPLACE … AS SELECT` projections off the star, one per analytical goal, rebuilt in the same transaction. Built: **`cvss_methodology_mart`** (one row per version × scorer with coverage + average score composition), **`severity_trends_mart`** (one row per published year × month × headline severity, with `cve_count` + `avg_base_score`; unscored CVEs keep a NULL-severity row so volume is never truncated), **`exploitability_mart`** (one row per headline `attack_vector` × `has_exploit_ref` × `has_patch_ref` with `cve_count` + `avg_base_score`; the NULL-attack-vector cohort is kept so coverage gaps stay visible), and **`vendor_risk_mart`** (one row per `vendor` × `product` with `cpe_title`, `is_deprecated`, distinct `cve_count`, `avg`/`max_base_score`, and `ranged_cve_count` — the count of affected CVEs that pin a version window, so the mart is richer where the CPE ranges are present). The harness is `build_marts` / `MART_VIEWS` in `run_load.py`.
 
 ### Example queries
 
@@ -424,4 +424,4 @@ Set these in a `.env` file at the project root (loaded automatically via `python
 python -m pytest
 ```
 
-Tests do not touch the real `data/processed/` directory or `data/warehouse.duckdb`. Store tests use `InMemoryBackend`; filesystem tests use `tmp_path` fixtures. Warehouse loader tests (`tests/test_load_warehouse.py`) build the core star + marts in an in-memory DuckDB (`:memory:`) from tiny JSON fixtures and assert the suffix naming, grains, referential integrity, dimension dedup, the Primary/newest headline rule (and NULL when no Primary), `cvss_dim`/`cve_cvss_bridge` shape, count measures, gap-free dates, the marts (incl. `mart_cvss_methodology`), and load idempotency. `tests/test_cvss_extractor.py` covers the multi-version extractor and the pure headline selector; `tests/test_cvss_store.py` covers multi-CVSS store/replace.
+Tests do not touch the real `data/processed/` directory or `data/warehouse.duckdb`. Store tests use `InMemoryBackend`; filesystem tests use `tmp_path` fixtures. Warehouse loader tests (`tests/test_load_warehouse.py`) build the core star + marts in an in-memory DuckDB (`:memory:`) from tiny JSON fixtures and assert the suffix naming, grains, referential integrity, dimension dedup, the Primary/newest headline rule (and NULL when no Primary), `cvss_dim`/`cve_cvss_bridge` shape, count measures, gap-free dates, the marts (incl. `mart_cvss_methodology`), and load idempotency (the marts use `*_mart` suffix naming). `tests/test_cvss_extractor.py` covers the multi-version extractor and the pure headline selector; `tests/test_cvss_store.py` covers multi-CVSS store/replace.
