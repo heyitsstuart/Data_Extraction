@@ -1,21 +1,7 @@
--- First get a duckdb terminal with:
--- duckdb warehouse.duckdb
+-- First cd into the data/ folder then get a duckdb terminal with:
+-- duckdb warehouse.duckdb   OR run the entire validation script with:
+--  duckdb warehouse.duckdb -c ".read data_validation.sql"
 
-
-SHOW TABLES;
-
---List columns
-DESCRIBE [table_name];
-
--- Count rows in a table
-SELECT COUNT(*) FROM [table_name];
-
--- View all tables with their record count at once
-SELECT '[First_table_name]' AS table_name, COUNT(*) AS record_count FROM [table_name]
-UNION ALL
-SELECT '[Second_table_name]', COUNT(*) FROM [table_name]
-UNION ALL
-SELECT '[Third_table_name]', COUNT(*) FROM [table_name];
 
 -- View database size info
 PRAGMA database_size;
@@ -23,9 +9,129 @@ PRAGMA database_size;
 -- List all schemas
 SELECT * FROM information_schema.schemata;
 
+SELECT '====== Available tables =====' AS info;
+SHOW TABLES;
+
+--List columns
+SELECT '===== cve_fact table summary =====' AS info;
+DESCRIBE cve_fact;
+
+SELECT '===== date_dim table summary =====' AS info;
+DESCRIBE date_dim;
+
+SELECT '===== cpe_dim table summary =====' AS info;
+DESCRIBE cpe_dim;
+
+SELECT '===== cve_cpe_bridge table summary =====' AS info;
+DESCRIBE cve_cpe_bridge;
+
+SELECT '===== cvss_dim table summary =====' AS info;
+DESCRIBE cvss_dim;
+
+SELECT '===== cve_cvss_bridge table summary =====' AS info;
+DESCRIBE cve_cvss_bridge;
+
+SELECT '===== cwe_dim table summary =====' AS info;
+DESCRIBE cwe_dim;
+
+SELECT '===== cve_cwe_bridge table summary =====' AS info;
+DESCRIBE cve_cwe_bridge;
+
+SELECT '===== cve_reference_bridge table summary =====' AS info;
+DESCRIBE cve_reference_bridge;
+
+SELECT '===== cvss_methodology_mart summary =====' AS info;
+DESCRIBE cvss_methodology_mart;
+
+SELECT '===== exploitability_mart summary =====' AS info;
+DESCRIBE exploitability_mart;
+
+SELECT '===== severity_trends_mart summary =====' AS info;
+DESCRIBE severity_trends_mart;
+
+SELECT '===== vendor_risk_mart summary =====' AS info;
+DESCRIBE vendor_risk_mart;
+
+
+
+-- View all tables with their record count at once
+SELECT 'cve_fact' AS table_name, COUNT(*) AS record_count FROM cve_fact
+UNION ALL
+SELECT 'cpe_dim', COUNT(*) FROM cpe_dim
+UNION ALL
+SELECT 'cve_cpe_bridge', COUNT(*) FROM cve_cpe_bridge
+UNION ALL
+SELECT 'cvss_dim', COUNT(*) FROM cvss_dim
+UNION ALL
+SELECT 'cve_cvss_bridge', COUNT(*) FROM cve_cvss_bridge
+UNION ALL
+SELECT 'cwe_dim', COUNT(*) FROM cwe_dim
+UNION ALL
+SELECT 'cve_cwe_bridge', COUNT(*) FROM cve_cwe_bridge
+UNION ALL
+SELECT 'date_dim', COUNT(*) FROM date_dim
+UNION ALL
+SELECT 'cve_reference_bridge', COUNT(*) FROM cve_reference_bridge
+UNION ALL
+SELECT 'cvss_methodology_mart', COUNT(*) FROM cvss_methodology_mart
+UNION ALL
+SELECT 'exploitability_mart', COUNT(*) FROM exploitability_mart
+UNION ALL
+SELECT 'severity_trends_mart', COUNT(*) FROM severity_trends_mart
+UNION ALL
+SELECT 'vendor_risk_mart', COUNT(*) FROM vendor_risk_mart;
+
+
+
 -- Test the info in a table - do for different tables
-SELECT '=== [table_name] Sample ===' AS info;
-SELECT * FROM [table_name]
+SELECT '=== cve_fact Sample ===' AS info;
+SELECT * FROM cve_fact
 LIMIT 10;
 
+SELECT '=== cpe_dim Sample ===' AS info;
+SELECT * FROM cpe_dim
+LIMIT 10;
 
+SELECT '=== cve_cpe_bridge Sample ===' AS info;
+SELECT * FROM cve_cpe_bridge
+LIMIT 10;
+
+SELECT '=== cvss_dim Sample ===' AS info;
+SELECT * FROM cvss_dim
+LIMIT 10;
+
+SELECT '=== cve_cvss_bridge Sample ===' AS info;
+SELECT * FROM cve_cvss_bridge
+LIMIT 10;
+
+SELECT '=== cwe_dim Sample ===' AS info;
+SELECT * FROM cwe_dim
+LIMIT 10;
+
+SELECT '=== cve_cwe_bridge Sample ===' AS info;
+SELECT * FROM cve_cwe_bridge
+LIMIT 10;
+
+SELECT '=== date_dim Sample ===' AS info;
+SELECT * FROM date_dim
+LIMIT 10;
+
+SELECT '=== cve_reference_bridge Sample ===' AS info;
+SELECT * FROM cve_reference_bridge
+LIMIT 10;
+
+SELECT '=== cvss_methodology_mart Sample ===' AS info;
+SELECT * FROM cvss_methodology_mart
+LIMIT 10;
+
+SELECT '=== exploitability_mart Sample ===' AS info;
+SELECT * FROM exploitability_mart
+LIMIT 10;
+
+SELECT '=== severity_trends_mart Sample ===' AS info;
+SELECT * FROM severity_trends_mart
+LIMIT 10;
+
+SELECT '=== vendor_risk_mart Sample ===' AS info;
+SELECT * FROM vendor_risk_mart
+LIMIT 10;

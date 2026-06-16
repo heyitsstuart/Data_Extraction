@@ -217,7 +217,7 @@ def test_mart_cvss_methodology(con):
     # Version x scorer comparison rows.
     rows = con.execute(
         "SELECT cvss_version, source_type, score_count "
-        "FROM mart_cvss_methodology ORDER BY cvss_version, source_type"
+        "FROM cvss_methodology_mart ORDER BY cvss_version, source_type"
     ).fetchall()
     assert rows == [
         ("2.0", "Primary", 1),
@@ -231,7 +231,7 @@ def test_mart_severity_trends(con):
     # counted whether scored or not (NULL severity = unscored volume).
     rows = con.execute(
         "SELECT year, month, base_severity, cve_count "
-        "FROM mart_severity_trends ORDER BY year, month, base_severity NULLS FIRST"
+        "FROM severity_trends_mart ORDER BY year, month, base_severity NULLS FIRST"
     ).fetchall()
     # 0001 is CRITICAL in 2024-01; 0002 unscored in 2024-01; 0003 unscored in 2024-03.
     assert (2024, 1, "CRITICAL", 1) in rows
@@ -274,14 +274,14 @@ def test_cpe_dim_enriched_with_title_and_deprecation(con):
 
 
 def test_mart_vendor_risk_shape(con):
-    cols = [r[1] for r in con.execute("PRAGMA table_info('mart_vendor_risk')").fetchall()]
+    cols = [r[1] for r in con.execute("PRAGMA table_info('vendor_risk_mart')").fetchall()]
     assert cols == [
         "vendor", "product", "cpe_title", "is_deprecated",
         "cve_count", "avg_base_score", "max_base_score", "ranged_cve_count",
     ]
     rows = {
         (r[0], r[1]): r
-        for r in con.execute("SELECT * FROM mart_vendor_risk").fetchall()
+        for r in con.execute("SELECT * FROM vendor_risk_mart").fetchall()
     }
     # apache/syncope: 2 CVEs (0001 scored 9.8, 0002 unscored), no version window.
     assert rows[("apache", "syncope")] == (
@@ -380,22 +380,22 @@ def test_reference_flags_and_count_on_fact(con):
 
 def test_mart_exploitability_shape(con):
     # One row per (attack_vector x is_analyzed x has_exploit_ref x has_patch_ref) with volume.
-    cols = [r[1] for r in con.execute("PRAGMA table_info('mart_exploitability')").fetchall()]
+    cols = [r[1] for r in con.execute("PRAGMA table_info('exploitability_mart')").fetchall()]
     assert cols == [
         "attack_vector", "is_analyzed", "has_exploit_ref", "has_patch_ref",
         "cve_count", "avg_base_score",
     ]
     # 0001 is NETWORK + Exploit + Patch; total volume across rows equals all CVEs.
-    assert _scalar(con, "SELECT sum(cve_count) FROM mart_exploitability") == 3
+    assert _scalar(con, "SELECT sum(cve_count) FROM exploitability_mart") == 3
     row = con.execute(
-        "SELECT cve_count, is_analyzed FROM mart_exploitability "
+        "SELECT cve_count, is_analyzed FROM exploitability_mart "
         "WHERE attack_vector = 'NETWORK' AND has_exploit_ref AND has_patch_ref"
     ).fetchone()
     assert row == (1, True)  # 0001 is Analyzed
     # 0002 (Awaiting Analysis) and 0003 (Rejected) are untagged because unanalyzed,
     # not because they are patch/exploit-free: is_analyzed keeps them distinguishable.
     assert _scalar(
-        con, "SELECT sum(cve_count) FROM mart_exploitability WHERE NOT is_analyzed"
+        con, "SELECT sum(cve_count) FROM exploitability_mart WHERE NOT is_analyzed"
     ) == 2
 
 
@@ -486,7 +486,7 @@ def test_referential_integrity(con, child, child_key, parent, parent_key):
 def test_marts_harness_runs_as_part_of_load(con, store_dir):
     # The two-layer harness builds the marts during the load.
     assert isinstance(MART_VIEWS, list)
-    assert "mart_cvss_methodology" in MART_VIEWS
+    assert "cvss_methodology_mart" in MART_VIEWS
     # Every declared mart exists after the load and re-running is safe.
     for view in MART_VIEWS:
         assert _scalar(con, f"SELECT count(*) FROM {view}") >= 0
