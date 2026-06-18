@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 
 from ..config.config import OUTPUT_DIR
 from ..extract.cve_api import fetch_published_cves, fetch_modified_cves
+from ..extract.cpe_dictionary import HarvestAborted
 from ..transform.merger import merge_cve_records
 from ..store.cpe_dictionary_store import CPEDictionaryStore
 from ..logging_config import configure_logging, get_logger
@@ -35,9 +36,10 @@ DEFAULT_SINCE = "2026-05-25T00:00:00"
 def backfill(since, store_dir=OUTPUT_DIR):
     """Harvest dictionary titles for CPEs referenced by CVEs in the window.
 
-    ``since`` is a tz-aware datetime. Returns the records written this run (names
-    already in the dictionary are skipped, so a resumed run returns only the
-    remainder).
+    ``since`` is a tz-aware datetime. Returns the number of titles persisted this run
+    (names already in the dictionary are skipped, so a resumed run returns only the
+    remainder). If the harvest's failure-rate breaker trips (NVD down), the run stops
+    early but every title harvested up to that point is kept — re-run later to resume.
     """
     logger.info("backfill: fetching CVE window since %s to recover referenced CPE criteria",
                 since.isoformat())
@@ -47,11 +49,20 @@ def backfill(since, store_dir=OUTPUT_DIR):
 
     dict_store = CPEDictionaryStore(store_dir)
     before = len(dict_store.known_names())
-    written = _harvest_cpe_titles(incoming, dict_store)
+    try:
+        _harvest_cpe_titles(incoming, dict_store)
+    except HarvestAborted as e:
+        after = len(dict_store.known_names())
+        logger.warning(
+            "backfill aborted early (NVD unavailable): %s; %d titles persisted this run "
+            "(dictionary %d -> %d names). Re-run when NVD recovers to resume.",
+            e, after - before, before, after,
+        )
+        return after - before
     after = len(dict_store.known_names())
     logger.info("backfill complete: %d titles harvested this run (dictionary %d -> %d names)",
-                len(written), before, after)
-    return written
+                after - before, before, after)
+    return after - before
 
 
 def main():

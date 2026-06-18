@@ -32,6 +32,18 @@ _MIN_INTERVAL = _RATE_WINDOW / _RATE_MAX
 _rate_lock = threading.Lock()
 _last_request = 0.0
 
+# NVD CVE API maximum page size; fewer round-trips = faster + fewer resets.
+RESULTS_PER_PAGE = 2000
+
+# Retry/backoff defaults (overridable via env). NVD's modified feed is large and
+# the service throws frequent transient 503s / read-timeouts, so the per-request
+# budget is generous and the exponential backoff is capped so a long retry chain
+# never runs away. Exhausting these still aborts the page — but the caller's
+# fetch-state cursor makes that resumable instead of restart-from-zero.
+DEFAULT_MAX_ATTEMPTS = int(os.getenv("NVD_MAX_ATTEMPTS", "8"))
+DEFAULT_TIMEOUT = int(os.getenv("NVD_TIMEOUT", "90"))
+BACKOFF_CAP = int(os.getenv("NVD_BACKOFF_CAP", "60"))
+
 
 def _throttle():
     """Block until at least ``_MIN_INTERVAL`` has elapsed since the prior request."""
@@ -43,7 +55,8 @@ def _throttle():
         _last_request = time.monotonic()
 
 
-def _request_with_retry(url, params, headers=None, max_attempts=5, timeout=60):
+def _request_with_retry(url, params, headers=None, max_attempts=DEFAULT_MAX_ATTEMPTS,
+                        timeout=DEFAULT_TIMEOUT):
     """Make a GET request with retry logic for transient failures.
 
     Retries on retryable HTTP statuses (429, 5xx) *and* on network-level errors
@@ -98,11 +111,11 @@ def _request_with_retry(url, params, headers=None, max_attempts=5, timeout=60):
                 # Non-retryable error
                 logger.error("non-retryable HTTP %d for %s", status, url)
                 response.raise_for_status()
-        # Apply jitter
+        # Apply jitter, capping the delay so a long retry chain never runs away.
         jitter = random.uniform(0.5, 1.5)
-        time.sleep(delay * jitter)
+        time.sleep(min(delay, BACKOFF_CAP) * jitter)
         attempt += 1
-        backoff *= 2
+        backoff = min(backoff * 2, BACKOFF_CAP)
     # Exceeded retries
     logger.error("giving up after %d attempts, last status: %s", max_attempts, last_status)
     raise RuntimeError(
@@ -147,58 +160,70 @@ def _clean_description(text: str) -> str:
     return text.strip()
 
 
-def fetch_published_cves(last_run):
-    """Fetch CVEs published between last_run and now."""
+def _iter_pages(start_param, end_param, start, end, label, start_index=0):
+    """Yield ``(transformed_cves, next_index, total)`` for each page of an NVD window.
+
+    The ``end`` bound is pinned by the caller and passed through unchanged across a
+    resumed sequence, so NVD's ``startIndex`` paging stays stable (a moving
+    ``end`` would shift ``totalResults`` and drift the cursor). ``start_index`` lets
+    a caller resume mid-feed from a persisted cursor instead of restarting at 0.
+    Pagination state lives only in the loop; the caller is responsible for
+    persisting ``next_index`` once it has durably consumed the yielded page.
+    """
     params = {
-        "pubStartDate": last_run.isoformat(),
-        "pubEndDate": datetime.now(timezone.utc).isoformat(),
-        "resultsPerPage": 2000,  # NVD CVE API maximum; fewer round-trips = faster + fewer resets
-        "startIndex": 0,
+        start_param: start.isoformat(),
+        end_param: end.isoformat(),
+        "resultsPerPage": RESULTS_PER_PAGE,
+        "startIndex": start_index,
     }
-
-    logger.info("fetching published CVEs since %s", last_run.isoformat())
-    cves = []
+    headers = {"apiKey": API_KEY} if API_KEY else None
+    logger.info(
+        "fetching %s CVEs %s..%s from index %d",
+        label, start.isoformat(), end.isoformat(), start_index,
+    )
     while True:
-        response = _request_with_retry(
-            API_URL, params, headers={"apiKey": API_KEY} if API_KEY else None
-        )
-        cves.extend(response.get("vulnerabilities", []) or [])
-
+        response = _request_with_retry(API_URL, params, headers=headers)
+        vulns = response.get("vulnerabilities", []) or []
         total = response.get("totalResults", 0)
-        logger.debug("published page @%d: %d/%d", params["startIndex"], len(cves), total)
-        if params["startIndex"] + params["resultsPerPage"] >= total:
+        next_index = params["startIndex"] + RESULTS_PER_PAGE
+        logger.debug(
+            "%s page @%d: %d/%d", label, params["startIndex"], min(next_index, total), total
+        )
+        yield [_transform_cve(entry) for entry in vulns if entry], next_index, total
+        if next_index >= total:
             break
-        params["startIndex"] += params["resultsPerPage"]
+        params["startIndex"] = next_index
 
+
+def iter_published_pages(start, end, start_index=0):
+    """Resumable page iterator over CVEs published in ``[start, end]``."""
+    return _iter_pages("pubStartDate", "pubEndDate", start, end, "published", start_index)
+
+
+def iter_modified_pages(start, end, start_index=0):
+    """Resumable page iterator over CVEs last-modified in ``[start, end]``."""
+    return _iter_pages("lastModStartDate", "lastModEndDate", start, end, "modified", start_index)
+
+
+def fetch_published_cves(last_run, end=None):
+    """Fetch all CVEs published between ``last_run`` and ``end`` (default: now).
+
+    Convenience wrapper that fully drains :func:`iter_published_pages` into a list.
+    The resumable pipeline drives the page iterator directly; this stays for
+    callers/tests that want the whole window in one call.
+    """
+    end = end or datetime.now(timezone.utc)
+    cves = [cve for page, _next, _total in iter_published_pages(last_run, end) for cve in page]
     logger.info("fetched %d published CVEs", len(cves))
-    return [_transform_cve(entry) for entry in cves if entry]
+    return cves
 
 
-def fetch_modified_cves(last_run):
-    """Fetch modified CVEs since last_run (CLAUDE.md #4.2)"""
-    params = {
-        "lastModStartDate": last_run.isoformat(),
-        "lastModEndDate": datetime.now(timezone.utc).isoformat(),
-        "resultsPerPage": 2000,  # NVD CVE API maximum; fewer round-trips = faster + fewer resets
-        "startIndex": 0,
-    }
-
-    logger.info("fetching modified CVEs since %s", last_run.isoformat())
-    cves = []
-    while True:
-        response = _request_with_retry(
-            API_URL, params, headers={"apiKey": API_KEY} if API_KEY else None
-        )
-        cves.extend(response.get("vulnerabilities", []) or [])
-
-        total = response.get("totalResults", 0)
-        logger.debug("modified page @%d: %d/%d", params["startIndex"], len(cves), total)
-        if params["startIndex"] + params["resultsPerPage"] >= total:
-            break
-        params["startIndex"] += params["resultsPerPage"]
-
+def fetch_modified_cves(last_run, end=None):
+    """Fetch all CVEs modified between ``last_run`` and ``end`` (default: now)."""
+    end = end or datetime.now(timezone.utc)
+    cves = [cve for page, _next, _total in iter_modified_pages(last_run, end) for cve in page]
     logger.info("fetched %d modified CVEs", len(cves))
-    return [_transform_cve(entry) for entry in cves if entry]
+    return cves
 
 
 def _transform_cve(entry):

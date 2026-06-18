@@ -13,6 +13,7 @@ module is pure HTTP + parsing so it can be unit-tested with mocked requests.
 """
 
 import os
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import dotenv
@@ -24,12 +25,32 @@ dotenv.load_dotenv()
 
 logger = get_logger(__name__)
 
+
+class HarvestAborted(RuntimeError):
+    """Raised when the failure-rate breaker trips mid-harvest.
+
+    Subclasses ``RuntimeError`` for backward compatibility (callers that catch
+    ``RuntimeError`` still work). Carries ``harvested`` — the ``name -> {title,
+    deprecated}`` entries gathered *before* the abort — so the caller can still
+    persist them instead of discarding the partial progress.
+    """
+
+    def __init__(self, message, harvested):
+        super().__init__(message)
+        self.harvested = harvested
+
+
 # A single name that exhausts its retry budget is skipped, not fatal — one
-# transient blip shouldn't discard a multi-hour harvest. But this many *consecutive*
-# failures (in completion order) means the network/NVD is down, not flaky: bail so
-# the (resumable) harvest can be retried later instead of grinding through thousands
-# of doomed, fully-backed-off lookups.
-_MAX_CONSECUTIVE_FAILURES = 8
+# transient blip shouldn't discard a multi-hour harvest. But when the network/NVD is
+# *down* (not merely flaky) we want to bail fast so the (resumable) harvest is retried
+# later instead of grinding through thousands of doomed, fully-backed-off lookups.
+# A strict *consecutive*-failure count is fooled by the occasional success that slips
+# through a 503 storm (it resets the count), so we track the failure *rate* over a
+# sliding window of recent completions instead: once at least _FAILURE_WINDOW lookups
+# have completed and the failure rate over that window reaches _FAILURE_RATIO, abort.
+# Scattered failures (a missing name, one transient blip) stay well under the ratio.
+_FAILURE_WINDOW = int(os.getenv("NVD_HARVEST_FAILURE_WINDOW", "25"))
+_FAILURE_RATIO = float(os.getenv("NVD_HARVEST_FAILURE_RATIO", "0.8"))
 
 # Per-name lookups run on a small thread pool so NVD's network round-trip (~1s+)
 # overlaps across names. This does NOT exceed the rate limit: the shared throttle
@@ -90,16 +111,19 @@ def harvest_cpe_names(cpe_names):
     dictionary are simply omitted from the result.
 
     A name whose lookup ultimately fails (retries exhausted) is logged and skipped
-    rather than aborting the whole harvest — but ``_MAX_CONSECUTIVE_FAILURES``
-    consecutive failures raises ``RuntimeError`` to abort fast (the network is down,
-    not flaky); the caller persists progress in batches, so a later run resumes.
+    rather than aborting the whole harvest — but if the failure *rate* over the last
+    ``_FAILURE_WINDOW`` completions reaches ``_FAILURE_RATIO`` it raises
+    :class:`HarvestAborted` to abort fast (the network is down, not flaky). The
+    exception carries ``harvested`` — the entries gathered before the abort — so the
+    caller can persist that partial progress; combined with batched persistence, a
+    later run resumes.
     """
     names = list(dict.fromkeys(n for n in cpe_names if n))
     if not names:
         return {}
 
     out = {}
-    consecutive_failures = 0
+    recent = deque(maxlen=_FAILURE_WINDOW)  # True = failed lookup; sliding-window breaker
     processed = 0
     with ThreadPoolExecutor(max_workers=_HARVEST_WORKERS) as pool:
         futures = {pool.submit(fetch_cpe_dictionary_entry, n): n for n in names}
@@ -110,18 +134,20 @@ def harvest_cpe_names(cpe_names):
                 try:
                     entry = future.result()
                 except Exception as e:  # noqa: BLE001 - one bad name must not kill the harvest
-                    consecutive_failures += 1
+                    recent.append(True)
+                    failures = sum(recent)
                     logger.warning(
-                        "harvest: skipping %s after lookup failure (%d consecutive): %s",
-                        name, consecutive_failures, e,
+                        "harvest: skipping %s after lookup failure (%d/%d recent): %s",
+                        name, failures, len(recent), e,
                     )
-                    if consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
-                        raise RuntimeError(
-                            f"aborting harvest: {consecutive_failures} consecutive lookup "
-                            f"failures (network/NVD down?)"
+                    if len(recent) >= _FAILURE_WINDOW and failures >= _FAILURE_RATIO * _FAILURE_WINDOW:
+                        raise HarvestAborted(
+                            f"aborting harvest: {failures}/{len(recent)} recent lookups "
+                            f"failed (network/NVD down?)",
+                            harvested=dict(out),
                         ) from e
                     continue
-                consecutive_failures = 0
+                recent.append(False)
                 if entry is not None:
                     out[name] = entry
                 if processed % 100 == 0:
