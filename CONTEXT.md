@@ -18,6 +18,15 @@ python -m src.pipeline.run_pipeline
 
 This fetches all CVEs published or modified since the timestamp in `data/last_run.txt`, merges them with the existing stores, and updates all output files.
 
+The fetch is **resumable and chunked** so a large or flaky window cannot lose progress (the NVD `modified` feed can be hundreds of thousands of records and the service throws frequent transient 503s / read-timeouts):
+
+- The `[last_run, now]` window is split into date chunks of at most `PIPELINE_CHUNK_DAYS` (default 30; NVD caps a single query window at 120 days). `data/last_run.txt` advances **per completed chunk**, never mid-chunk.
+- Within a chunk, each feed's pages are ingested into the stores in batches of `PIPELINE_PAGE_BATCH` pages (default 5). A durable cursor in `data/processed/fetch_state.json` records the per-feed page index and advances **only after** a batch is safely persisted.
+- If a run aborts (e.g. NVD exhausts the retry budget), the cursor and `last_run` mark exactly what was durably ingested. Re-running **resumes** from there instead of restarting at page 0; re-ingesting the partial trailing batch is harmless because `bulk_update` dedupes by `cve_id` + newer timestamp. **No data is skipped and none is double-counted.**
+- `window_end` is pinned once per campaign and reused across resumes, so NVD's `startIndex` paging stays stable.
+- Request resilience: `_request_with_retry` retries transient 503/5xx/429 and network errors up to `NVD_MAX_ATTEMPTS` (default 8) with capped exponential backoff (`NVD_BACKOFF_CAP`, default 60s) and a `NVD_TIMEOUT`-second (default 90) read timeout.
+- The CPE-title harvest is **off the ingest critical path by default** (`PIPELINE_HARVEST_TITLES=0`). It is best-effort enrichment, not core data, and running it inline gated the cursor/`last_run` advance behind thousands of slow, rate-limited per-name lookups — crippling whenever NVD mass-modifies its whole catalog (a tiny date window then returns ~all CVEs). With it off, a run does only fetch→transform→validate→store and advances promptly; titles are filled by the standalone `backfill_cpe_dictionary` job (below). Set `PIPELINE_HARVEST_TITLES=1` to restore the inline per-batch harvest.
+
 To (re)build the DuckDB warehouse from the current JSON stores:
 
 ```
@@ -26,17 +35,24 @@ python -m src.load
 
 This is a full rebuild — it truncates and re-derives every table from `data/processed/*.json` inside a single transaction, then prints a row-count summary. Safe to run anytime; it never touches the NVD API.
 
-To backfill missing CPE dictionary titles (e.g. after a harvest was cut short by a network blip):
+To populate CPE dictionary titles (the standard path, since the inline harvest is off by default — also used to backfill after a harvest was cut short):
 
 ```
 python -m src.pipeline.backfill_cpe_dictionary [--since 2026-05-25]
 ```
 
-This (re)populates `data/processed/cpe_dictionary_store.json` **without** touching the CVE/CPE/CVSS stores or `data/last_run.txt`. It re-fetches the CVE window to recover the exact raw CPE criteria, then harvests only names not already in the dictionary — so it's safe to re-run and resumes where it left off. The harvest is rate-limited by the NVD CPE API (~50 req/30s with a key), so a full backfill takes on the order of an hour.
+This (re)populates `data/processed/cpe_dictionary_store.json` **without** touching the CVE/CPE/CVSS stores or `data/last_run.txt`. It re-fetches the CVE window to recover the exact raw CPE criteria, then harvests only names not already in the dictionary — so it's safe to re-run and resumes where it left off. The harvest is rate-limited by the NVD CPE API (~50 req/30s with a key), so a full backfill takes on the order of an hour. Run it on its own schedule (e.g. off-peak), decoupled from extraction. If NVD is down, the harvest's failure-rate circuit breaker (`NVD_HARVEST_FAILURE_WINDOW` / `NVD_HARVEST_FAILURE_RATIO`) aborts within ~seconds rather than grinding through doomed lookups; it raises `HarvestAborted`, the backfill **persists everything harvested up to that point (including the in-flight chunk's successes) and exits gracefully** (no traceback, non-fatal), and a later run resumes the remainder.
 
 ### Logging
 
 All entry points configure logging via `src/logging_config.py`: human-readable output to the console at `INFO` (override with the `LOG_LEVEL` env var) and a full `DEBUG` trail to `logs/pipeline.log` (rotating, 5 MB × 5 backups, git-ignored). The file captures every NVD request retry, rate-limit wait, connection reset/timeout, phase boundary, and harvest-progress checkpoint — the first place to look when a run misbehaves.
+
+Failure modes are logged explicitly so a misbehaving run is diagnosable from the log alone:
+
+- **Exhausted fetch retries** — `_request_with_retry` logs each retry (`WARNING`) and a final `giving up after N attempts` (`ERROR`).
+- **Schema validation failure** — `_validate_output` logs `<store> schema validation failed for <cve_id>: <reason> — batch not written` (`ERROR`) before raising; the batch is not written.
+- **Run abort** (any of the above propagating out of the chunk loop) — `run_pipeline` logs `pipeline run aborted; durable progress is preserved … re-run to resume` (`ERROR`, with traceback) then re-raises, so the operator sees the recovery path and the process exits non-zero.
+- **CPE-title harvest** — per-name skips and the failure-rate breaker abort log `WARNING` (`harvest aborted …`, `CPE title harvest skipped …`, `backfill aborted early …`); never fatal to the core ingest.
 
 ---
 
@@ -65,9 +81,10 @@ NVD API v2
                       data/processed/checkpoint.json
                       data/last_run.txt
                                         │
-                         _harvest_cpe_titles()  (best-effort)
-                           (NVD CPE API: titles/deprecation for
-                            newly-seen CPE names only)
+                         _harvest_cpe_titles()  (opt-in; OFF by default —
+                           PIPELINE_HARVEST_TITLES=1. Normally done out-of-band
+                           by backfill_cpe_dictionary. NVD CPE API: titles/
+                           deprecation for newly-seen CPE names only)
                                         ▼
                       data/processed/cpe_dictionary_store.json
 ```
@@ -93,8 +110,8 @@ data/warehouse.duckdb
 
 | Module | Responsibility |
 |--------|---------------|
-| `src/extract/cve_api.py` | Fetches published and modified CVEs from NVD API v2 with pagination and retry/backoff; extracts `descriptions`, `references`, `cwe`, `configurations`, `metrics`, and the NVD `vuln_status` / `source_identifier` from each raw entry via `_transform_cve()`. `_clean_description()` folds whitespace artifacts and Unicode punctuation (smart quotes, en/em dashes, non-breaking hyphen, ellipsis) to ASCII |
-| `src/extract/cpe_dictionary.py` | NVD CPE dictionary client. `harvest_cpe_names(names)` looks up titles + deprecation from the CPE API (`/cpes/2.0`) for a list of CPE names (referenced-only), reusing `_request_with_retry` and the shared `NVD_API_KEY`. Pure HTTP + parsing; returns `name → {title, deprecated}` |
+| `src/extract/cve_api.py` | Fetches published and modified CVEs from NVD API v2 with pagination and retry/backoff; extracts `descriptions`, `references`, `cwe`, `configurations`, `metrics`, and the NVD `vuln_status` / `source_identifier` from each raw entry via `_transform_cve()`. `iter_published_pages` / `iter_modified_pages` are **resumable page generators** (accept a `start_index`, yield `(transformed_cves, next_index, total)`); `fetch_published_cves` / `fetch_modified_cves` are whole-window convenience wrappers over them. `_request_with_retry` retries transient 503/5xx/429 + network errors with capped exponential backoff. `_clean_description()` folds whitespace artifacts and Unicode punctuation (smart quotes, en/em dashes, non-breaking hyphen, ellipsis) to ASCII |
+| `src/extract/cpe_dictionary.py` | NVD CPE dictionary client. `harvest_cpe_names(names)` looks up titles + deprecation from the CPE API (`/cpes/2.0`) for a list of CPE names (referenced-only), reusing `_request_with_retry` and the shared `NVD_API_KEY`; runs on a `NVD_HARVEST_WORKERS`-wide thread pool. A single failed name is skipped, but a **sliding-window failure-rate circuit breaker** (`NVD_HARVEST_FAILURE_WINDOW` / `NVD_HARVEST_FAILURE_RATIO`) aborts fast when NVD is down (vs. flaky) — replacing the old consecutive-failure count that a stray success could reset. On abort it raises `HarvestAborted`, which carries the partial `name → {title, deprecated}` map gathered before the trip so the caller can still persist it (no wasted successes). Pure HTTP + parsing; returns `name → {title, deprecated}` on normal completion |
 | `src/transform/merger.py` | Deduplicates CVEs from both feeds; keeps the record with the newer timestamp |
 | `src/transform/cpe_extractor.py` | `extract_cpes()` walks `configurations → nodes → cpeMatch` and returns one record per vulnerable match: the `criteria` string, the four version-window bounds, and the `vulnerable` flag |
 | `src/transform/normalizer.py` | Parses CPE 2.3 strings into structured dicts; applies normalization rules |
@@ -103,7 +120,7 @@ data/warehouse.duckdb
 | `src/store/cve_store.py` | `CVEStore` class with `append`, `replace`, and `bulk_update` operations; `StoreBackend` protocol |
 | `src/store/backends.py` | `FilesystemBackend` (atomic writes, checkpoint) and `InMemoryBackend` (test double) |
 | `src/store/cpe_dictionary_store.py` | `CPEDictionaryStore` — file-backed, upsert-by-`cpe_name` persistence for harvested CPE titles/deprecation (schema-validated, atomic write). `to_dictionary_record()` attaches the 8 normalized identity fields so the warehouse joins by `cpe_key`; `known_names()` is the harvest skip-list |
-| `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows). `_harvest_cpe_titles()` is the pipeline-triggered, referenced-only CPE dictionary harvest (best-effort; only newly-seen names, never on the offline path) |
+| `src/pipeline/run_pipeline.py` | Orchestrates the full pipeline; exposes `run_pipeline`, `append_new_cve_to_stores`, `replace_modified_cve`. Drives the **resumable chunked fetch**: `_new_chunk_state`/`_advance_chunk` walk the date chunks, `_drain_feed` pages a feed from its persisted cursor and ingests in batches, `_ingest_batch` does transform→validate→`bulk_update`, and `_load`/`_save`/`_clear_fetch_state` manage `fetch_state.json`. `_build_cpe_records()` normalizes and **deduplicates** a CVE's CPEs (distinct raw strings can collapse to identical normalized rows). `_harvest_cpe_titles()` is the referenced-only CPE dictionary harvest (best-effort, per batch; only newly-seen names, never on the offline path), gated behind `HARVEST_TITLES` (env `PIPELINE_HARVEST_TITLES`, **default off** — kept off the critical path; `backfill_cpe_dictionary` is the normal title path) |
 | `src/load/run_load.py` | `load_warehouse(con, store_dir)` runs `build_star` (schema.sql) then `build_marts` (marts.sql) in a single transaction and returns table row counts; `run()` connects to the on-disk warehouse. `STAR_TABLES` / `MART_VIEWS` / `TABLES` name the built objects. `__main__.py` is the `python -m src.load` CLI |
 | `src/load/schema.sql` | Declarative core star build: `cve_fact`, `date_dim`, `cpe_dim`, `cwe_dim`, `cvss_dim`, and the four bridges via DuckDB `read_json_auto`. `cpe_dim` LEFT JOINs the persisted CPE dictionary (`read_json` with explicit `columns` + `format='array'`, so an empty `[]` store still types) to add `cpe_title` / `is_deprecated`. Sparse enrichment columns (`vuln_status`/`source_identifier`/`first_ingested`, reference `source`/`tags`, `cwe_type`) are `TRY_CAST`/`CAST` to VARCHAR / VARCHAR[] so an all-NULL/all-empty column inferred as JSON still loads |
 | `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star): `cvss_methodology_mart`, `severity_trends_mart`, `exploitability_mart`, `vendor_risk_mart` |
@@ -244,9 +261,13 @@ Written after every successful save:
 }
 ```
 
+### `data/processed/fetch_state.json`
+
+Transient (git-ignored) in-flight fetch cursor, present **only while a run is mid-window**. Records the pinned `window_start`/`window_end`, the current `chunk_start`/`chunk_end`, and each feed's page index + done flag. Written atomically after every persisted batch; **deleted** once the whole window completes. Its presence at startup means the previous run was interrupted — the next run resumes from it rather than restarting. `last_run.txt` (advanced per completed chunk) is the coarse high-water mark; `fetch_state.json` is the fine within-chunk resume point.
+
 ### `data/last_run.txt`
 
-ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate` / `lastModStartDate` window for the next run.
+ISO 8601 timestamp of the last completed pipeline run. Used as the `pubStartDate` / `lastModStartDate` window for the next run. Advanced per completed date chunk, so it never moves past data not yet durably in the stores.
 
 ---
 
@@ -413,6 +434,15 @@ All output records are validated against JSON schemas before the stores are writ
 | `NVD_API_URL` | `https://services.nvd.nist.gov/rest/json/cves/2.0` | NVD CVE API endpoint |
 | `NVD_CPE_API_URL` | `https://services.nvd.nist.gov/rest/json/cpes/2.0` | NVD CPE dictionary API endpoint (titles/deprecation harvest) |
 | `NVD_API_KEY` | _(empty)_ | API key — the same key works for both the CVE and CPE endpoints; unauthenticated requests are rate-limited more aggressively |
+| `NVD_MAX_ATTEMPTS` | `8` | Per-request retry budget for transient 503/5xx/429 and network errors |
+| `NVD_TIMEOUT` | `90` | Per-request read timeout (seconds) |
+| `NVD_BACKOFF_CAP` | `60` | Ceiling (seconds) on the exponential retry backoff so a long chain never runs away |
+| `PIPELINE_CHUNK_DAYS` | `30` | Max width of each date chunk the fetch window is split into (≤120, NVD's cap); `last_run` advances per completed chunk |
+| `PIPELINE_PAGE_BATCH` | `5` | Pages ingested+persisted per durable cursor advance within a feed |
+| `PIPELINE_HARVEST_TITLES` | `0` | When `1`, runs the CPE-title harvest inline per batch during a pipeline run. Off by default — titles are normally populated out-of-band by `backfill_cpe_dictionary` so the harvest never gates the ingest critical path |
+| `NVD_HARVEST_WORKERS` | `6` | Thread-pool width for the CPE-title harvest; overlaps network latency without exceeding the shared rate limit |
+| `NVD_HARVEST_FAILURE_WINDOW` | `25` | Sliding window (recent completions) for the harvest circuit breaker |
+| `NVD_HARVEST_FAILURE_RATIO` | `0.8` | Failure rate over that window at which the harvest aborts (NVD down, not flaky) |
 
 Set these in a `.env` file at the project root (loaded automatically via `python-dotenv`).
 

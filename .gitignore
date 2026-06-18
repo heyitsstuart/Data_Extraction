@@ -18,5 +18,9 @@ data/warehouse.duckdb.wal
 # Runtime logs
 logs/
 
+# In-flight resumable-fetch cursor (transient; cleared on a completed run)
+data/processed/fetch_state.json
+data/processed/fetch_state.json.tmp
+
 # Scratch run logs
 _pipeline_run.log
