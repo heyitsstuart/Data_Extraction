@@ -15,6 +15,14 @@ wheels/
 data/warehouse.duckdb
 data/warehouse.duckdb.wal
 
+# Large pipeline output stores (100s of MB each) — rebuildable by re-running the
+# pipeline against NVD. Committing them bloats the repo and makes VS Code freeze
+# (git diff + watcher + indexing on ~1GB of JSON). Kept on disk, out of version control.
+data/processed/cpe_store.json
+data/processed/cve_store.json
+data/processed/cvss_store.json
+data/raw/nvdcve-2.0-modified.json
+
 # Runtime logs
 logs/
 
