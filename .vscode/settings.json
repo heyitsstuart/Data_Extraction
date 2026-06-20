@@ -1,0 +1,27 @@
+{
+  // The data/ tree holds multi-hundred-MB JSON stores written by the pipeline.
+  // Excluding it from the file watcher, search index, and editor stops VS Code
+  // from parsing/diffing/indexing ~1GB of data — which otherwise exhausts RAM and
+  // freezes the machine. The terminal is unaffected because it does none of this.
+  "files.watcherExclude": {
+    "**/data/**": true,
+    "**/.venv/**": true,
+    "**/__pycache__/**": true,
+    "**/.pytest_cache/**": true
+  },
+  "search.exclude": {
+    "**/data/**": true,
+    "**/.venv/**": true,
+    "**/logs/**": true
+  },
+  "files.exclude": {
+    "**/__pycache__/**": true
+  },
+  // Don't let the editor try to open/tokenize the giant store files.
+  "files.readonlyInclude": {
+    "**/data/processed/*.json": true
+  },
+  "files.associations": {
+    "**/data/processed/*_store.json": "plaintext"
+  }
+}
