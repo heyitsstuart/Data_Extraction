@@ -21,13 +21,13 @@ resumable sweep controller**, and the resumability/retry user stories.
 
 ## Acceptance criteria
 
-- [ ] The window is split into chunks ≤120 days; an oversized historical window is never rejected outright.
-- [ ] The durable cursor advances and persists only after a batch's raw pages are durably written; a crash mid-batch resumes at the last persisted position.
-- [ ] An interrupted sweep resumes from its cursor and lands only the remaining pages (no restart from zero).
-- [ ] Storms of 429/503/connection-reset responses are retried and the sweep eventually lands all pages.
-- [ ] A persistent NVD outage trips the circuit breaker, the sweep stops cleanly, and all progress is preserved for a later resume.
-- [ ] Re-landing an overlapping page (after a partial batch) is idempotent — no duplication or corruption downstream.
-- [ ] The end bound is pinned across resumes so `startIndex` paging stays stable.
+- [x] The window is split into chunks ≤120 days; an oversized historical window is never rejected outright.
+- [x] The durable cursor advances and persists only after a batch's raw pages are durably written; a crash mid-batch resumes at the last persisted position.
+- [x] An interrupted sweep resumes from its cursor and lands only the remaining pages (no restart from zero).
+- [x] Storms of 429/503/connection-reset responses are retried and the sweep eventually lands all pages.
+- [x] A persistent NVD outage trips the circuit breaker, the sweep stops cleanly, and all progress is preserved for a later resume.
+- [x] Re-landing an overlapping page (after a partial batch) is idempotent — no duplication or corruption downstream.
+- [x] The end bound is pinned across resumes so `startIndex` paging stays stable.
 
 ## Blocked by
 
