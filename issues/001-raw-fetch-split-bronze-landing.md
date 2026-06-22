@@ -21,14 +21,14 @@ fetch**, and **Module — bronze landing sink**.
 
 ## Acceptance criteria
 
-- [ ] The page iterator yields raw NVD vulnerability envelopes as `(raw_entries, next_index, total)`; `_transform_cve` no longer runs inside the fetch path.
-- [ ] A bronze landing step writes raw entries verbatim to compressed NDJSON, partitioned by feed (published/modified) and date.
-- [ ] Landed raw payloads are byte-equivalent to what NVD returned (no transformation, cleaning, or field-dropping leaks into bronze).
-- [ ] Bronze writes are atomic — an interrupted write never leaves a torn/half-written file.
-- [ ] Pages are streamed to disk, not accumulated in memory for the whole window.
-- [ ] Running a small window lands the expected raw NDJSON files on disk and is verifiable by inspection.
-- [ ] `data/bronze/` is added to `.gitignore`.
-- [ ] The existing per-request retry/backoff behavior is preserved (reused unchanged by the fetch path).
+- [x] The page iterator yields raw NVD vulnerability envelopes as `(raw_entries, next_index, total)`; `_transform_cve` no longer runs inside the fetch path.
+- [x] A bronze landing step writes raw entries verbatim to compressed NDJSON, partitioned by feed (published/modified) and date.
+- [x] Landed raw payloads are byte-equivalent to what NVD returned (no transformation, cleaning, or field-dropping leaks into bronze).
+- [x] Bronze writes are atomic — an interrupted write never leaves a torn/half-written file.
+- [x] Pages are streamed to disk, not accumulated in memory for the whole window.
+- [x] Running a small window lands the expected raw NDJSON files on disk and is verifiable by inspection.
+- [x] `data/bronze/` is added to `.gitignore`.
+- [x] The existing per-request retry/backoff behavior is preserved (reused unchanged by the fetch path).
 
 ## Blocked by
 
