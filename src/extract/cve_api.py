@@ -161,7 +161,13 @@ def _clean_description(text: str) -> str:
 
 
 def _iter_pages(start_param, end_param, start, end, label, start_index=0):
-    """Yield ``(transformed_cves, next_index, total)`` for each page of an NVD window.
+    """Yield ``(raw_entries, next_index, total)`` for each page of an NVD window.
+
+    The fetch layer is deliberately transform-free: it yields the **raw** NVD
+    vulnerability envelopes verbatim (each a ``{"cve": {...}}`` dict exactly as NVD
+    returned it), so bronze can land them untouched and ``_transform_cve`` is a
+    separate, independently-testable stage downstream. Callers that want the legacy
+    internal schema apply ``_transform_cve`` themselves at their consumption point.
 
     The ``end`` bound is pinned by the caller and passed through unchanged across a
     resumed sequence, so NVD's ``startIndex`` paging stays stable (a moving
@@ -189,19 +195,19 @@ def _iter_pages(start_param, end_param, start, end, label, start_index=0):
         logger.debug(
             "%s page @%d: %d/%d", label, params["startIndex"], min(next_index, total), total
         )
-        yield [_transform_cve(entry) for entry in vulns if entry], next_index, total
+        yield [entry for entry in vulns if entry], next_index, total
         if next_index >= total:
             break
         params["startIndex"] = next_index
 
 
 def iter_published_pages(start, end, start_index=0):
-    """Resumable page iterator over CVEs published in ``[start, end]``."""
+    """Resumable page iterator over raw CVEs published in ``[start, end]``."""
     return _iter_pages("pubStartDate", "pubEndDate", start, end, "published", start_index)
 
 
 def iter_modified_pages(start, end, start_index=0):
-    """Resumable page iterator over CVEs last-modified in ``[start, end]``."""
+    """Resumable page iterator over raw CVEs last-modified in ``[start, end]``."""
     return _iter_pages("lastModStartDate", "lastModEndDate", start, end, "modified", start_index)
 
 
@@ -209,19 +215,24 @@ def fetch_published_cves(last_run, end=None):
     """Fetch all CVEs published between ``last_run`` and ``end`` (default: now).
 
     Convenience wrapper that fully drains :func:`iter_published_pages` into a list.
-    The resumable pipeline drives the page iterator directly; this stays for
-    callers/tests that want the whole window in one call.
+    Because the page iterator now yields raw envelopes, this applies
+    :func:`_transform_cve` itself so callers that want the legacy internal schema
+    (e.g. the CPE-dictionary backfill) keep their existing contract. The resumable
+    pipeline drives the page iterator directly; this stays for callers/tests that
+    want the whole window, transformed, in one call.
     """
     end = end or datetime.now(timezone.utc)
-    cves = [cve for page, _next, _total in iter_published_pages(last_run, end) for cve in page]
+    cves = [_transform_cve(entry)
+            for page, _next, _total in iter_published_pages(last_run, end) for entry in page]
     logger.info("fetched %d published CVEs", len(cves))
     return cves
 
 
 def fetch_modified_cves(last_run, end=None):
-    """Fetch all CVEs modified between ``last_run`` and ``end`` (default: now)."""
+    """Fetch all CVEs modified between ``last_run`` and ``end`` (default: now), transformed."""
     end = end or datetime.now(timezone.utc)
-    cves = [cve for page, _next, _total in iter_modified_pages(last_run, end) for cve in page]
+    cves = [_transform_cve(entry)
+            for page, _next, _total in iter_modified_pages(last_run, end) for entry in page]
     logger.info("fetched %d modified CVEs", len(cves))
     return cves
 

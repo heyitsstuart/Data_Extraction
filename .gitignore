@@ -23,6 +23,11 @@ data/processed/cve_store.json
 data/processed/cvss_store.json
 data/raw/nvdcve-2.0-modified.json
 
+# Bronze tier — immutable raw NVD landing (compressed NDJSON, 100s of MB once
+# bootstrapped). Append-only and rebuildable by re-running the sweep against NVD;
+# kept on disk, out of version control like the processed stores above.
+data/bronze/
+
 # Runtime logs
 logs/
 

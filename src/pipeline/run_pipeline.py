@@ -1,7 +1,7 @@
 import os
 import json
 from datetime import datetime, timezone, timedelta
-from ..extract.cve_api import iter_published_pages, iter_modified_pages
+from ..extract.cve_api import iter_published_pages, iter_modified_pages, _transform_cve
 from ..transform.merger import merge_cve_records
 from ..transform.cpe_extractor import extract_cpes
 from ..transform.cvss_extractor import extract_cvss
@@ -290,8 +290,10 @@ def _drain_feed(iter_pages, start, end, state, feed, store, dict_store):
     """
     idx_key, done_key = f"{feed}_index", f"{feed}_done"
     buffer, snapshot, pages = [], None, 0
-    for page_cves, next_index, total in iter_pages(start, end, state[idx_key]):
-        buffer.extend(page_cves)
+    for raw_entries, next_index, total in iter_pages(start, end, state[idx_key]):
+        # The fetch layer now yields raw NVD envelopes; the legacy store path wants
+        # the internal schema, so transform here at the consumption boundary.
+        buffer.extend(_transform_cve(entry) for entry in raw_entries if entry)
         pages += 1
         at_end = next_index >= total
         if pages >= PAGE_BATCH or at_end:
