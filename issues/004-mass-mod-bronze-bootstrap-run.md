@@ -37,6 +37,32 @@ Perishability** and **Why the mass-mod sweep works**.
 
 (Recommend `issues/003-runs-ledger.md` first for observability, but not blocking.)
 
+## Operational readiness (AFK glue — done)
+
+This issue is "an operational run... not new code", but it assumed a launcher that did
+not exist (`run_sweep` was a library function with no entrypoint, no logging setup, and
+no ledger injection). That glue now exists so the HITL run is actually runnable and
+observable:
+
+- `src/bronze/run_bronze_sweep.py` + `src/bronze/__main__.py` — `python -m src.bronze`.
+  Configures logging, constructs and injects a real `RunsLedger`, runs/resumes the
+  sweep, and turns a tripped breaker into a clean non-zero "re-run to resume" exit
+  (exit 2) instead of a stack trace.
+
+**How the human runs this issue:**
+
+1. Pick a `since` just before the mass-modification timestamp and record it here.
+2. Start (and resume — same command) the modified-feed bootstrap:
+   `python -m src.bronze --since <YYYY-MM-DD>`
+3. Monitor at any time: `python -m src.bronze --status` (cursor position + last ledger run).
+4. If it pauses (exit 2), just re-run the same `--since` command; the durable cursor
+   resumes where it stopped.
+5. AC #4 (ledger observability) and AC #5 (coverage recorded) are satisfied by the
+   final ledger row (`status`, `pages`, `rows_in/written`), queryable for slice 008.
+
+Remaining (HITL): choose/record the `since` date, run the sweep to completion, and
+spot-check a landed payload for raw CPE `criteria`. Left open until that run happens.
+
 ## User stories addressed
 
 - User story 4
