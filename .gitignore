@@ -15,6 +15,11 @@ wheels/
 data/warehouse.duckdb
 data/warehouse.duckdb.wal
 
+# Runs ledger — append-only DuckDB history of stage runs. Rebuildable operational
+# history, kept on disk and out of version control like the warehouse above.
+data/runs_ledger.duckdb
+data/runs_ledger.duckdb.wal
+
 # Large pipeline output stores (100s of MB each) — rebuildable by re-running the
 # pipeline against NVD. Committing them bloats the repo and makes VS Code freeze
 # (git diff + watcher + indexing on ~1GB of JSON). Kept on disk, out of version control.
@@ -27,6 +32,10 @@ data/raw/nvdcve-2.0-modified.json
 # bootstrapped). Append-only and rebuildable by re-running the sweep against NVD;
 # kept on disk, out of version control like the processed stores above.
 data/bronze/
+
+# Silver tier — typed, month-partitioned Parquet derived from bronze. Rebuildable
+# from bronze with zero API calls; kept on disk, out of version control.
+data/silver/
 
 # Runtime logs
 logs/

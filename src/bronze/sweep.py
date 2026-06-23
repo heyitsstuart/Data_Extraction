@@ -110,13 +110,15 @@ def _advance_chunk(state, chunk_days):
 
 
 def _sweep_one_chunk(state, *, iter_factory, bronze_root, cursor_path,
-                     page_batch, breaker_threshold, sleep, backoff_base):
+                     page_batch, breaker_threshold, sleep, backoff_base, handle=None):
     """Page one chunk to bronze, landing in batches with breaker protection.
 
     The cursor's ``page_index`` advances only after a batch of ``page_batch`` pages
     (or the chunk's final page) is durably landed. On a page-fetch failure the
     iterator is re-created from the last persisted ``page_index``; the partial batch
-    already landed is re-landed harmlessly on resume.
+    already landed is re-landed harmlessly on resume. When a ledger ``handle`` is
+    given, each landed page bumps its pages/rows counters so the run row reflects how
+    far the sweep got (including a run cut short by the breaker).
     """
     feed = state["feed"]
     chunk_start = datetime.fromisoformat(state["chunk_start"])
@@ -129,6 +131,11 @@ def _sweep_one_chunk(state, *, iter_factory, bronze_root, cursor_path,
                 chunk_start, chunk_end, state["page_index"]
             ):
                 land_raw_entries(raw_entries, feed, bronze_root)
+                if handle is not None:
+                    landed = sum(1 for e in raw_entries if e)
+                    handle.pages += 1
+                    handle.rows_in += len(raw_entries)
+                    handle.rows_written += landed
                 failures = 0  # a page fetched + landed: NVD is responsive again
                 pending += 1
                 at_end = next_index >= total
@@ -157,10 +164,37 @@ def _sweep_one_chunk(state, *, iter_factory, bronze_root, cursor_path,
             # loop: re-create the iterator from the last persisted page_index
 
 
+def _run_campaign(state, *, iter_factory, bronze_root, cursor_path, chunk_days,
+                  page_batch, breaker_threshold, sleep, backoff_base, handle, feed):
+    """Drive the chunked window to completion, chunk by chunk.
+
+    Factored out of :func:`run_sweep` so the same loop runs with or without a ledger
+    handle; the handle (when present) accumulates pages/rows across every chunk.
+    """
+    while state is not None:
+        logger.info("bronze sweep %s chunk %s..%s", feed, state["chunk_start"], state["chunk_end"])
+        _sweep_one_chunk(
+            state,
+            iter_factory=iter_factory,
+            bronze_root=bronze_root,
+            cursor_path=cursor_path,
+            page_batch=page_batch,
+            breaker_threshold=breaker_threshold,
+            sleep=sleep,
+            backoff_base=backoff_base,
+            handle=handle,
+        )
+        state = _advance_chunk(state, chunk_days)
+        if state is None:
+            _clear_cursor(cursor_path)
+        else:
+            _save_cursor(cursor_path, state)
+
+
 def run_sweep(feed, start, end=None, *, bronze_root=BRONZE_DIR, cursor_path=None,
               chunk_days=CHUNK_DAYS, page_batch=PAGE_BATCH,
               breaker_threshold=BREAKER_THRESHOLD, iter_factory=None,
-              sleep=time.sleep, backoff_base=1.0):
+              sleep=time.sleep, backoff_base=1.0, ledger=None):
     """Sweep one NVD feed's window into bronze, resumably and fault-tolerantly.
 
     Splits ``[start, end]`` into chunks of at most ``chunk_days`` (<=120) and lands
@@ -170,6 +204,11 @@ def run_sweep(feed, start, end=None, *, bronze_root=BRONZE_DIR, cursor_path=None
     keeping the pinned ``end`` bound rather than re-reading the clock. Raises
     :class:`CircuitOpen` if NVD is persistently down (progress preserved). Returns the
     final cursor state, or ``None`` once the whole window is swept.
+
+    When a ``ledger`` is supplied, the whole sweep is recorded as exactly one runs-ledger
+    row — ``success`` once the window is swept, or ``failed`` (with the outage message
+    and the pages landed so far) if the breaker trips — so freshness, coverage, and
+    resume context are queryable and the recorded window agrees with the durable cursor.
     """
     if feed not in _ITER_FACTORIES:
         raise ValueError(f"unknown feed {feed!r}; expected one of {sorted(_ITER_FACTORIES)}")
@@ -188,23 +227,22 @@ def run_sweep(feed, start, end=None, *, bronze_root=BRONZE_DIR, cursor_path=None
         logger.info("resuming bronze %s sweep at chunk %s..%s index %d",
                     feed, state["chunk_start"], state["chunk_end"], state["page_index"])
 
-    while state is not None:
-        logger.info("bronze sweep %s chunk %s..%s", feed, state["chunk_start"], state["chunk_end"])
-        _sweep_one_chunk(
-            state,
-            iter_factory=iter_factory,
-            bronze_root=bronze_root,
-            cursor_path=cursor_path,
-            page_batch=page_batch,
-            breaker_threshold=breaker_threshold,
-            sleep=sleep,
-            backoff_base=backoff_base,
-        )
-        state = _advance_chunk(state, chunk_days)
-        if state is None:
-            _clear_cursor(cursor_path)
-        else:
-            _save_cursor(cursor_path, state)
+    # The recorded window is the campaign's pinned bounds (from the cursor on resume),
+    # so the ledger row agrees with the durable cursor rather than a re-read clock.
+    window_start = datetime.fromisoformat(state["window_start"])
+    window_end = datetime.fromisoformat(state["window_end"])
+
+    kwargs = dict(
+        iter_factory=iter_factory, bronze_root=bronze_root, cursor_path=cursor_path,
+        chunk_days=chunk_days, page_batch=page_batch, breaker_threshold=breaker_threshold,
+        sleep=sleep, backoff_base=backoff_base, feed=feed,
+    )
+    if ledger is None:
+        _run_campaign(state, handle=None, **kwargs)
+    else:
+        with ledger.run(stage="bronze_sweep", feed=feed,
+                        window_start=window_start, window_end=window_end) as handle:
+            _run_campaign(state, handle=handle, **kwargs)
 
     logger.info("bronze sweep complete for feed=%s", feed)
     return None

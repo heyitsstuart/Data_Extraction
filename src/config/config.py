@@ -9,8 +9,19 @@ OUTPUT_DIR = os.path.join(
 BRONZE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "bronze"
 )
+# Silver tier: typed, deduplicated, month-partitioned Parquet derived from bronze.
+# Rebuildable from bronze with zero API calls; kept out of version control.
+SILVER_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "silver"
+)
 LAST_RUN_FILE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "last_run.txt"
+)
+# Runs ledger: append-only DuckDB table, one row per stage run (window, pages, rows
+# in/out, status, error, timing). The queryable replacement for state scattered across
+# loose files; rebuildable history, kept out of version control.
+LEDGER_DB = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "runs_ledger.duckdb"
 )
 LOG_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "logs"
