@@ -9,6 +9,11 @@ OUTPUT_DIR = os.path.join(
 BRONZE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "bronze"
 )
+# Silver tier: typed, deduplicated, month-partitioned Parquet derived from bronze.
+# Rebuildable from bronze with zero API calls; kept out of version control.
+SILVER_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "silver"
+)
 LAST_RUN_FILE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "last_run.txt"
 )

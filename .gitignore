@@ -33,6 +33,10 @@ data/raw/nvdcve-2.0-modified.json
 # kept on disk, out of version control like the processed stores above.
 data/bronze/
 
+# Silver tier — typed, month-partitioned Parquet derived from bronze. Rebuildable
+# from bronze with zero API calls; kept on disk, out of version control.
+data/silver/
+
 # Runtime logs
 logs/
 
