@@ -1,0 +1,202 @@
+-- Core star-schema build for the CVE data warehouse, reading the SILVER tier
+-- (issue 007). This is the near 1:1 `read_json_auto` -> `read_parquet` swap of
+-- src/load/schema.sql: the star shape (tables, columns, md5 keys) is identical, so the
+-- marts (src/load/marts.sql, which read the star, not the stores) build unchanged on
+-- top. {{SILVER_DIR}} is substituted by the loader with the forward-slash path to
+-- data/silver. The loader wraps every statement (star + marts) in a single transaction.
+--
+-- Two structural differences from the JSON build, both shape-preserving:
+--  * silver splits the per-CVE references[]/cwe[] arrays (embedded in cve_store.json)
+--    into their own flat datasets, so cve_reference_bridge / cve_cwe_bridge read those
+--    directly instead of unnest()-ing an array column;
+--  * silver carries no first_ingested column (it is store-ingestion bookkeeping, not
+--    derivable from bronze), so first_ingested_date_key is kept on cve_fact but NULL.
+--    Row counts and md5 keys are unaffected, so migration parity (issue 008) holds.
+
+-- date_dim: one row per calendar day, gap-free across the span of published /
+-- last_modified (the two date roles silver carries). Role-played by the date keys on
+-- cve_fact.
+CREATE OR REPLACE TABLE date_dim AS
+WITH bounds AS (
+    SELECT min(d) AS min_d, max(d) AS max_d
+    FROM (
+        SELECT CAST(published AS TIMESTAMP)::DATE AS d
+        FROM read_parquet('{{SILVER_DIR}}/cve/*/*.parquet')
+        UNION ALL
+        SELECT CAST(last_modified AS TIMESTAMP)::DATE
+        FROM read_parquet('{{SILVER_DIR}}/cve/*/*.parquet')
+        WHERE last_modified IS NOT NULL
+    )
+),
+days AS (
+    SELECT CAST(unnest(generate_series(min_d, max_d, INTERVAL 1 DAY)) AS DATE) AS full_date
+    FROM bounds
+)
+SELECT
+    CAST(strftime(full_date, '%Y%m%d') AS INTEGER) AS date_key,
+    full_date,
+    year(full_date)                                 AS year,
+    quarter(full_date)                              AS quarter,
+    month(full_date)                                AS month,
+    monthname(full_date)                            AS month_name,
+    day(full_date)                                  AS day,
+    dayofweek(full_date)                            AS day_of_week,
+    dayofweek(full_date) IN (0, 6)                  AS is_weekend
+FROM days;
+
+-- cpe_dim: deduped affected products, keyed by a deterministic md5 hash of the eight
+-- CPE identity fields (computed identically to the JSON build, so keys are parity-
+-- verifiable). cpe_title / is_deprecated are enriched from the silver CPE dictionary
+-- catalog, collapsed per cpe_key: deprecated only when EVERY mapped entry is deprecated
+-- (min over the flag), title from a preferred non-deprecated entry (arg_min). A product
+-- with no dictionary entry simply LEFT JOINs to NULL title/deprecation.
+CREATE OR REPLACE TABLE cpe_dim AS
+WITH dict AS (
+    SELECT
+        md5(concat_ws('|~|', part, vendor, product, version, "update",
+                      edition, target_software, target_hardware)) AS cpe_key,
+        arg_min(title, CAST(is_deprecated AS INTEGER))      AS cpe_title,
+        (min(CAST(is_deprecated AS INTEGER)) = 1)           AS is_deprecated
+    FROM read_parquet('{{SILVER_DIR}}/cpe_dictionary/data.parquet')
+    GROUP BY cpe_key
+)
+SELECT
+    p.cpe_key, p.part, p.vendor, p.product, p.version, p."update",
+    p.edition, p.target_software, p.target_hardware,
+    d.cpe_title,
+    d.is_deprecated
+FROM (
+    SELECT DISTINCT
+        md5(concat_ws('|~|', part, vendor, product, version, "update",
+                      edition, target_software, target_hardware)) AS cpe_key,
+        part, vendor, product, version, "update",
+        edition, target_software, target_hardware
+    FROM read_parquet('{{SILVER_DIR}}/cpe_match/*/*.parquet')
+) p
+LEFT JOIN dict d USING (cpe_key);
+
+-- cve_cpe_bridge: many-to-many CVE<->product link carrying the affected-version window
+-- and is_vulnerable. The windows live HERE, not on cpe_dim. silver typed these columns
+-- as VARCHAR / BOOLEAN already, so no TRY_CAST is needed; is_vulnerable still defaults
+-- TRUE if absent.
+CREATE OR REPLACE TABLE cve_cpe_bridge AS
+SELECT DISTINCT
+    cve_id,
+    md5(concat_ws('|~|', part, vendor, product, version, "update",
+                  edition, target_software, target_hardware)) AS cpe_key,
+    version_start_including,
+    version_start_excluding,
+    version_end_including,
+    version_end_excluding,
+    COALESCE(is_vulnerable, TRUE) AS is_vulnerable
+FROM read_parquet('{{SILVER_DIR}}/cpe_match/*/*.parquet');
+
+-- cve_cwe_bridge: silver carries cwe as its own flat dataset (already exploded to one
+-- row per {cve_id, cwe_id, cwe_type}), so this is a direct read — no unnest. cwe_type
+-- (Primary/Secondary) lives on the bridge; cwe_dim stays identity-only.
+CREATE OR REPLACE TABLE cve_cwe_bridge AS
+SELECT DISTINCT cve_id, cwe_id, cwe_type
+FROM read_parquet('{{SILVER_DIR}}/cwe/*/*.parquet')
+WHERE cwe_id IS NOT NULL;
+
+-- cwe_dim: distinct CWE identifiers, natural-keyed by the CWE id string.
+CREATE OR REPLACE TABLE cwe_dim AS SELECT DISTINCT cwe_id FROM cve_cwe_bridge;
+
+-- cvss_dim: distinct CVSS profiles, hash-keyed on version + vector (recomputed
+-- identically to the JSON build). Source type/identifier live on the bridge.
+CREATE OR REPLACE TABLE cvss_dim AS
+SELECT DISTINCT
+    md5(concat_ws('|~|', cvss_version, vector_string)) AS cvss_key,
+    cvss_version, vector_string, attack_vector, attack_complexity,
+    privileges_required, user_interaction, scope,
+    confidentiality_impact, integrity_impact, availability_impact,
+    base_severity, base_score, exploitability_score, impact_score
+FROM read_parquet('{{SILVER_DIR}}/cvss/*/*.parquet');
+
+-- cve_cvss_bridge: links each CVE to all its CVSS records (every version x scorer),
+-- carrying source_type + source_identifier. cvss_key recomputed identically to cvss_dim.
+CREATE OR REPLACE TABLE cve_cvss_bridge AS
+SELECT DISTINCT
+    cve_id,
+    md5(concat_ws('|~|', cvss_version, vector_string)) AS cvss_key,
+    source_type,
+    source_identifier
+FROM read_parquet('{{SILVER_DIR}}/cvss/*/*.parquet');
+
+-- cve_reference_bridge: silver carries references as their own flat dataset (one row
+-- per {cve_id, url, source, tags}), so this is a direct read — no unnest. tags is
+-- already a DuckDB LIST (VARCHAR[]) in silver Parquet.
+CREATE OR REPLACE TABLE cve_reference_bridge AS
+SELECT DISTINCT cve_id, url, source, tags
+FROM read_parquet('{{SILVER_DIR}}/reference/*/*.parquet')
+WHERE url IS NOT NULL;
+
+-- headline_cvss: the single Primary / newest-version CVSS record per CVE, folded onto
+-- cve_fact. Mirrors select_headline_cvss(): Primary scorer only, preferring
+-- v4.0 -> v3.1 -> v3.0 -> v2.0; NULL when a CVE has no Primary record.
+CREATE OR REPLACE TABLE headline_cvss AS
+SELECT cve_id, base_score, base_severity, attack_vector, attack_complexity,
+       privileges_required, user_interaction
+FROM (
+    SELECT *, row_number() OVER (
+        PARTITION BY cve_id
+        ORDER BY CASE cvss_version
+            WHEN '4.0' THEN 4 WHEN '3.1' THEN 3 WHEN '3.0' THEN 2 WHEN '2.0' THEN 1
+            ELSE 0 END DESC
+    ) AS rn
+    FROM read_parquet('{{SILVER_DIR}}/cvss/*/*.parquet')
+    WHERE source_type = 'Primary'
+) WHERE rn = 1;
+
+-- cve_fact: one row per CVE (from the silver cve dataset, the authoritative entity
+-- list), even with no CPE and no CVSS. Headline CVSS measures are folded in; missing
+-- stays NULL. product_count / cwe_count / reference_count are additive breadth measures.
+-- published_date_key / last_modified_date_key role-play into date_dim;
+-- first_ingested_date_key is kept for shape parity but NULL (silver carries no
+-- first_ingested). vuln_status / source_identifier are degenerate; is_rejected derives
+-- from status.
+CREATE OR REPLACE TABLE cve_fact AS
+SELECT
+    c.cve_id,
+    CAST(strftime(CAST(c.published AS TIMESTAMP), '%Y%m%d') AS INTEGER) AS published_date_key,
+    CASE
+        WHEN c.last_modified IS NOT NULL
+        THEN CAST(strftime(CAST(c.last_modified AS TIMESTAMP), '%Y%m%d') AS INTEGER)
+    END                                                                 AS last_modified_date_key,
+    CAST(NULL AS INTEGER)                                               AS first_ingested_date_key,
+    c.vuln_status                                                      AS vuln_status,
+    c.source_identifier                                                AS source_identifier,
+    COALESCE(c.vuln_status = 'Rejected', FALSE)                        AS is_rejected,
+    c.description                                                      AS description,
+    h.base_score,
+    h.base_severity,
+    h.attack_vector,
+    h.attack_complexity,
+    h.privileges_required,
+    h.user_interaction,
+    COALESCE(p.product_count, 0)                                        AS product_count,
+    COALESCE(w.cwe_count, 0)                                            AS cwe_count,
+    COALESCE(r.reference_count, 0)                                      AS reference_count,
+    COALESCE(r.has_patch_ref, FALSE)                                    AS has_patch_ref,
+    COALESCE(r.has_exploit_ref, FALSE)                                  AS has_exploit_ref,
+    COALESCE(r.has_vendor_advisory, FALSE)                              AS has_vendor_advisory
+FROM read_parquet('{{SILVER_DIR}}/cve/*/*.parquet') c
+LEFT JOIN headline_cvss h USING (cve_id)
+LEFT JOIN (
+    SELECT cve_id, count(*) AS product_count FROM cve_cpe_bridge GROUP BY cve_id
+) p USING (cve_id)
+LEFT JOIN (
+    SELECT cve_id, count(*) AS cwe_count FROM cve_cwe_bridge GROUP BY cve_id
+) w USING (cve_id)
+LEFT JOIN (
+    SELECT
+        cve_id,
+        count(*)                                       AS reference_count,
+        bool_or(list_contains(tags, 'Patch'))          AS has_patch_ref,
+        bool_or(list_contains(tags, 'Exploit'))        AS has_exploit_ref,
+        bool_or(list_contains(tags, 'Vendor Advisory')) AS has_vendor_advisory
+    FROM cve_reference_bridge GROUP BY cve_id
+) r USING (cve_id);
+
+-- headline_cvss is an internal build scaffold, not part of the published star.
+DROP TABLE headline_cvss;

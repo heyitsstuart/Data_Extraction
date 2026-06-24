@@ -14,6 +14,10 @@ wheels/
 # Generated DuckDB warehouse — rebuildable from data/processed via `python -m src.load`
 data/warehouse.duckdb
 data/warehouse.duckdb.wal
+# Scratch warehouse — gold rebuilt from silver via `python -m src.load --silver`
+# (issue 007), rebuildable and not authoritative until the migration cutover.
+data/warehouse_scratch.duckdb
+data/warehouse_scratch.duckdb.wal
 
 # Runs ledger — append-only DuckDB history of stage runs. Rebuildable operational
 # history, kept on disk and out of version control like the warehouse above.
