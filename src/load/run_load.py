@@ -2,15 +2,19 @@ import os
 
 import duckdb
 
-from ..config.config import OUTPUT_DIR
+from ..config.config import OUTPUT_DIR, SILVER_DIR
 from ..logging_config import get_logger
 
 logger = get_logger(__name__)
 
 _SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
+_SILVER_SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema_silver.sql")
 _MARTS_PATH = os.path.join(os.path.dirname(__file__), "marts.sql")
 DATA_DIR = os.path.dirname(OUTPUT_DIR)
 DEFAULT_DB_PATH = os.path.join(DATA_DIR, "warehouse.duckdb")
+# Gold built from silver targets a SCRATCH warehouse (issue 007) so the live warehouse
+# stays authoritative until migration validation (issue 008) promotes the new tier.
+DEFAULT_SCRATCH_DB_PATH = os.path.join(DATA_DIR, "warehouse_scratch.duckdb")
 
 # Core star tables built by schema.sql, in no particular order — used for the
 # row-count summary and the test suite. Suffix naming: *_fact / *_dim / *_bridge.
@@ -55,9 +59,27 @@ def _split_statements(sql):
     return [stmt.strip() for stmt in no_comments.split(";") if stmt.strip()]
 
 
+def _render_silver(path, silver_dir):
+    """Read a SQL file and substitute the silver directory (forward slashes for DuckDB)."""
+    with open(path, encoding="utf-8") as f:
+        sql = f.read()
+    return sql.replace("{{SILVER_DIR}}", silver_dir.replace("\\", "/"))
+
+
 def build_star(con, store_dir=OUTPUT_DIR):
     """Build the core star schema (source-of-truth layer) from the JSON stores."""
     for stmt in _split_statements(_render(_SCHEMA_PATH, store_dir)):
+        con.execute(stmt)
+
+
+def build_star_from_silver(con, silver_dir=SILVER_DIR):
+    """Build the core star schema by reading the silver Parquet tier (issue 007).
+
+    Produces the identical star shape and md5 keys as :func:`build_star`; only the
+    source reads differ (``read_parquet`` of silver instead of ``read_json_auto`` of the
+    JSON stores).
+    """
+    for stmt in _split_statements(_render_silver(_SILVER_SCHEMA_PATH, silver_dir)):
         con.execute(stmt)
 
 
@@ -89,6 +111,25 @@ def load_warehouse(con, store_dir=OUTPUT_DIR):
     return {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in TABLES}
 
 
+def load_warehouse_from_silver(con, silver_dir=SILVER_DIR):
+    """Rebuild the full two-layer warehouse in ``con`` from the silver Parquet tier.
+
+    Identical contract to :func:`load_warehouse` — single transaction (rollback on any
+    failure), full idempotent rebuild, no API calls — but the star reads silver Parquet.
+    The marts are unchanged: they project off the star, not the source. Returns a dict of
+    table name -> row count.
+    """
+    con.execute("BEGIN TRANSACTION")
+    try:
+        build_star_from_silver(con, silver_dir)
+        build_marts(con, silver_dir)
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    con.execute("COMMIT")
+    return {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in TABLES}
+
+
 def run(store_dir=OUTPUT_DIR, db_path=DEFAULT_DB_PATH):
     """Connect to the on-disk warehouse and rebuild it. Returns table row counts."""
     logger.info("rebuilding warehouse at %s from %s", db_path, store_dir)
@@ -97,6 +138,25 @@ def run(store_dir=OUTPUT_DIR, db_path=DEFAULT_DB_PATH):
     try:
         counts = load_warehouse(con, store_dir)
         logger.info("warehouse rebuilt: %s", ", ".join(f"{t}={n}" for t, n in counts.items()))
+        return counts
+    finally:
+        con.close()
+
+
+def run_from_silver(silver_dir=SILVER_DIR, db_path=DEFAULT_SCRATCH_DB_PATH):
+    """Rebuild the warehouse from silver into a SCRATCH database (issue 007).
+
+    Targets ``DEFAULT_SCRATCH_DB_PATH`` by default, leaving the live warehouse
+    (``DEFAULT_DB_PATH``) authoritative until migration validation (issue 008) promotes
+    the new tier. Returns table row counts.
+    """
+    logger.info("rebuilding SCRATCH warehouse at %s from silver %s", db_path, silver_dir)
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    con = duckdb.connect(db_path)
+    try:
+        counts = load_warehouse_from_silver(con, silver_dir)
+        logger.info("scratch warehouse rebuilt: %s",
+                    ", ".join(f"{t}={n}" for t, n in counts.items()))
         return counts
     finally:
         con.close()

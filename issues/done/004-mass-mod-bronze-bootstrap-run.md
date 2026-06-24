@@ -60,8 +60,33 @@ observable:
 5. AC #4 (ledger observability) and AC #5 (coverage recorded) are satisfied by the
    final ledger row (`status`, `pages`, `rows_in/written`), queryable for slice 008.
 
-Remaining (HITL): choose/record the `since` date, run the sweep to completion, and
-spot-check a landed payload for raw CPE `criteria`. Left open until that run happens.
+## Operational run — completed (HITL)
+
+The bootstrap modified-feed sweep was run to completion. Evidence on disk:
+
+- **`since` chosen and recorded (AC #1):** `--since 2026-06-10` (just before the
+  mass-modification window). Durably recorded in the sweep cursor and the ledger
+  `window_start` (`data/bronze/sweep_modified.cursor.json`, `runs` table).
+- **Ran to completion, resuming through an interruption (AC #2):** the runs ledger
+  shows a `failed` bronze_sweep run (circuit breaker tripped — "NVD persistently
+  unavailable: 5 consecutive modified page failures at index 150000", 79 pages /
+  158,000 rows), then — after re-running the same `--since` command — a `success`
+  run covering the same window. The cursor's `chunk_end == window_end`, so the
+  window is fully swept (no pending work).
+- **Raw CPE `criteria` landed (AC #3):** spot-checked a landed payload
+  (`date=2026-06-16`): `CVE-2012-10013` carries
+  `cpe:2.3:a:kau-boys:backend_localization:*:*:*:*:*:wordpress:*:*`. Envelope shape
+  is `{"cve": {...}}` — exactly what `silver.transform`/`silver.legacy_union` consume.
+- **Observable via the ledger (AC #4):** final `success` row — `stage=bronze_sweep`,
+  `feed=modified`, `pages=111`, `rows_in=221987`, `rows_written=221987`,
+  window `2026-06-10 .. 2026-06-23`.
+- **Coverage recorded for slice 008 (AC #5):** the success ledger row records
+  **221,987** CVEs landed to bronze (427 part files across 12 day-partitions). This
+  is the near-complete catalog; the remainder (legacy `cve_store` holds 342,061
+  CVEs) is filled by issue 006's legacy→silver union — consistent with the
+  "large but rarely literally 100%" premise.
+
+All acceptance criteria met → moved to `issues/done/`.
 
 ## User stories addressed
 
