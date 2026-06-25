@@ -70,6 +70,29 @@ def test_criteria_and_tags_round_trip_through_parquet(tmp_path):
     assert list(ref["tags"]) == ["Patch", "Vendor Advisory"]  # LIST round-trips
 
 
+def test_duplicate_cve_in_one_batch_collapses_to_one_row(tmp_path):
+    # Bronze re-lands overlapping pages, so a rebuild can see the same CVE several times
+    # in one batch. The writer must collapse it to one cve row (else cve_fact inflates)
+    # and drop the exact-duplicate child rows.
+    env = _envelope("CVE-2024-0001")
+    _write(tmp_path, env, env, env)  # same envelope three times in one batch
+    cve_rows = _read(str(tmp_path), "cve", "2024-03")
+    assert len(cve_rows) == 1
+    assert len(_read(str(tmp_path), "cpe_match", "2024-03")) == 1  # not 3
+    assert len(_read(str(tmp_path), "cwe", "2024-03")) == 1
+
+
+def test_duplicate_cve_keeps_newest_last_modified(tmp_path):
+    older = _envelope("CVE-2024-0001", last_modified="2024-04-01T00:00:00.000",
+                      vuln_status="Analyzed")
+    newer = _envelope("CVE-2024-0001", last_modified="2024-06-01T00:00:00.000",
+                      vuln_status="Modified")
+    _write(tmp_path, older, newer)  # both in the same batch
+    cve_rows = _read(str(tmp_path), "cve", "2024-03")
+    assert len(cve_rows) == 1
+    assert cve_rows[0]["vuln_status"] == "Modified"  # newest won
+
+
 def test_update_rewrites_only_the_affected_partition(tmp_path):
     # CVE A in 2024-03, CVE B in 2024-05.
     _write(tmp_path, _envelope("CVE-A", published="2024-03-01T00:00:00.000"))
