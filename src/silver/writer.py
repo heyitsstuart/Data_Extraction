@@ -91,21 +91,41 @@ def _read_partition(con, path):
 
 
 def _write_partition(con, table, path, rows):
-    """Write ``rows`` to ``path`` as Parquet atomically (typed temp table + COPY + rename)."""
+    """Write ``rows`` to ``path`` as Parquet atomically.
+
+    Rows are bulk-loaded through DuckDB's native JSON reader rather than a row-by-row
+    ``executemany``: the rows are written to a temp NDJSON file and read back with the
+    explicit per-column types, then ``COPY``-ed to Parquet. On large partitions this is
+    orders of magnitude faster than parameter-bound inserts (the same C++ reader the gold
+    build uses on the JSON stores). The Parquet is written to a temp sibling and
+    ``os.replace``-d into place so a reader sees either the old file or the whole new one.
+    """
     schema = _TABLE_SCHEMA[table]
     cols = [c for c, _ in schema]
-    coldefs = ", ".join(f'"{c}" {t}' for c, t in schema)
-    con.execute(f"CREATE OR REPLACE TEMP TABLE _stage ({coldefs})")
-    if rows:
-        placeholders = ", ".join("?" * len(cols))
-        con.executemany(
-            f"INSERT INTO _stage VALUES ({placeholders})",
-            [[row.get(c) for c in cols] for row in rows],
-        )
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = os.path.join(os.path.dirname(path), f".tmp-{uuid.uuid4().hex}.parquet")
-    con.execute(f"COPY _stage TO '{tmp.replace(chr(92), '/')}' (FORMAT PARQUET)")
-    os.replace(tmp, path)
+    tmp_parquet = os.path.join(os.path.dirname(path), f".tmp-{uuid.uuid4().hex}.parquet")
+
+    if rows:
+        columns = "{" + ", ".join(f"'{c}': '{t}'" for c, t in schema) + "}"
+        tmp_ndjson = os.path.join(os.path.dirname(path), f".tmp-{uuid.uuid4().hex}.ndjson")
+        with open(tmp_ndjson, "w", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps({c: row.get(c) for c in cols}, ensure_ascii=False))
+                f.write("\n")
+        try:
+            con.execute(
+                f"COPY (SELECT * FROM read_json('{tmp_ndjson.replace(chr(92), '/')}', "
+                f"columns={columns})) TO '{tmp_parquet.replace(chr(92), '/')}' (FORMAT PARQUET)"
+            )
+        finally:
+            os.remove(tmp_ndjson)
+    else:
+        # Empty partition: write a typed, zero-row Parquet so the schema is still defined.
+        coldefs = ", ".join(f'"{c}" {t}' for c, t in schema)
+        con.execute(f"CREATE OR REPLACE TEMP TABLE _stage ({coldefs})")
+        con.execute(f"COPY _stage TO '{tmp_parquet.replace(chr(92), '/')}' (FORMAT PARQUET)")
+
+    os.replace(tmp_parquet, path)
 
 
 def _winning_cve_ids(incoming_cve_rows, existing_cve_rows):
@@ -119,14 +139,55 @@ def _winning_cve_ids(incoming_cve_rows, existing_cve_rows):
     return winners
 
 
+def _newest_cve_per_id(rows):
+    """Collapse incoming cve rows to one per cve_id (newest ``last_modified`` wins).
+
+    The incoming batch itself can carry the same cve_id more than once — bronze is
+    append-only and a breaker-interrupted sweep re-lands overlapping pages, so a rebuild
+    sees a CVE in several part files. Without this, those duplicate cve rows would all
+    survive and inflate ``cve_fact`` (which is one row per cve row). Ties keep the first
+    seen, mirroring the replace-if-newer rule.
+    """
+    best = {}
+    for r in rows:
+        cid = r["cve_id"]
+        cur = best.get(cid)
+        if cur is None or _compare_timestamps(r["last_modified"], cur["last_modified"]) > 0:
+            best[cid] = r
+    return list(best.values())
+
+
+def _dedupe_rows(rows, cols):
+    """Drop exact-duplicate rows (re-landed identical pages), preserving first-seen order."""
+    seen = set()
+    out = []
+    for r in rows:
+        key = tuple(tuple(v) if isinstance(v, list) else v for v in (r.get(c) for c in cols))
+        if key not in seen:
+            seen.add(key)
+            out.append(r)
+    return out
+
+
 def write_silver(records, silver_root=SILVER_DIR):
     """Upsert a batch of silver records into month-partitioned Parquet.
 
     Rewrites only the month partitions the batch touches; within each, applies
-    replace-if-newer by cve_id across all five tables. Returns a dict of
-    ``{(table, month): row_count}`` for the partitions written.
+    replace-if-newer by cve_id across all five tables. Duplicate cve_ids within the
+    incoming batch are collapsed (newest wins) and exact-duplicate child rows dropped, so
+    a rebuild over re-landed bronze parts still yields one row per cve_id. Returns a dict
+    of ``{(table, month): row_count}`` for the partitions written.
     """
-    months = {row["month"] for table in SILVER_TABLES for row in getattr(records, table)}
+    # Bucket every table's rows by month in a single pass. Doing this once is O(rows);
+    # the previous per-month list comprehension was O(months x rows), which is fine for a
+    # small incremental batch but goes quadratic on a bulk rebuild that spans hundreds of
+    # published-month partitions.
+    by_month = {table: {} for table in SILVER_TABLES}
+    for table in SILVER_TABLES:
+        bucket = by_month[table]
+        for row in getattr(records, table):
+            bucket.setdefault(row["month"], []).append(row)
+    months = {month for table in SILVER_TABLES for month in by_month[table]}
     if not months:
         return {}
 
@@ -134,12 +195,14 @@ def write_silver(records, silver_root=SILVER_DIR):
     written = {}
     try:
         for month in months:
-            incoming_cve = [r for r in records.cve if r["month"] == month]
+            incoming_cve = _newest_cve_per_id(by_month["cve"].get(month, []))
             existing_cve = _read_partition(con, partition_path(silver_root, "cve", month))
             winners = _winning_cve_ids(incoming_cve, existing_cve)
 
             for table in SILVER_TABLES:
-                incoming = [r for r in getattr(records, table) if r["month"] == month]
+                incoming = (incoming_cve if table == "cve"
+                            else _dedupe_rows(by_month[table].get(month, []),
+                                              [c for c, _ in _TABLE_SCHEMA[table]]))
                 path = partition_path(silver_root, table, month)
                 existing = (existing_cve if table == "cve"
                             else _read_partition(con, path))
