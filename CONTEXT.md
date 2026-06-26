@@ -12,11 +12,32 @@ The JSON stores live in `data/processed/`; the generated (git-ignored) warehouse
 
 ## How to Run
 
+### Steady state (the default operating mode — issue 009)
+
+Post-migration the normal incremental run is the **medallion flow**, end to end:
+
+```
+python -m src.pipeline
+```
+
+One cycle sweeps each feed's `[last_run, now]` window into **bronze**, derives **silver**
+from just the bronze partitions that window touched (bounded per-partition writes), and
+rebuilds **gold** (the DuckDB star + marts) from silver into the live warehouse — in
+sequence. Every stage records one row to the runs ledger, and `last_run.txt` advances only
+after gold is rebuilt, so an interruption (e.g. NVD persistently down — exit code 2)
+resumes the same window rather than skipping data. This supersedes the legacy JSON-store
+path below, which is retired (the stores were archived on the strangler cutover, issue 008).
+
+The CPE dictionary title harvest is deliberately **not** on this critical path — it is a
+separate, rate-limited, resumable job driven off silver (see below).
+
+### Legacy JSON-store path (retired)
+
 ```
 python -m src.pipeline.run_pipeline
 ```
 
-This fetches all CVEs published or modified since the timestamp in `data/last_run.txt`, merges them with the existing stores, and updates all output files.
+The pre-migration flow: fetch all CVEs published or modified since the timestamp in `data/last_run.txt`, merge them with the existing JSON stores, and update all output files. No longer the default operating mode; kept for reference and the test suite. The store modules it drives still exist, but the production stores it reads/writes were archived in issue 008.
 
 The fetch is **resumable and chunked** so a large or flaky window cannot lose progress (the NVD `modified` feed can be hundreds of thousands of records and the service throws frequent transient 503s / read-timeouts):
 
@@ -27,21 +48,32 @@ The fetch is **resumable and chunked** so a large or flaky window cannot lose pr
 - Request resilience: `_request_with_retry` retries transient 503/5xx/429 and network errors up to `NVD_MAX_ATTEMPTS` (default 8) with capped exponential backoff (`NVD_BACKOFF_CAP`, default 60s) and a `NVD_TIMEOUT`-second (default 90) read timeout.
 - The CPE-title harvest is **off the ingest critical path by default** (`PIPELINE_HARVEST_TITLES=0`). It is best-effort enrichment, not core data, and running it inline gated the cursor/`last_run` advance behind thousands of slow, rate-limited per-name lookups — crippling whenever NVD mass-modifies its whole catalog (a tiny date window then returns ~all CVEs). With it off, a run does only fetch→transform→validate→store and advances promptly; titles are filled by the standalone `backfill_cpe_dictionary` job (below). Set `PIPELINE_HARVEST_TITLES=1` to restore the inline per-batch harvest.
 
-To (re)build the DuckDB warehouse from the current JSON stores:
+To (re)build the DuckDB warehouse:
 
 ```
-python -m src.load
+python -m src.load            # default: live warehouse from the silver Parquet tier
+python -m src.load --scratch  # silver -> non-authoritative scratch warehouse
+python -m src.load --legacy   # the retired JSON-store build (stores archived in 008)
 ```
 
-This is a full rebuild — it truncates and re-derives every table from `data/processed/*.json` inside a single transaction, then prints a row-count summary. Safe to run anytime; it never touches the NVD API.
+This is a full rebuild — it re-derives every table inside a single transaction, then prints a row-count summary. Safe to run anytime; it never touches the NVD API. The default now reads silver (the legacy JSON-store path is `--legacy`, retired). The same silver gold rebuild runs as the final stage of `python -m src.pipeline`.
 
-To populate CPE dictionary titles (the standard path, since the inline harvest is off by default — also used to backfill after a harvest was cut short):
+To populate CPE dictionary titles (driven off silver, no CVE re-fetch — issue 009):
 
 ```
-python -m src.pipeline.backfill_cpe_dictionary [--since 2026-05-25]
+python -m src.silver.harvest_dictionary [--limit N] [--batch-size N]
 ```
 
-This (re)populates `data/processed/cpe_dictionary_store.json` **without** touching the CVE/CPE/CVSS stores or `data/last_run.txt`. It re-fetches the CVE window to recover the exact raw CPE criteria, then harvests only names not already in the dictionary — so it's safe to re-run and resumes where it left off. The harvest is rate-limited by the NVD CPE API (~50 req/30s with a key), so a full backfill takes on the order of an hour. Run it on its own schedule (e.g. off-peak), decoupled from extraction. If NVD is down, the harvest's failure-rate circuit breaker (`NVD_HARVEST_FAILURE_WINDOW` / `NVD_HARVEST_FAILURE_RATIO`) aborts within ~seconds rather than grinding through doomed lookups; it raises `HarvestAborted`, the backfill **persists everything harvested up to that point (including the in-flight chunk's successes) and exits gracefully** (no traceback, non-fatal), and a later run resumes the remainder.
+This harvests titles/deprecation for the distinct CPE `criteria` referenced in the silver `cpe_match` dataset and merges them into the silver dictionary Parquet (`data/silver/cpe_dictionary/data.parquet`). Bronze/silver preserve the raw `criteria`, so **no CVE re-fetch is needed** (unlike the retired `backfill_cpe_dictionary`, which re-fetched the CVE window to recover criteria).
+
+Resilience (issue 009 hardening):
+- **Run once, auto-chunked.** With no `--limit` a single run works through *all* remaining names in `--batch-size` chunks (default 200), persisting the dictionary Parquet after each chunk — so it's safe to interrupt and re-run (it skips names already in the dictionary and resumes). `--limit` optionally caps a run.
+- **~8 retries per lookup.** Each name's CPE-API request is retried up to `NVD_MAX_ATTEMPTS` (default 8) with capped exponential backoff + `Retry-After`, so a *misfiring* server is ridden through, not given up on.
+- **Run-spanning circuit breaker.** One `HarvestBreaker` is threaded through every chunk of a run, so when NVD is genuinely *down* the failure rate over its sliding window (`NVD_HARVEST_FAILURE_WINDOW` / `NVD_HARVEST_FAILURE_RATIO`) trips and the run stops instead of grinding through the remaining chunks for nothing. (Because the breaker spans the whole run, even a tiny `--batch-size` can't defeat it.) On a trip it raises `HarvestAborted`: everything harvested so far is persisted, a `dictionary_harvest` ledger row is recorded `failed` with resume context, and the CLI exits 2 (resumable, no traceback).
+
+The harvest is rate-limited by the NVD CPE API (~50 req/30s with a key), so completing the whole dictionary is **ongoing operational work** run on its own schedule, not a one-shot.
+
+> The legacy `python -m src.pipeline.backfill_cpe_dictionary` (re-fetched CVEs to recover criteria, wrote `cpe_dictionary_store.json`) is superseded by the silver-driven harvest above and retained only for the archived JSON stores.
 
 ### Logging
 
@@ -111,7 +143,7 @@ data/warehouse.duckdb
 | Module | Responsibility |
 |--------|---------------|
 | `src/extract/cve_api.py` | Fetches published and modified CVEs from NVD API v2 with pagination and retry/backoff; extracts `descriptions`, `references`, `cwe`, `configurations`, `metrics`, and the NVD `vuln_status` / `source_identifier` from each raw entry via `_transform_cve()`. `iter_published_pages` / `iter_modified_pages` are **resumable page generators** (accept a `start_index`, yield `(transformed_cves, next_index, total)`); `fetch_published_cves` / `fetch_modified_cves` are whole-window convenience wrappers over them. `_request_with_retry` retries transient 503/5xx/429 + network errors with capped exponential backoff. `_clean_description()` folds whitespace artifacts and Unicode punctuation (smart quotes, en/em dashes, non-breaking hyphen, ellipsis) to ASCII |
-| `src/extract/cpe_dictionary.py` | NVD CPE dictionary client. `harvest_cpe_names(names)` looks up titles + deprecation from the CPE API (`/cpes/2.0`) for a list of CPE names (referenced-only), reusing `_request_with_retry` and the shared `NVD_API_KEY`; runs on a `NVD_HARVEST_WORKERS`-wide thread pool. A single failed name is skipped, but a **sliding-window failure-rate circuit breaker** (`NVD_HARVEST_FAILURE_WINDOW` / `NVD_HARVEST_FAILURE_RATIO`) aborts fast when NVD is down (vs. flaky) — replacing the old consecutive-failure count that a stray success could reset. On abort it raises `HarvestAborted`, which carries the partial `name → {title, deprecated}` map gathered before the trip so the caller can still persist it (no wasted successes). Pure HTTP + parsing; returns `name → {title, deprecated}` on normal completion |
+| `src/extract/cpe_dictionary.py` | NVD CPE dictionary client. `harvest_cpe_names(names, *, breaker=None)` looks up titles + deprecation from the CPE API (`/cpes/2.0`) for a list of CPE names (referenced-only), reusing `_request_with_retry` (up to `NVD_MAX_ATTEMPTS`, default 8) and the shared `NVD_API_KEY`; runs on a `NVD_HARVEST_WORKERS`-wide thread pool. A single failed name is skipped, but a **sliding-window failure-rate circuit breaker** (`HarvestBreaker`; `NVD_HARVEST_FAILURE_WINDOW` / `NVD_HARVEST_FAILURE_RATIO`) aborts fast when NVD is down (vs. flaky). Passing a shared `HarvestBreaker` makes the breaker **span successive batches** so a chunked multi-batch run stops on a persistent outage regardless of batch size (issue 009); omitting it uses a fresh per-call breaker. On abort it raises `HarvestAborted`, which carries the partial `name → {title, deprecated}` map gathered before the trip so the caller can still persist it (no wasted successes). Pure HTTP + parsing; returns `name → {title, deprecated}` on normal completion |
 | `src/transform/merger.py` | Deduplicates CVEs from both feeds; keeps the record with the newer timestamp |
 | `src/transform/cpe_extractor.py` | `extract_cpes()` walks `configurations → nodes → cpeMatch` and returns one record per vulnerable match: the `criteria` string, the four version-window bounds, and the `vulnerable` flag |
 | `src/transform/normalizer.py` | Parses CPE 2.3 strings into structured dicts; applies normalization rules |
@@ -124,8 +156,10 @@ data/warehouse.duckdb
 | `src/load/run_load.py` | `load_warehouse(con, store_dir)` runs `build_star` (schema.sql) then `build_marts` (marts.sql) in a single transaction and returns table row counts; `run()` connects to the on-disk warehouse. `STAR_TABLES` / `MART_VIEWS` / `TABLES` name the built objects. `__main__.py` is the `python -m src.load` CLI |
 | `src/load/schema.sql` | Declarative core star build: `cve_fact`, `date_dim`, `cpe_dim`, `cwe_dim`, `cvss_dim`, and the four bridges via DuckDB `read_json_auto`. `cpe_dim` LEFT JOINs the persisted CPE dictionary (`read_json` with explicit `columns` + `format='array'`, so an empty `[]` store still types) to add `cpe_title` / `is_deprecated`. Sparse enrichment columns (`vuln_status`/`source_identifier`/`first_ingested`, reference `source`/`tags`, `cwe_type`) are `TRY_CAST`/`CAST` to VARCHAR / VARCHAR[] so an all-NULL/all-empty column inferred as JSON still loads |
 | `src/load/marts.sql` | Derived marts layer (thin `CREATE OR REPLACE … AS SELECT` projections off the star): `cvss_methodology_mart`, `severity_trends_mart`, `exploitability_mart`, `vendor_risk_mart` |
-| `src/load/schema_silver.sql` | The silver-reading twin of `schema.sql` (issue 007): same star shape / md5 keys via `read_parquet` of the silver tier instead of `read_json_auto`. `run_load.run_from_silver()` builds it into the **scratch** warehouse (`data/warehouse_scratch.duckdb`); `python -m src.load --silver` is the CLI |
-| `src/silver/from_bronze.py` | `build_silver_from_bronze()` (issue 008): rebuild silver from the immutable bronze NDJSON, offline — globs bronze parts, runs `transform_batch` + `write_silver`, flushes every N files, ensures an (empty) CPE dictionary Parquet exists. `python -m src.silver.from_bronze` CLI; ledger stage `silver_from_bronze` |
+| `src/load/schema_silver.sql` | The silver-reading twin of `schema.sql` (issue 007): same star shape / md5 keys via `read_parquet` of the silver tier instead of `read_json_auto`. `run_load.run_from_silver(db_path=)` builds it into the given warehouse (default **scratch**). Since issue 009, `python -m src.load` (no flag) builds silver -> **live**; `--scratch` -> scratch; `--legacy` is the retired JSON-store build |
+| `src/silver/from_bronze.py` | `build_silver_from_bronze()` (issue 008): rebuild silver from the immutable bronze NDJSON, offline — globs bronze parts, runs `transform_batch` + `write_silver`, flushes every N files, ensures an (empty) CPE dictionary Parquet exists. `python -m src.silver.from_bronze` CLI; ledger stage `silver_from_bronze`. `since=`/`--since` (issue 009) restricts the read to bronze `date=` partitions on or after a date — the bounded steady-state path; `iter_bronze_parts(since=)` does the filtering |
+| `src/pipeline/steady_state.py` | `run_steady_state()` (issue 009): the **default operating mode** — one incremental medallion cycle, bronze sweep -> `build_silver_from_bronze(since=last_run)` -> `run_from_silver(db_path=live)`, in sequence, each stage to the runs ledger; advances `last_run` only after gold (so an abort resumes). `python -m src.pipeline` CLI; `CircuitOpen` -> exit 2 (resumable). Gold step recorded under stage `gold_load` |
+| `src/silver/harvest_dictionary.py` | `harvest_dictionary()` (issue 009): CPE dictionary title harvest **driven off silver `criteria`** (no CVE re-fetch). `read_silver_criteria` = `SELECT DISTINCT criteria` over the `cpe_match` Parquet; skips names already in the silver dictionary Parquet; **runs once, auto-chunked** in `batch_size` chunks (no `--limit` needed), persisting per chunk (resumable) via `write_cpe_dictionary`; threads one shared `HarvestBreaker` through every chunk so a persistent outage stops the run (8 retries/lookup ride through a misfiring server); records ledger stage `dictionary_harvest`. `python -m src.silver.harvest_dictionary` CLI (`--limit`/`--batch-size`); `HarvestAborted` -> exit 2. Supersedes `backfill_cpe_dictionary` |
 | `src/migrate/checkpoint.py` | `read_checkpoint()` → typed `Checkpoint(total_cves, total_cpes, total_cvss, last_updated_at)` from `data/processed/checkpoint.json` — the migration validation oracle |
 | `src/migrate/validate.py` | `validate_migration()` (issue 008): builds scratch gold alongside the live warehouse, then `check_counts` (star vs checkpoint totals: `cve_fact`/`cve_cpe_bridge`/`cve_cvss_bridge`) and `spot_check_md5` (live warehouse ATTACHed read-only; key parity per dim). `mode="exact"` requires exact count parity; `mode="superset"` (CLI `--allow-superset`) accepts a fresher non-lossy superset (counts ≥ checkpoint, every live CVE still present, keys match) — used when bronze was swept after the checkpoint. Returns a `ValidationReport` whose `.passed` gates cutover |
 | `src/migrate/cutover.py` | `promote(report, …, confirm=True)` (issue 008): on a passing report + explicit confirm, `archive_legacy_stores` moves the JSON stores into `data/archive/processed-<ts>/` (retained, not deleted) then atomically swaps the scratch warehouse into the live path. `CutoverBlocked` / `CutoverNotConfirmed` guard the gates |
