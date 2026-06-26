@@ -2,11 +2,19 @@
 
 from unittest.mock import Mock, patch
 
+import pytest
+
 from src.extract import cpe_dictionary
 from src.extract.cpe_dictionary import (
+    HarvestAborted,
+    HarvestBreaker,
     fetch_cpe_dictionary_entry,
     harvest_cpe_names,
 )
+
+
+def _names(n):
+    return [f"cpe:2.3:a:x:p{i}:*:*:*:*:*:*:*:*" for i in range(n)]
 
 
 def _products(title="Apache Syncope", lang="en", deprecated=False):
@@ -73,6 +81,41 @@ def test_harvest_skips_falsy_names():
     with patch.object(cpe_dictionary, "fetch_cpe_dictionary_entry") as m:
         assert harvest_cpe_names([None, ""]) == {}
         m.assert_not_called()
+
+
+def test_breaker_trips_within_one_call_when_persistently_failing():
+    # When NVD is down (every lookup fails), the harvest aborts fast rather than grinding
+    # through every name — it raises HarvestAborted carrying the (empty) partial progress.
+    breaker = HarvestBreaker(window=5, ratio=0.8)  # trips at >=4 failures of 5
+    with patch.object(cpe_dictionary, "fetch_cpe_dictionary_entry",
+                      side_effect=RuntimeError("connection refused")):
+        with pytest.raises(HarvestAborted) as excinfo:
+            harvest_cpe_names(_names(50), breaker=breaker)
+    assert excinfo.value.harvested == {}  # nothing gathered before the abort
+
+
+def test_shared_breaker_spans_batches_and_trips():
+    # The real fix: one breaker shared across small batches accumulates failures across
+    # them and trips — even though each batch is smaller than the failure window.
+    breaker = HarvestBreaker(window=4, ratio=0.75)  # trips at >=3 failures of 4
+    tripped = False
+    with patch.object(cpe_dictionary, "fetch_cpe_dictionary_entry",
+                      side_effect=RuntimeError("down")):
+        try:
+            for chunk in (_names(2), _names(2)[:1] + ["cpe:2.3:a:x:q:*:*:*:*:*:*:*:*"]):
+                harvest_cpe_names(chunk, breaker=breaker)  # 2 names per batch (< window 4)
+        except HarvestAborted:
+            tripped = True
+    assert tripped  # spanned both batches to reach the window and trip
+
+
+def test_per_call_breaker_cannot_trip_with_tiny_batches():
+    # Contrast: a fresh per-call breaker (default) with a batch smaller than the window
+    # never accumulates enough samples to trip — this is exactly why sharing one matters.
+    with patch.object(cpe_dictionary, "fetch_cpe_dictionary_entry",
+                      side_effect=RuntimeError("down")):
+        for _ in range(5):  # 2 names per call, default window 25 -> never trips
+            assert harvest_cpe_names(_names(2)) == {}
 
 
 def test_fetch_uses_retry_backoff_on_429():

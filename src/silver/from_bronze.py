@@ -22,6 +22,7 @@ import glob
 import gzip
 import json
 import os
+from datetime import date
 
 from ..config.config import BRONZE_DIR, SILVER_DIR
 from ..ledger.runs_ledger import RunsLedger
@@ -36,10 +37,36 @@ logger = get_logger(__name__)
 LEDGER_STAGE = "silver_from_bronze"
 
 
-def iter_bronze_parts(bronze_root=BRONZE_DIR):
-    """Yield the landed bronze part files (``feed=*/date=*/*.ndjson.gz``), sorted."""
+def _partition_date(part_path):
+    """The ``date=YYYY-MM-DD`` of a bronze part as a ``date``, or ``None`` if unknown.
+
+    Bronze partitions on ``date=`` (published or last-modified day); the ``unknown``
+    partition has no parseable date, so it returns ``None`` and is never filtered out.
+    """
+    for segment in part_path.replace("\\", "/").split("/"):
+        if segment.startswith("date="):
+            try:
+                return date.fromisoformat(segment[len("date="):])
+            except ValueError:
+                return None
+    return None
+
+
+def iter_bronze_parts(bronze_root=BRONZE_DIR, since=None):
+    """Yield the landed bronze part files (``feed=*/date=*/*.ndjson.gz``), sorted.
+
+    When ``since`` (a ``date``) is given, only parts in a ``date=`` partition on or after
+    it are yielded — so a steady-state incremental run transforms just the partitions its
+    sweep touched rather than re-reading the whole bronze tier. The ``unknown``-date
+    partition has no parseable date and is always included (it cannot be safely skipped).
+    Passing ``since=None`` (the default) yields every part — the full-rebuild behaviour.
+    """
     pattern = os.path.join(bronze_root, "feed=*", "date=*", "*.ndjson.gz")
-    return sorted(glob.glob(pattern))
+    parts = sorted(glob.glob(pattern))
+    if since is None:
+        return parts
+    return [p for p in parts
+            if (d := _partition_date(p)) is None or d >= since]
 
 
 def read_envelopes(part_path):
@@ -54,7 +81,7 @@ def read_envelopes(part_path):
 
 
 def build_silver_from_bronze(*, bronze_root=BRONZE_DIR, silver_root=SILVER_DIR,
-                             ledger=None, flush_every=100_000):
+                             ledger=None, flush_every=100_000, since=None):
     """Rebuild the silver tier from landed bronze parts. No network.
 
     Reads each bronze part, transforms it immediately to the (much smaller) typed silver
@@ -68,9 +95,12 @@ def build_silver_from_bronze(*, bronze_root=BRONZE_DIR, silver_root=SILVER_DIR,
     flush re-merges the partitions it touches, so the default is high enough that a normal
     sweep is a single write pass. Malformed payloads are quarantined (never fail the run).
     When a :class:`~src.ledger.runs_ledger.RunsLedger` is supplied the run is recorded as a
-    single row. Returns a summary dict.
+    single row. ``since`` (a ``date``) restricts the read to bronze partitions on or after
+    it — the steady-state incremental path (issue 009), which lands a small recent window
+    and so need only transform the partitions it touched; the upsert still writes only the
+    affected silver months. Returns a summary dict.
     """
-    parts = iter_bronze_parts(bronze_root)
+    parts = iter_bronze_parts(bronze_root, since=since)
     logger.info("bronze -> silver rebuild: %d bronze part(s) under %s", len(parts), bronze_root)
 
     totals = {"parts": len(parts), "envelopes": 0, "rows_out": 0,
@@ -146,11 +176,15 @@ def main(argv=None, *, build=build_silver_from_bronze, ledger_factory=RunsLedger
     parser.add_argument("--flush-every", type=int, default=100_000,
                         help="Flush to silver every N bronze parts; lower bounds memory at "
                              "the cost of extra partition re-merges (default: %(default)s).")
+    parser.add_argument("--since", default=None,
+                        help="Only transform bronze partitions on or after this date "
+                             "(YYYY-MM-DD); default: the whole tier (full rebuild).")
     args = parser.parse_args(argv)
     configure_logging()
 
+    since = date.fromisoformat(args.since) if args.since else None
     summary = build(bronze_root=args.bronze_root, silver_root=args.silver_root,
-                    ledger=ledger_factory(), flush_every=args.flush_every)
+                    ledger=ledger_factory(), flush_every=args.flush_every, since=since)
     print(f"Silver rebuilt from bronze — read {summary['envelopes']} envelope(s) across "
           f"{summary['parts']} part(s); produced {summary['rows_out']} silver row(s) "
           f"({summary['rejects']} quarantined) across {summary['partitions_written']} "

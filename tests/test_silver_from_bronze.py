@@ -7,6 +7,8 @@ landing sink, rebuild silver from it, and assert the silver Parquet is materiali
 deduped. No network.
 """
 
+from datetime import date
+
 import duckdb
 import pytest
 
@@ -140,6 +142,55 @@ def test_records_a_single_ledger_run(bronze_root, tmp_path):
     assert len(runs) == 1
     assert runs[0]["status"] == "success"
     assert runs[0]["rows_in"] == 2
+
+
+def test_since_filters_to_recent_bronze_partitions(tmp_path):
+    # The steady-state incremental path transforms only partitions on or after the window
+    # start; older partitions (already in silver from a prior cycle) are skipped.
+    root = str(tmp_path / "bronze")
+    land_raw_entries(
+        [_envelope("CVE-2024-0001", "2024-01-01T00:00:00", "2024-01-10T00:00:00")],
+        feed="modified", bronze_root=root,
+    )
+    land_raw_entries(
+        [_envelope("CVE-2024-0002", "2024-06-01T00:00:00", "2024-06-20T00:00:00")],
+        feed="modified", bronze_root=root,
+    )
+    # Bronze partitions by lastModified date for the modified feed: 2024-01-10 / 2024-06-20.
+    recent = iter_bronze_parts(root, since=date(2024, 6, 1))
+    ids = {e["cve"]["id"] for p in recent for e in read_envelopes(p)}
+    assert ids == {"CVE-2024-0002"}
+
+    # since=None (default) still yields the whole tier.
+    assert {e["cve"]["id"] for p in iter_bronze_parts(root) for e in read_envelopes(p)} == {
+        "CVE-2024-0001", "CVE-2024-0002"}
+
+
+def test_build_since_only_writes_recent_partitions(tmp_path):
+    root = str(tmp_path / "bronze")
+    land_raw_entries(
+        [_envelope("CVE-2024-0001", "2024-01-01T00:00:00", "2024-01-10T00:00:00")],
+        feed="modified", bronze_root=root,
+    )
+    land_raw_entries(
+        [_envelope("CVE-2024-0002", "2024-06-01T00:00:00", "2024-06-20T00:00:00")],
+        feed="modified", bronze_root=root,
+    )
+    silver_root = tmp_path / "silver"
+    summary = build_silver_from_bronze(bronze_root=root, silver_root=str(silver_root),
+                                       since=date(2024, 6, 1))
+    assert summary["envelopes"] == 1  # only the recent partition was read
+    # Silver wrote the 2024-06 published month, not 2024-01.
+    assert not (silver_root / "cve" / "month=2024-01").exists()
+    cve_part = partition_path(str(silver_root), "cve", "2024-06")
+    con = duckdb.connect()
+    try:
+        ids = {r[0] for r in con.execute(
+            "SELECT cve_id FROM read_parquet(?)", [cve_part.replace("\\", "/")]
+        ).fetchall()}
+    finally:
+        con.close()
+    assert ids == {"CVE-2024-0002"}
 
 
 def test_flush_every_chunks_converge(bronze_root, tmp_path):

@@ -65,6 +65,37 @@ CPE_API_URL = os.getenv(
 API_KEY = os.getenv("NVD_API_KEY", "")
 
 
+class HarvestBreaker:
+    """Sliding-window failure-rate circuit breaker for the CPE harvest.
+
+    Records the outcome (failed / ok) of recent lookups; trips once at least ``window``
+    lookups have completed *and* the failure rate over that window reaches ``ratio`` —
+    NVD is down, not merely flaky. A single name's transient failure stays well under the
+    ratio and is tolerated (it's retried up to ``NVD_MAX_ATTEMPTS`` per request first).
+
+    Passing **one** instance across successive :func:`harvest_cpe_names` batches makes the
+    breaker span a whole multi-batch run, so a persistent outage stops the run no matter
+    how small the per-batch chunk is. (A breaker rebuilt per batch with a chunk smaller
+    than ``window`` could never accumulate enough samples to trip — it would grind through
+    every remaining name "for nothing".)
+    """
+
+    def __init__(self, window=_FAILURE_WINDOW, ratio=_FAILURE_RATIO):
+        self.window = window
+        self.ratio = ratio
+        self.recent = deque(maxlen=window)
+
+    def record(self, failed):
+        self.recent.append(bool(failed))
+
+    @property
+    def failures(self):
+        return sum(self.recent)
+
+    def tripped(self):
+        return len(self.recent) >= self.window and self.failures >= self.ratio * self.window
+
+
 def _english_title(titles):
     """Pick the English title from an NVD ``titles`` array, else the first, else None."""
     titles = titles or []
@@ -103,27 +134,31 @@ def fetch_cpe_dictionary_entry(cpe_name):
     }
 
 
-def harvest_cpe_names(cpe_names):
+def harvest_cpe_names(cpe_names, *, breaker=None):
     """Harvest dictionary entries for a list of CPE names.
 
     Returns a mapping ``cpe_name -> {"title", "deprecated"}``. Input is de-duplicated
     (first-seen order preserved) and falsy names are skipped; names absent from the
-    dictionary are simply omitted from the result.
+    dictionary are simply omitted from the result. Each lookup is retried up to
+    ``NVD_MAX_ATTEMPTS`` (default 8) by :func:`_request_with_retry`, so a misfiring
+    server is ridden through before a name is counted as failed.
 
     A name whose lookup ultimately fails (retries exhausted) is logged and skipped
-    rather than aborting the whole harvest — but if the failure *rate* over the last
-    ``_FAILURE_WINDOW`` completions reaches ``_FAILURE_RATIO`` it raises
-    :class:`HarvestAborted` to abort fast (the network is down, not flaky). The
-    exception carries ``harvested`` — the entries gathered before the abort — so the
-    caller can persist that partial progress; combined with batched persistence, a
-    later run resumes.
+    rather than aborting the whole harvest — but if the failure *rate* over the breaker's
+    sliding window reaches its ratio it raises :class:`HarvestAborted` to abort fast (the
+    network is down, not flaky). The exception carries ``harvested`` — the entries gathered
+    before the abort — so the caller can persist that partial progress.
+
+    Pass a shared :class:`HarvestBreaker` via ``breaker`` to make the breaker span several
+    successive batches (so a persistent outage stops a chunked run regardless of batch
+    size); omit it and a fresh per-call breaker is used (legacy behaviour).
     """
     names = list(dict.fromkeys(n for n in cpe_names if n))
     if not names:
         return {}
 
+    breaker = breaker if breaker is not None else HarvestBreaker()
     out = {}
-    recent = deque(maxlen=_FAILURE_WINDOW)  # True = failed lookup; sliding-window breaker
     processed = 0
     with ThreadPoolExecutor(max_workers=_HARVEST_WORKERS) as pool:
         futures = {pool.submit(fetch_cpe_dictionary_entry, n): n for n in names}
@@ -134,20 +169,19 @@ def harvest_cpe_names(cpe_names):
                 try:
                     entry = future.result()
                 except Exception as e:  # noqa: BLE001 - one bad name must not kill the harvest
-                    recent.append(True)
-                    failures = sum(recent)
+                    breaker.record(True)
                     logger.warning(
                         "harvest: skipping %s after lookup failure (%d/%d recent): %s",
-                        name, failures, len(recent), e,
+                        name, breaker.failures, len(breaker.recent), e,
                     )
-                    if len(recent) >= _FAILURE_WINDOW and failures >= _FAILURE_RATIO * _FAILURE_WINDOW:
+                    if breaker.tripped():
                         raise HarvestAborted(
-                            f"aborting harvest: {failures}/{len(recent)} recent lookups "
-                            f"failed (network/NVD down?)",
+                            f"aborting harvest: {breaker.failures}/{len(breaker.recent)} "
+                            f"recent lookups failed (network/NVD down?)",
                             harvested=dict(out),
                         ) from e
                     continue
-                recent.append(False)
+                breaker.record(False)
                 if entry is not None:
                     out[name] = entry
                 if processed % 100 == 0:
