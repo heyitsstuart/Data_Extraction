@@ -31,6 +31,33 @@ path below, which is retired (the stores were archived on the strangler cutover,
 The CPE dictionary title harvest is deliberately **not** on this critical path — it is a
 separate, rate-limited, resumable job driven off silver (see below).
 
+#### Operations & recovery — the `last_run.txt` high-water mark
+
+`data/last_run.txt` is the window *start* for the next cycle (`[last_run, now]`). How it
+behaves under manual edits:
+
+- **Re-running from an earlier date (move `last_run` back) is safe.** Every tier is
+  idempotent: bronze is append-only (re-landing overlapping pages just adds part files),
+  silver upserts **replace-if-newer by `cve_id`** (older/equal data can never downgrade a
+  newer row), and gold is a full rebuild. The only cost is redundant fetching + a wider
+  `build_silver_from_bronze(since=...)` read. **This is the correct way to backfill** a
+  gap or reprocess a window.
+- **Moving `last_run` *forward* skips data — do not do it to "catch up".** The interval
+  `[old_last_run, new_last_run]` is never swept, so CVEs published in that gap never reach
+  bronze/silver/gold. It is not corrupted and is recoverable (move `last_run` back over the
+  gap and re-run), and the **modified feed** will re-land any gap CVE that is later
+  modified — but a gap CVE that is never modified again stays missing until you deliberately
+  backfill. Forward-jumping reduces completeness; it does not advance progress.
+- **Mind an in-flight sweep cursor.** If an interrupted sweep left
+  `data/bronze/sweep_<feed>.cursor.json`, `run_sweep` **resumes that cursor's pinned window
+  and ignores the start derived from `last_run`** until that campaign completes. When
+  repositioning `last_run`, let any in-flight sweep finish (or remove its cursor) first, or
+  the edit won't take effect for that feed.
+
+The runs ledger (`runs_ledger.duckdb`) is the source of truth for "what actually ran" —
+query `last_run(stage=...)` / `coverage_over_time(...)` to confirm a window was covered
+rather than trusting `last_run.txt` alone.
+
 ### Legacy JSON-store path (retired)
 
 ```
