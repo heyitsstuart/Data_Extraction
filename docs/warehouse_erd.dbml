@@ -1,33 +1,44 @@
-// CVE Data Warehouse — star schema
-// Render this as a colored ERD (like the reference image) by pasting it into
-// https://dbdiagram.io  ->  it produces a red fact table, green dimensions,
-// PK/FK markers, and crow's-foot relationships, then export PNG/PDF/SVG.
+// CVE Data Warehouse — gold star schema (post-enrichment, issue 009)
+// Render this as a colored ERD by pasting it into https://dbdiagram.io
+// -> red fact table, green dimensions, PK/FK markers, crow's-foot relationships;
+// export PNG/PDF/SVG.
+//
+// Built by `python -m src.load` (gold <- silver) into data/warehouse.duckdb.
+// Table/column names below match the actual warehouse; see CONTEXT.md "Data Warehouse".
 
 Project cve_warehouse {
   database_type: 'DuckDB'
-  Note: 'Built by `python -m src.load` into data/warehouse.duckdb'
+  Note: 'Single-fact star + bridges + thin marts. Built by `python -m src.load` into data/warehouse.duckdb. Full idempotent rebuild from silver in one transaction.'
 }
 
 // ----- Fact -------------------------------------------------------------
-Table fact_cve [headercolor: #8b2c2c] {
-  cve_id                 varchar     [pk]
-  published_date_key     integer     [ref: > dim_date.date_key]
-  last_modified_date_key integer     [null, ref: > dim_date.date_key, note: 'role-playing; nullable']
-  published_ts           timestamp
-  descriptions           text
-  references             "varchar[]" [note: 'DuckDB LIST(VARCHAR)']
-  base_score             double      [null, note: 'NULL when no CVSS']
-  base_severity          varchar     [null]
-  attack_vector          varchar     [null]
-  attack_complexity      varchar     [null]
-  privileges_required    varchar     [null]
-  user_interaction       varchar     [null]
+Table cve_fact [headercolor: #8b2c2c] {
+  cve_id                  varchar  [pk]
+  published_date_key      integer  [ref: > date_dim.date_key]
+  last_modified_date_key  integer  [null, ref: > date_dim.date_key, note: 'role-playing; nullable']
+  first_ingested_date_key integer  [null, ref: > date_dim.date_key, note: 'role-playing; NULL until re-seen']
+  vuln_status             varchar  [null, note: 'Analyzed / Awaiting Analysis / Modified / Rejected']
+  source_identifier       varchar  [null]
+  is_rejected             boolean  [note: 'derived from vuln_status']
+  description             text
+  product_count           integer  [note: 'additive breadth measure']
+  cwe_count               integer
+  reference_count         integer
+  has_patch_ref           boolean  [note: 'derived from reference tags at build time']
+  has_exploit_ref         boolean
+  has_vendor_advisory     boolean
+  base_score              double   [null, note: 'headline CVSS; NULL when no Primary']
+  base_severity           varchar  [null]
+  attack_vector           varchar  [null]
+  attack_complexity       varchar  [null]
+  privileges_required     varchar  [null]
+  user_interaction        varchar  [null]
 
-  Note: 'One row per CVE (from cve_store). CVSS folded in 1:1; missing CVSS = NULL.'
+  Note: 'One row per CVE (authoritative entity list), including CVEs with no CPE (~58%) and no CVSS (~14%). Headline CVSS (Primary, newest version) folded in 1:1; missing = NULL, never a sentinel.'
 }
 
 // ----- Dimensions -------------------------------------------------------
-Table dim_date [headercolor: #15803d] {
+Table date_dim [headercolor: #15803d] {
   date_key    integer  [pk, note: 'YYYYMMDD']
   full_date   date
   year        integer
@@ -38,11 +49,11 @@ Table dim_date [headercolor: #15803d] {
   day_of_week integer
   is_weekend  boolean
 
-  Note: 'One row per calendar day, generated gap-free.'
+  Note: 'One row per calendar day, generated gap-free across the data span. Role-played by published / last_modified / first_ingested.'
 }
 
-Table dim_product [headercolor: #15803d] {
-  product_key     varchar [pk, note: 'md5 of the 8 CPE fields']
+Table cpe_dim [headercolor: #15803d] {
+  cpe_key         varchar [pk, note: 'md5 of the 8 CPE identity fields']
   part            varchar
   vendor          varchar
   product         varchar
@@ -51,21 +62,77 @@ Table dim_product [headercolor: #15803d] {
   edition         varchar
   target_software varchar
   target_hardware varchar
+  cpe_title       varchar [null, note: 'joined from CPE dictionary; NULL until harvested']
+  is_deprecated   boolean [null]
 
-  Note: 'Deduped affected products.'
+  Note: 'Deduped affected products. Version windows live on the bridge, not here.'
 }
 
-Table dim_cwe [headercolor: #15803d] {
+Table cwe_dim [headercolor: #15803d] {
   cwe_id varchar [pk, note: 'e.g. CWE-79']
 }
 
-// ----- Bridges (many-to-many) ------------------------------------------
-Table bridge_cve_product [headercolor: #15803d] {
-  cve_id      varchar [pk, ref: > fact_cve.cve_id]
-  product_key varchar [pk, ref: > dim_product.product_key]
+Table cvss_dim [headercolor: #15803d] {
+  cvss_key                varchar [pk, note: 'md5 of version + vector']
+  cvss_version            varchar
+  vector_string           varchar
+  attack_vector           varchar [null]
+  attack_complexity       varchar [null]
+  privileges_required     varchar [null]
+  user_interaction        varchar [null]
+  scope                   varchar [null]
+  confidentiality_impact  varchar [null]
+  integrity_impact        varchar [null]
+  availability_impact     varchar [null]
+  base_severity           varchar [null]
+  base_score              double  [null]
+  exploitability_score    double  [null]
+  impact_score            double  [null]
+
+  Note: 'Distinct CVSS profiles across v2.0/v3.0/v3.1/v4.0.'
 }
 
-Table bridge_cve_cwe [headercolor: #15803d] {
-  cve_id varchar [pk, ref: > fact_cve.cve_id]
-  cwe_id varchar [pk, ref: > dim_cwe.cwe_id]
+// ----- Bridges (many-to-many) ------------------------------------------
+Table cve_cpe_bridge [headercolor: #15803d] {
+  cve_id                  varchar [ref: > cve_fact.cve_id]
+  cpe_key                 varchar [ref: > cpe_dim.cpe_key]
+  version_start_including varchar [null]
+  version_start_excluding varchar [null]
+  version_end_including   varchar [null]
+  version_end_excluding   varchar [null]
+  is_vulnerable           boolean
+
+  Note: 'CVE <-> product + the affected version window for that match.'
 }
+
+Table cve_cwe_bridge [headercolor: #15803d] {
+  cve_id   varchar [ref: > cve_fact.cve_id]
+  cwe_id   varchar [ref: > cwe_dim.cwe_id]
+  cwe_type varchar [note: 'Primary / Secondary']
+}
+
+Table cve_cvss_bridge [headercolor: #15803d] {
+  cve_id            varchar [ref: > cve_fact.cve_id]
+  cvss_key          varchar [ref: > cvss_dim.cvss_key]
+  source_type       varchar [note: 'Primary / Secondary']
+  source_identifier varchar [null]
+
+  Note: 'Every version x scorer score per CVE (the full detail; cve_fact carries only the headline).'
+}
+
+Table cve_reference_bridge [headercolor: #15803d] {
+  cve_id varchar      [ref: > cve_fact.cve_id]
+  url    varchar
+  source varchar      [null]
+  tags   "varchar[]"  [note: 'DuckDB LIST(VARCHAR), e.g. Patch / Exploit / Vendor Advisory']
+
+  Note: 'One row per reference url.'
+}
+
+// Note: FK constraints and manual indexes are intentionally omitted in the actual
+// warehouse (columnar engine + clean derivation make them redundant). The refs above
+// are for diagram readability only.
+//
+// Marts layer (not shown — thin CREATE OR REPLACE projections off the star, one per
+// analytical goal): cvss_methodology_mart, severity_trends_mart, exploitability_mart,
+// vendor_risk_mart. See CONTEXT.md "Marts layer".

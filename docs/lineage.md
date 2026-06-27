@@ -22,7 +22,8 @@ roots, how each tier rebuilds, and the migration/cutover procedure.
   rows carry `criteria = NULL` (only bronze captures the raw criteria string); the rest is
   identical.
 - **Gold** (`data/warehouse.duckdb`) is the DuckDB star + marts, **rebuildable from silver
-  with zero API calls** (`python -m src.load --silver`). The dimensional model, md5
+  with zero API calls** (`python -m src.load`, or `--scratch` for a non-authoritative copy).
+  The dimensional model, md5
   surrogate keys, headline-CVSS rule, and single-transaction idempotent rebuild are
   unchanged across the migration.
 
@@ -43,7 +44,7 @@ python -m src.silver.from_bronze
 python -m src.silver
 
 # gold <- silver (into the scratch warehouse)
-python -m src.load --silver
+python -m src.load --scratch
 
 # ...or do the whole offline rebuild in one shot (wipes silver, rebuilds from bronze,
 # optionally folds in the legacy union, rebuilds scratch gold):
@@ -102,4 +103,4 @@ On a confirmed cutover the harness:
 - **atomically promotes** the validated scratch warehouse into `data/warehouse.duckdb`.
 
 After cutover, silver is the source of truth and gold is rebuilt from it
-(`python -m src.load --silver`).
+(`python -m src.load`).
