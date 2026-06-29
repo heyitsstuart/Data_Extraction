@@ -1,331 +1,265 @@
-# PRD: Migration to a Bronze / Silver / Gold (Medallion) Architecture
+# PRD: KEV + EPSS + CWE Enrichment and Three Frontend-Driving Marts
 
 ## Problem Statement
 
-I run a pipeline that extracts CVE data from the NVD API, transforms it, stores it
-in JSON stores, and builds a DuckDB data warehouse (a single-fact star plus marts)
-on top. The warehouse layer is good — declarative SQL, atomic single-transaction
-rebuilds, deterministic md5 keys, idempotent, no API calls at load time. But the
-layers underneath it have hit real limits:
+I am building a frontend on top of the gold layer of my CVE warehouse, served from the
+data marts. I want those marts to be genuinely useful to distinct cybersecurity
+professions — vulnerability managers, threat-intelligence analysts, AppSec engineers, red
+teamers, and GRC/risk owners — not just generic rollups.
 
-- **There is no immutable raw tier.** The fetch layer transforms each NVD page the
-  moment it arrives and discards the original payload. Once a record is in the JSON
-  stores I can never reproduce the exact raw input it came from, and I can never
-  re-derive a field I chose not to keep. The clearest casualty is the raw CPE
-  `criteria` string: it is dropped during normalization and is unrecoverable from
-  the stores, which forces a full CVE re-fetch every time I want to complete the CPE
-  dictionary title harvest.
+Two things block that today:
 
-- **The stores are monolithic JSON that must be rewritten in full on every batch.**
-  `cpe_store.json` is ~1.1 GB, `cve_store.json` ~645 MB, `cvss_store.json` ~321 MB.
-  Every save rewrites all of them regardless of how few rows changed, and each batch
-  re-loads them entirely first. This is the real scaling wall — cost scales with
-  total store size, not with what changed — and the multi-file save is not even
-  atomic across files, so a crash mid-save can leave the stores mutually
-  inconsistent.
+1. **My only exploitation signal is weak.** The warehouse's sole "is this being
+   exploited / is it dangerous in the wild" hint is `has_exploit_ref`, which is merely a
+   *reference tag* assigned during NVD analysis. It says nothing about whether a
+   vulnerability is *actually* known-exploited or *likely* to be exploited. Real
+   prioritization (the daily job of a vuln manager or red teamer) needs CISA KEV
+   (known-exploited, with regulatory remediation deadlines) and EPSS
+   (exploitation-probability scores).
 
-- **State and history are ad-hoc and hard to observe.** Progress lives in a loose
-  `last_run.txt` high-water mark plus a `fetch_state.json` page cursor. I cannot
-  easily answer "when did the last backfill run", "what is my dictionary coverage
-  over time", or "which window failed and why".
-
-- **A perishable opportunity is open right now.** NVD has just performed a mass
-  modification of its catalog. That means the *modified* feed currently re-emits a
-  near-complete copy of the entire catalog within a small recent time window. This
-  is normally a pathology; right now it is the one cheap moment to capture raw
-  payloads (with `criteria`) for essentially the whole history in a single bounded
-  sweep, instead of an expensive ~25-year published-feed crawl. The window closes
-  once the mass modification settles.
-
-Because the bronze landing sweep is large (hundreds of thousands of records over a
-rate-limited, 503-prone API), it must be robustly resumable and fault-tolerant: an
-interruption must never lose landed data or force a restart from zero.
-
-This is also my capstone project, so the migration must preserve the principles the
-warehouse already embodies and make them the organizing idea of the whole pipeline.
+2. **Whole professions have no mart, and weaknesses are unreadable.** There is no
+   weakness-class (CWE) mart at all, even though `cve_cwe_bridge` exists — so AppSec and
+   threat-intel personas are unserved. There is no wide, denormalized one-row-per-CVE
+   serving table for the frontend's search/list/detail pages, so the UI would have to
+   re-join the star at request time. And `cwe_dim` carries only a bare `cwe_id`, so any
+   weakness view would show `CWE-79` instead of `CWE-79: Cross-site Scripting`.
 
 ## Solution
 
-Migrate the pipeline to a three-tier medallion architecture, applying the
-warehouse's existing design philosophy (declarative, idempotent, deterministic-keyed,
-DuckDB-native, atomically rebuilt) uniformly across all tiers:
+Enrich the **silver** tier with three new external reference sources, then add the
+signals they unlock to the **gold** star and build **three new marts**.
 
-- **Bronze — immutable raw landing.** Every NVD API page is persisted verbatim as
-  compressed NDJSON, partitioned on disk, append-only, never mutated. Bronze is the
-  replay log and audit trail: silver can always be rebuilt from bronze with zero API
-  calls, and the raw `criteria` strings live here forever.
+**Silver enrichment (three new CVE-/CWE-keyed reference datasets):**
 
-- **Silver — partitioned Parquet, the typed system of record.** Bronze is
-  transformed into typed, deduplicated Parquet datasets (cve, cpe_match including
-  `criteria`, cvss, reference, cwe, cpe_dictionary), partitioned by month. Writes are
-  bounded to the affected partitions instead of rewriting gigabytes. Parquet keeps
-  the "files on disk, DuckDB reads them natively" property the current stores have.
+- **CISA KEV** — the Known Exploited Vulnerabilities catalog (single bulk JSON feed,
+  ~1,300 entries keyed by CVE). Carries both prioritization *signals* (known-exploited
+  flag, date added, CISA due date, known-ransomware-campaign use) and *descriptive text*
+  (vulnerability name, short description, required action).
+- **EPSS** — the Exploit Prediction Scoring System daily scores (single bulk gzipped CSV
+  from FIRST.org, one row per CVE: probability score + percentile). Stored as the
+  **latest snapshot only**, consistent with the warehouse's current-state philosophy.
+- **MITRE CWE catalog** — the static weakness dictionary (one-time-ish download, ~960
+  entries) giving each `cwe_id` a human-readable name, abstraction level, and
+  description, used to enrich `cwe_dim`.
 
-- **Gold — the existing DuckDB star + marts, essentially unchanged.** The schema and
-  marts SQL keep their structure; the only substantive change is reading silver
-  Parquet instead of the JSON stores (a near 1:1 `read_json_auto` → `read_parquet`
-  swap), still built inside a single transaction, still idempotent, still no API
-  calls.
+Each is a flat, typed Parquet reference dataset under `data/silver/`, written atomically
+exactly like the existing `cpe_dictionary/data.parquet`. Each is populated by its own
+standalone, idempotent, ledger-recorded **refresh job**, run on its own schedule — out of
+the steady-state bronze→silver→gold critical path, mirroring the CPE dictionary harvest.
 
-The migration seizes the mass-modification window: a backward-dated, raw-only
-modified-feed sweep lands near-complete historical bronze cheaply now, and any CVEs
-the sweep does not touch are filled into silver from the existing JSON stores. The
-bronze sweep is built for resumability and retry first: chunked windows, durable
-per-batch cursors, atomic writes, generous backoff, and a circuit breaker, so a
-network failure pauses and resumes rather than restarting or losing data. A runs
-ledger records the state and outcome of every stage.
+**Gold enrichment:**
 
-Cutover follows the strangler pattern: the new tier is built alongside the live
-warehouse, validated by reproducing the known record counts, and only then promoted;
-the legacy JSON stores are archived (kept, not deleted) before eventual retirement.
+- Fold the KEV/EPSS scalar signals onto `cve_fact` (LEFT JOIN, like `headline_cvss`):
+  `is_kev`, `kev_date_added`, `kev_due_date`, `known_ransomware_use`, `epss_score`,
+  `epss_percentile`, `epss_score_date`.
+- Add a `kev_dim` holding KEV's descriptive text, keyed by `cve_id`.
+- Enrich `cwe_dim` with `cwe_name`, `abstraction`, and `description` (LEFT JOIN to the
+  silver CWE catalog; CWE ids present in the bridge but absent from the catalog keep NULL
+  attributes).
+
+**Three new marts (registered in `MART_VIEWS`, built in `marts.sql`):**
+
+- **`weakness_mart`** — per `(cwe_id, year)`: cve_count, avg/max severity, share in KEV,
+  average EPSS, exploit-reference share, plus the enriched CWE name/abstraction. Serves
+  AppSec engineers and threat intel; supports CWE-Top-25-style and trend views.
+- **`cve_catalog_mart`** — wide, one-row-per-CVE serving table for the frontend's search,
+  list, and detail pages: severity/vector/flags/counts, KEV/EPSS signals, a primary CWE,
+  and DuckDB LIST columns (all `cwe_id`s, top vendors) so chips render without a join.
+- **`remediation_mart`** — per `(published month × severity × patch availability)`:
+  volume + avg severity, **plus** a KEV-overdue cohort (in KEV, past `due_date`, no patch
+  reference) to size the urgent regulatory-deadline backlog. Serves vuln management and
+  GRC.
 
 ## User Stories
 
-1. As the pipeline maintainer, I want every NVD page persisted verbatim before any
-   transformation, so that I have an immutable raw record I can always replay from.
-2. As the pipeline maintainer, I want the raw CPE `criteria` strings preserved in
-   bronze, so that I never again need a full CVE re-fetch just to complete the CPE
-   dictionary title harvest.
-3. As the pipeline maintainer, I want to rebuild silver entirely from bronze with no
-   API calls, so that a transform bug or schema change is fixed by reprocessing local
-   data rather than re-hitting NVD.
-4. As the pipeline maintainer, I want to bootstrap bronze for near-complete history
-   by exploiting the current NVD mass-modification window, so that I capture raw
-   payloads (with criteria) cheaply before that window closes.
-5. As the pipeline maintainer, I want the backward-dated bronze sweep to fetch only
-   raw pages and write them straight to bronze (bypassing the heavy JSON-store merge),
-   so that the sweep is fast, memory-flat, and free of the 2 GB-per-batch rewrite.
-6. As the pipeline operator, I want the bronze sweep to resume from exactly where it
-   stopped after any interruption, so that an outage never forces a restart from page
-   zero.
-7. As the pipeline operator, I want the sweep to advance its durable cursor only
-   after each batch of raw pages is safely written, so that a crash never skips or
-   loses landed data.
-8. As the pipeline operator, I want transient NVD failures (429, 5xx, connection
-   resets, timeouts) retried with capped exponential backoff, jitter, and respect for
-   `Retry-After`, so that the sweep rides through NVD's frequent flakiness without
-   manual intervention.
-9. As the pipeline operator, I want the sweep to split its window into chunks no
-   larger than NVD's 120-day cap, so that large historical windows are never rejected
-   outright.
-10. As the pipeline operator, I want a circuit breaker that stops the sweep cleanly
-    when NVD is persistently down, preserving all progress, so that I am not hammering
-    a dead service and can resume later.
-11. As the pipeline operator, I want bronze writes to be atomic (write-temp-then-
-    rename), so that an interrupted write never leaves a torn or half-written raw
-    file.
-12. As the pipeline maintainer, I want bronze partitioned on disk by feed and date,
-    so that I can find, inspect, and prune raw payloads without scanning everything.
-13. As the pipeline maintainer, I want re-landing an overlapping page to be harmless
-    (idempotent), so that resuming after a partial batch cannot corrupt bronze or
-    create duplicates downstream.
-14. As the pipeline maintainer, I want a pure bronze→silver transform that maps raw
-    payloads into typed rows (including `criteria` and the normalized identity
-    fields), so that the transformation logic is deterministic and testable in
-    isolation.
-15. As the pipeline maintainer, I want silver written as month-partitioned Parquet,
-    so that updates rewrite only the affected partition rather than the whole store.
-16. As the pipeline maintainer, I want silver upserts to deduplicate by natural key
-    and keep the newer `last_modified`, so that re-processing the same CVE replaces
-    rather than duplicates it — mirroring today's store semantics.
-17. As the pipeline maintainer, I want any CVEs not covered by the mass-mod sweep
-    filled into silver from the existing JSON stores, so that silver coverage is
-    complete even though those few rows lack `criteria` initially.
-18. As a downstream analyst, I want the gold star and marts to be unchanged in shape,
-    so that my existing queries keep working after the migration.
-19. As the pipeline maintainer, I want gold to read silver Parquet via a near 1:1
-    swap of the existing SQL, so that the warehouse's declarative, single-transaction,
-    idempotent build is preserved.
-20. As the pipeline maintainer, I want the migrated warehouse validated by
-    reproducing the known record counts before cutover, so that I can prove
-    equivalence rather than hope for it.
-21. As the pipeline maintainer, I want the new tier built alongside the live
-    warehouse (strangler pattern), so that I always have a working warehouse during
-    the migration.
-22. As the pipeline maintainer, I want the legacy JSON stores archived (not deleted)
-    after a successful cutover, so that I have a fallback during the grace period.
-23. As the pipeline maintainer, I want a runs ledger recording each stage's window,
-    pages, rows in/out, status, error, and timing, so that pipeline state and history
-    are queryable instead of scattered across loose files.
-24. As the pipeline maintainer, I want to query the ledger for "when did the last
-    sweep/backfill run" and "dictionary coverage over time", so that I can observe the
-    pipeline's health and progress.
-25. As the pipeline maintainer, I want a failed run recorded in the ledger with enough
-    context to resume, so that recovery is informed and the cursor and history agree.
-26. As the pipeline maintainer, I want malformed records quarantined at the
-    bronze→silver boundary rather than failing the whole batch, so that one bad record
-    never blocks an otherwise good batch from landing.
-27. As the capstone evaluator, I want to see lineage demonstrated live — delete
-    silver, rebuild it from bronze; rebuild gold from silver — so that reproducibility
-    is provable end to end with no network.
-28. As the pipeline maintainer, I want the steady-state pipeline (post-migration) to
-    land bronze, derive silver, and rebuild gold on its normal incremental schedule,
-    so that the medallion flow is the permanent operating mode, not a one-off.
-29. As the pipeline maintainer, I want the CPE dictionary title harvest to be driven
-    off silver's `criteria` column with no CVE re-fetch, so that completing the
-    dictionary becomes a cheap, incremental, resumable job.
-30. As the pipeline maintainer, I want documented lineage roots (bronze begins at the
-    migration; pre-migration history roots at the bronze captured from the mass-mod
-    sweep), so that the provenance story is honest and defensible.
-31. As the pipeline operator, I want the sweep to stream pages to disk rather than
-    materialize the whole window in memory, so that landing the full catalog does not
-    exhaust memory.
-32. As the pipeline maintainer, I want the fetch layer split so it yields raw
-    envelopes and the transform becomes a separate pure stage, so that bronze landing
-    and silver transformation are cleanly decoupled and independently testable.
+1. As a vulnerability manager, I want each CVE flagged as known-exploited (CISA KEV), so
+   that I can prioritize what attackers are actually using.
+2. As a vulnerability manager, I want each CVE's CISA remediation due date, so that I can
+   track regulatory deadlines.
+3. As a vulnerability manager, I want a cohort of known-exploited CVEs that are past their
+   due date with no patch reference, so that I can size my most urgent backlog.
+4. As a vulnerability manager, I want EPSS probability scores on each CVE, so that I can
+   prioritize likely-to-be-exploited vulnerabilities even before they reach KEV.
+5. As a vulnerability manager, I want EPSS percentile alongside the raw score, so that I
+   can set a relative threshold for triage.
+6. As a red teamer, I want to filter for remotely exploitable CVEs that are known-exploited
+   or high-EPSS, so that I can focus on realistic attack paths.
+7. As a red teamer, I want CVEs flagged for known ransomware-campaign use, so that I can
+   model high-impact scenarios.
+8. As an AppSec engineer, I want a per-weakness mart with human-readable CWE names, so that
+   I can see which weakness classes dominate without memorizing CWE numbers.
+9. As an AppSec engineer, I want each weakness's average severity and KEV/EPSS exposure, so
+   that I can target secure-coding training at the most dangerous classes.
+10. As an AppSec engineer, I want weakness counts broken down by year, so that I can show a
+    weakness class rising or falling over time.
+11. As a threat-intelligence analyst, I want the top weakness classes per year, so that I
+    can report on the evolving threat landscape.
+12. As a threat-intelligence analyst, I want the share of each weakness class that is
+    known-exploited, so that I can distinguish theoretical from active risk.
+13. As a GRC/risk owner, I want a patch-backlog mart over time by severity, so that I can
+    report whether remediation is keeping pace.
+14. As a GRC/risk owner, I want the overdue-known-exploited cohort trended monthly, so that
+    I can demonstrate compliance posture to auditors.
+15. As a frontend engineer, I want a wide one-row-per-CVE catalog table, so that list,
+    search, and detail pages render without joining the star at request time.
+16. As a frontend engineer, I want the catalog's multi-valued fields (CWEs, vendors) as
+    list columns, so that I can render chips directly.
+17. As a frontend engineer, I want KEV descriptive text (vulnerability name, short
+    description, required action) available for a CVE detail page.
+18. As a security analyst, I want CVEs with no KEV/EPSS data to still appear (NULL signals,
+    not dropped), so that coverage gaps stay visible rather than silently truncating data.
+19. As a data/platform engineer, I want KEV/EPSS/CWE ingested as standalone refresh jobs,
+    so that their daily cadence is decoupled from the NVD sweep.
+20. As a data/platform engineer, I want each refresh job recorded to the runs ledger, so
+    that I can audit when each external source was last updated.
+21. As a data/platform engineer, I want the refresh jobs to be idempotent and re-runnable,
+    so that a failed or interrupted refresh is safe to retry.
+22. As a data/platform engineer, I want the new sources stored as silver Parquet like every
+    other dataset, so that the gold build reads silver only (no new store formats).
+23. As a data/platform engineer, I want EPSS filtered to CVEs already in the warehouse, so
+    that the dataset stays lean and consistent with the referenced-only philosophy.
+24. As a data/platform engineer, I want the whole warehouse to still rebuild atomically in
+    one transaction, so that a mid-build failure rolls back to the prior good warehouse.
 
 ## Implementation Decisions
 
-**Tiers and formats**
-- Three tiers: **bronze** (immutable raw, compressed NDJSON), **silver** (typed,
-  deduplicated, month-partitioned Parquet), **gold** (DuckDB star + marts).
-- Silver format is **partitioned Parquet files** (decided), to preserve the existing
-  "DuckDB reads the stores natively / tool-agnostic files on disk" principle and to
-  keep the gold SQL change to a near 1:1 `read_json_auto` → `read_parquet` swap.
-- Bronze is partitioned by feed (published / modified) and date; silver is
-  partitioned by month (published month for the time-series axis).
+**External source clients (extraction layer; pure HTTP + parse, no persistence):**
 
-**Bronze bootstrap strategy (decided)**
-- Seize the NVD mass-modification window: run a backward-dated, raw-only **modified-
-  feed** sweep now, with `since` set just before the mass-modification timestamp, to
-  land near-complete historical bronze (including `criteria`) in one bounded sweep.
-- Fill any CVEs not touched by that sweep into silver from the existing JSON stores
-  (those rows lack `criteria` initially and are completed later by ordinary harvest).
-- The bronze sweep deliberately bypasses the JSON-store merge path: it only fetches
-  raw pages and writes them to bronze, then advances its cursor.
+- Three new clients fetch and normalize each feed, reusing the existing
+  exponential-backoff/`Retry-After` request helper already used by the CVE and CPE APIs.
+- KEV, EPSS, and CWE are each a **single bulk download**, not a per-record harvest, so the
+  sliding-window failure-rate circuit breaker used by the CPE harvest is **not** needed;
+  retry on the single request suffices.
+- KEV client parses the CISA JSON into per-CVE records: cve_id, vendor/project, product,
+  vulnerability name, date added, short description, required action, due date,
+  known-ransomware-campaign-use flag.
+- EPSS client downloads and decompresses the daily gzipped CSV, skips the model-version /
+  score-date comment header, and yields `{cve_id, epss_score, epss_percentile,
+  score_date}` records.
+- CWE client downloads the MITRE CWE list CSV and yields `{cwe_id, name, abstraction,
+  description}` records, normalizing the id to the warehouse's `CWE-<n>` form.
 
-**Module — raw fetch (modify)**
-- Split transformation out of the page iterator. The fetch layer yields raw NVD
-  vulnerability envelopes per page as `(raw_entries, next_index, total)`, with the
-  end bound pinned across resumes so `startIndex` paging stays stable. The existing
-  per-request retry (capped exponential backoff with jitter, `Retry-After`, retry on
-  429/5xx and network resets, bounded attempts) is reused unchanged.
+**Silver reference writers (typed atomic Parquet, mirroring the CPE dictionary writer):**
 
-**Module — bronze landing sink (build, deep module)**
-- Simple interface: given a feed, a time window, and a durable cursor, fetch raw
-  pages and append them verbatim to partitioned compressed NDJSON, advancing and
-  persisting the cursor only after each batch is durably written.
-- Encapsulates: window chunking (≤120 days), pagination, atomic writes (temp +
-  rename), compression, partition layout, cursor persistence, streaming-to-disk
-  (no whole-window materialization), and the circuit breaker for persistent NVD
-  outages. Re-landing overlapping pages is idempotent.
+- Three writers persist each source as a single flat Parquet file:
+  `data/silver/kev/data.parquet`, `data/silver/epss/data.parquet`,
+  `data/silver/cwe_catalog/data.parquet`.
+- Each defines an explicit per-column schema and always writes a typed file (even when
+  empty) so the gold build can `read_parquet` it unconditionally and a CVE/CWE with no
+  entry simply LEFT JOINs to NULL.
+- Writes are atomic (temp file + `os.replace`).
+- These are reference datasets, **not** month-partitioned (consistent with
+  `cpe_dictionary`), because they are keyed by CVE / CWE, not by published month.
 
-**Module — resumable sweep controller (build / extend existing fetch-state)**
-- Drives the chunked windows, owns the durable cursor (superseding the standalone
-  `last_run.txt` + `fetch_state.json` once the ledger is in place), resumes mid-feed
-  after interruption, and records progress to the runs ledger.
+**Refresh orchestrators (standalone jobs, mirroring the dictionary harvest):**
 
-**Module — bronze→silver transform (build, deep pure module)**
-- Pure functions mapping a raw payload into typed silver record sets: cve, cpe_match
-  (including the preserved raw `criteria` plus the normalized identity fields and
-  version windows), cvss (one per version × scorer), reference (url/source/tags), and
-  cwe (id/type). Deterministic and side-effect-free.
+- Three runnable modules (`python -m ...`) each: fetch via the client, write via the
+  silver writer, and record one row to the runs ledger under a distinct stage name
+  (e.g. `kev_refresh`, `epss_refresh`, `cwe_refresh`).
+- All three are **full-snapshot replace** and idempotent: each run rewrites the whole
+  reference Parquet from the freshly fetched feed, so re-running is always safe. (KEV and
+  EPSS are small enough to replace wholesale; this is simpler and more correct than
+  incremental merge for sources that publish a complete snapshot each time.)
+- EPSS is **filtered to CVE ids already present in silver** at write time, keeping the
+  dataset scoped to the warehouse; CVEs ingested later pick up EPSS on the next refresh.
+- EPSS keeps the **latest snapshot only** (no dated history rows).
+- These jobs are **not** in the steady-state critical path; they run on their own
+  schedule, decoupled from the NVD sweep.
 
-**Module — silver writer (build)**
-- Writes/merges a batch of silver rows into the correct month partition, rewriting
-  only affected partitions. Upsert semantics deduplicate by natural key and retain the
-  newer `last_modified`, mirroring the current store's replace-if-newer behavior. May
-  use DuckDB to perform the merge and emit Parquet.
+**Gold star changes (silver-reading build):**
 
-**Module — runs ledger (build, observability)**
-- Append-only record per stage run: run id, stage, feed, window, pages, rows in,
-  rows written, status, error, started/ended timestamps. Queryable (a DuckDB/SQLite
-  table) to answer freshness, coverage, and failure questions.
+- `cve_fact` gains, folded in via LEFT JOIN to the silver KEV/EPSS Parquet (like the
+  existing headline-CVSS fold): `is_kev` (boolean, derived from KEV presence),
+  `kev_date_added`, `kev_due_date`, `known_ransomware_use`, `epss_score`,
+  `epss_percentile`, `epss_score_date`. CVEs absent from a feed get FALSE/NULL.
+- KEV dates are carried as raw `DATE` attributes (not role-played `date_dim` keys), so
+  SLA/overdue math is exact and `date_dim`'s published/last-modified coverage span is not
+  disturbed.
+- New `kev_dim` keyed by `cve_id` holds KEV's descriptive text (vulnerability name, short
+  description, required action) for the detail page, keeping `cve_fact` lean.
+- `cwe_dim` is enriched: LEFT JOIN to the silver CWE catalog adds `cwe_name`,
+  `abstraction`, `description`; `cwe_id`s present in the bridge but absent from the catalog
+  keep NULL attributes. (This reverses the earlier "cwe_dim stays a bare cwe_id" decision,
+  now that a weakness mart needs readable names.)
+- `STAR_TABLES` gains `kev_dim`.
 
-**Module — gold builder (modify, minimal)**
-- The existing two-layer build (star + marts in one transaction, idempotent, no API
-  calls) is preserved; reads switch from the JSON stores to silver Parquet. Naming
-  convention (`*_fact` / `*_dim` / `*_bridge` / `*_mart`), deterministic md5 keys,
-  conformed gap-free date dimension, bridge-carried relationship attributes, headline
-  CVSS rule, and single-fact modeling are all unchanged.
+**Marts (`marts.sql`, registered in `MART_VIEWS`):**
 
-**Module — migration & validation harness (build)**
-- Builds the new tier alongside the live warehouse, then asserts the migrated star's
-  record counts reproduce the established totals (the CVE / CPE / CVSS counts recorded
-  in the pipeline checkpoint) and spot-checks key parity against the legacy warehouse,
-  gating cutover on a clean match.
+- `weakness_mart`: grain `(cwe_id, year)` over `cve_cwe_bridge → cve_fact → date_dim`,
+  joined to the enriched `cwe_dim` for the name/abstraction; measures include cve_count,
+  avg/max base_score, KEV share, average EPSS, exploit-reference share.
+- `cve_catalog_mart`: one row per CVE off `cve_fact`, adding a primary CWE and DuckDB LIST
+  columns (all `cwe_id`s; top vendors via `cve_cpe_bridge → cpe_dim`), reusing the
+  existing tags-as-LIST idiom. KEV/EPSS signals included.
+- `remediation_mart`: grain `(published month × severity × has_patch_ref ×
+  has_vendor_advisory)` with volume + avg severity, plus a KEV-overdue cohort measure
+  (in KEV, `kev_due_date` past, no patch reference).
+- All marts continue to keep NULL-signal rows (no Primary CVSS, no KEV/EPSS) rather than
+  dropping them, so coverage gaps stay visible.
 
-**Cutover (decided)**
-- Strangler pattern: live warehouse stays authoritative until validation passes; on
-  success, promote the new tier and archive the JSON stores; retire them after a grace
-  period.
+**Build/transaction model (unchanged):**
 
-**Data-quality gate**
-- Schema validation moves to the bronze→silver boundary; malformed records are
-  quarantined (a rejects dataset) rather than failing the batch.
+- Gold still builds the star + marts in a single transaction so the warehouse rebuilds
+  atomically; the new silver reads are added to the existing silver-reading schema.
+- The new sources are silver-resident, so only the silver-reading gold build is touched;
+  the legacy JSON-store gold build is **not** back-ported (see Out of Scope).
 
 ## Testing Decisions
 
-**What makes a good test here:** tests assert externally observable behavior, not
-internal structure. They pin down *what* a module guarantees (a sweep resumes without
-loss; a transform produces the right typed rows; gold reproduces the known counts; a
-run is recorded), not *how* it is implemented, so refactors do not break them.
-Network and clock are controlled via mocking/injection; no test calls the real NVD
-API or depends on wall-clock timing.
+A good test asserts **external behavior** through a module's public interface, not its
+internal mechanics. It should survive a reasonable refactor of the implementation.
 
-**Modules to be tested (all four selected):**
+Modules to be tested (all four categories confirmed):
 
-1. **Bronze landing — retry and resumability.** With mocked HTTP: an interrupted
-   sweep resumes from its persisted cursor and lands the remaining pages; a batch is
-   not marked done until its raw pages are durably written; storms of 429/503/
-   connection-reset responses are retried and eventually land; re-landing an
-   overlapping page is idempotent; the raw envelope is preserved byte-for-byte (no
-   transformation leakage into bronze); the circuit breaker stops cleanly on
-   persistent failure while preserving progress. Prior art: the existing mocked-HTTP
-   retry/backoff tests.
+- **External clients** (`kev_feed`, `epss_feed`, `cwe_catalog`) — unit-tested with
+  **mocked HTTP**, mirroring the existing retry-logic tests. Cover: correct parse of a
+  representative feed payload, the gzipped-CSV decode + header skip for EPSS, the CWE-id
+  normalization, empty/missing responses → empty result, and retry on transient failure.
+- **Silver writers** (`kev`, `epss`, `cwe_catalog`) — mirror the CPE dictionary writer
+  tests: a populated catalog round-trips through Parquet with the expected schema/types,
+  an **empty** catalog still writes a typed zero-row file, and the write is atomic. The
+  EPSS writer's **filter-to-known-CVEs** behavior is asserted here.
+- **Refresh orchestrators** (`refresh_kev`, `refresh_epss`, `refresh_cwe`) — end-to-end
+  with **injected fakes** for the client and a temp silver root: assert full-snapshot
+  replace / idempotency (re-running yields the same dataset), EPSS filtering against a
+  seeded silver `cve` dataset, and that a runs-ledger row is recorded.
+- **Gold star + marts** — built in **DuckDB `:memory:`**, mirroring the existing
+  silver-reading warehouse tests. Assert: the new `cve_fact` columns and `kev_dim` /
+  enriched `cwe_dim` populate correctly from seeded silver Parquet; CVEs absent from
+  KEV/EPSS fold to FALSE/NULL (not dropped); each mart's grain is correct; the KEV-overdue
+  cohort and weakness KEV/EPSS measures compute as expected.
 
-2. **Bronze→silver transform.** As pure-function tests over representative raw
-   payloads: `criteria` is preserved alongside the normalized identity fields; version
-   windows and the vulnerable flag map correctly; multi-version/multi-scorer CVSS
-   expands to the expected rows; references and CWEs explode correctly; deduplication
-   by natural key behaves as specified. Prior art: the existing extractor/normalizer
-   unit tests.
-
-3. **Silver→gold equivalence.** Building gold from a fixed silver fixture in an
-   in-memory DuckDB reproduces the same star/marts shape as today, the row counts
-   match the established checkpoint totals, and md5 key parity holds between the legacy
-   and migrated builds. Prior art: the existing in-memory-DuckDB warehouse load tests.
-
-4. **Runs ledger / observability.** Each stage run writes exactly one ledger record
-   with the correct window/pages/rows/status; a failed run is recorded with resumable
-   context; coverage/freshness queries return the expected values over a seeded
-   ledger. Prior art: the in-memory store/double tests for deterministic, network-free
-   assertions.
+Prior art to follow: the HTTP-mocking retry tests, the CPE-dictionary writer tests, the
+dictionary-harvest orchestrator tests, and the in-memory silver→gold warehouse tests.
 
 ## Out of Scope
 
-- A full ~25-year **published-feed** crawl for historical bronze. The mass-mod
-  modified-feed sweep plus the legacy-store union is the chosen bootstrap; an
-  authoritative published-feed backfill is a possible future, non-blocking job.
-- Completing the entire CPE dictionary **title harvest**. The migration makes it cheap
-  (driven off silver `criteria`, no re-fetch), but running it to full coverage is a
-  separate ongoing backfill, not part of this migration.
-- Reconstructing historical **bronze older than what the mass-mod sweep captures**.
-  Bronze lineage roots at the migration; this is documented, not back-filled here.
-- Changes to the **warehouse dimensional model** (the star/marts design, headline CVSS
-  rule, naming, key strategy) — preserved as-is.
-- Multi-writer/ACID table formats (Iceberg/Delta), external orchestration (Airflow),
-  and any move off a single node — noted as future doors, not built now.
-- Ingesting the **MITRE CWE catalog** (cwe_dim stays identity-only) and any move to
-  full SCD/revision history (current-state + set-once `first_ingested` is retained).
+- **EPSS history / trend-over-time.** Only the latest EPSS snapshot is stored; dated
+  history is explicitly excluded (keeps the warehouse current-state).
+- **Back-porting the new sources to the legacy JSON-store gold build.** The steady-state
+  pipeline reads silver; the JSON build is pre-migration and will not gain KEV/EPSS/CWE.
+- **Folding KEV/EPSS into the steady-state critical path.** They are standalone scheduled
+  refresh jobs.
+- **The frontend itself.** This PRD delivers the marts that drive it, not the UI.
+- **Additional marts** beyond the three named (e.g. an NVD-freshness/operational mart) —
+  deferred.
+- **Full MITRE CWE relationship graph** (parent/child, view hierarchies). Only the flat
+  name/abstraction/description per CWE is ingested.
+- **Per-CVE EPSS via the FIRST.org API.** The bulk daily CSV is the source; the per-CVE
+  API is not used.
 
 ## Further Notes
 
-- **Perishability.** The bronze bootstrap depends on NVD's current mass-modification
-  state; the modified feed only re-emits the near-complete catalog while that window
-  is open. The raw-landing sweep should be prioritized ahead of building the silver
-  and gold transforms, because bronze is durable once on disk whereas the cheap
-  capture window is not.
-- **Why the mass-mod sweep works.** NVD caps a single query on the *time* window
-  (120 days), not record count; pagination handles count. A small recent window set
-  just before the mass-modification therefore returns the whole re-stamped catalog,
-  paged, in a couple of hours of rate-limited fetching.
-- **Lineage story (capstone).** "Bronze begins at migration; pre-migration history
-  roots at the bronze captured during the mass-mod sweep." Reproducibility is
-  demonstrable: silver rebuilds from bronze, gold rebuilds from silver, both with no
-  network.
-- **Reliability gain.** Today's multi-file JSON save is not atomic across files; the
-  silver Parquet partition writes (and the single-transaction gold build) close that
-  gap.
-- **Validation oracle.** The pipeline checkpoint's recorded CVE / CPE / CVSS totals
-  are the equivalence gate the migrated warehouse must reproduce before cutover.
+- Canonical feed sources: CISA KEV `known_exploited_vulnerabilities.json`; FIRST.org EPSS
+  daily `epss_scores-YYYY-MM-DD.csv.gz`; MITRE CWE list CSV. Each should be overridable via
+  an environment variable, consistent with how `NVD_API_URL` / `NVD_CPE_API_URL` are
+  configured.
+- KEV and EPSS are public and require no API key; the existing optional `NVD_API_KEY` is
+  unrelated to them.
+- Suggested build order: (1) silver writers + clients per source, (2) refresh
+  orchestrators + ledger stages, (3) gold star changes (`cve_fact` fold-in, `kev_dim`,
+  enriched `cwe_dim`), (4) the three marts + `MART_VIEWS`, (5) tests across all four
+  categories, (6) docs (ERD, CONTEXT, lineage, operations) refresh.
+- Documentation to update on completion: the warehouse ERD (new `kev_dim`, enriched
+  `cwe_dim`, new `cve_fact` columns, three marts), the lineage doc (three new
+  silver→gold paths), and the operations doc (the three refresh jobs and their schedule).
