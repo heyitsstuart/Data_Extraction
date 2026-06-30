@@ -99,8 +99,20 @@ SELECT DISTINCT cve_id, cwe_id, cwe_type
 FROM read_parquet('{{SILVER_DIR}}/cwe/*/*.parquet')
 WHERE cwe_id IS NOT NULL;
 
--- cwe_dim: distinct CWE identifiers, natural-keyed by the CWE id string.
-CREATE OR REPLACE TABLE cwe_dim AS SELECT DISTINCT cwe_id FROM cve_cwe_bridge;
+-- cwe_dim: distinct CWE identifiers, natural-keyed by the CWE id string, enriched from the
+-- silver MITRE CWE catalog (issue 003) with a human-readable name, abstraction level, and
+-- description. A cwe_id present in the bridge but absent from the catalog (e.g.
+-- NVD-CWE-noinfo / NVD-CWE-Other) keeps NULL attributes and is not dropped. (This reverses
+-- the earlier "cwe_dim stays a bare cwe_id" decision, now that weakness_mart needs names.)
+CREATE OR REPLACE TABLE cwe_dim AS
+WITH ids AS (SELECT DISTINCT cwe_id FROM cve_cwe_bridge)
+SELECT
+    i.cwe_id,
+    cat.name        AS cwe_name,
+    cat.abstraction AS abstraction,
+    cat.description AS description
+FROM ids i
+LEFT JOIN read_parquet('{{SILVER_DIR}}/cwe_catalog/data.parquet') cat USING (cwe_id);
 
 -- cvss_dim: distinct CVSS profiles, hash-keyed on version + vector (recomputed
 -- identically to the JSON build). Source type/identifier live on the bridge.

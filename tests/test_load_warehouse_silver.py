@@ -18,6 +18,7 @@ import duckdb
 import pytest
 
 from src.silver.cpe_dictionary import write_cpe_dictionary
+from src.silver.cwe_catalog import write_cwe_catalog
 from src.silver.epss import write_epss
 from src.silver.kev import write_kev
 from src.silver.legacy_union import transform_legacy_records
@@ -57,14 +58,21 @@ def silver_root(tmp_path):
     records = transform_legacy_records(_CVE, _CPE, _CVSS)
     write_silver(records, silver_root=str(root))
     write_cpe_dictionary(_CPE_DICT, silver_root=str(root))
-    write_kev([], silver_root=str(root))   # empty by default; populated in KEV tests
-    write_epss([], silver_root=str(root))  # empty by default; populated in EPSS tests
+    write_kev([], silver_root=str(root))          # empty by default; populated in KEV tests
+    write_epss([], silver_root=str(root))         # empty by default; populated in EPSS tests
+    write_cwe_catalog([], silver_root=str(root))  # empty by default; populated in CWE tests
     return str(root)
 
 
 # EPSS scores for CVE-2024-0001 (the other CVEs have no score, to exercise the NULL fold).
 _EPSS = [{"cve_id": "CVE-2024-0001", "epss_score": 0.97531,
           "epss_percentile": 0.99012, "score_date": "2024-03-15"}]
+
+# A CWE catalog covering CWE-79 only; the fixtures' bridge also has CWE-89 (unmatched ->
+# NULL attributes), exercising the coverage-gap-stays-visible path.
+_CWE_CATALOG = [{"cwe_id": "CWE-79", "name": "Cross-site Scripting",
+                 "abstraction": "Base",
+                 "description": "Improper neutralization of input during web page gen."}]
 
 
 # A KEV catalog marking CVE-2024-0001 as known-exploited (ransomware) with CISA dates.
@@ -194,6 +202,7 @@ def test_run_from_silver_targets_scratch_and_leaves_live_untouched(tmp_path):
 
     write_kev([], silver_root=str(root))
     write_epss([], silver_root=str(root))
+    write_cwe_catalog([], silver_root=str(root))
 
     live = tmp_path / "warehouse.duckdb"
     live.write_bytes(b"LIVE-SENTINEL")          # stand-in for the authoritative warehouse
@@ -217,6 +226,7 @@ def test_load_tolerates_empty_silver_dictionary(tmp_path):
     write_cpe_dictionary([], silver_root=str(root))   # empty catalog
     write_kev([], silver_root=str(root))              # empty KEV catalog
     write_epss([], silver_root=str(root))             # empty EPSS catalog
+    write_cwe_catalog([], silver_root=str(root))      # empty CWE catalog
 
     con = duckdb.connect(":memory:")
     load_warehouse_from_silver(con, str(root))        # must not raise
@@ -330,3 +340,44 @@ def test_empty_epss_folds_all_cves_to_null(con):
     # rows are dropped.
     assert _scalar(con, "SELECT count(*) FROM cve_fact WHERE epss_score IS NOT NULL") == 0
     assert _scalar(con, "SELECT count(*) FROM cve_fact") == 3
+
+
+# --- CWE catalog enrichment of cwe_dim (issue 003) ------------------------------------
+
+@pytest.fixture
+def cwe_con(silver_root):
+    """Warehouse rebuilt from silver with a CWE catalog covering CWE-79 only."""
+    write_cwe_catalog(_CWE_CATALOG, silver_root=silver_root)
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, silver_root)
+    return connection
+
+
+def test_cwe_dim_gains_name_abstraction_description(cwe_con):
+    cols = [r[1] for r in cwe_con.execute("PRAGMA table_info('cwe_dim')").fetchall()]
+    assert cols == ["cwe_id", "cwe_name", "abstraction", "description"]
+
+
+def test_cwe_dim_matched_id_is_enriched(cwe_con):
+    row = cwe_con.execute(
+        "SELECT cwe_name, abstraction, description FROM cwe_dim WHERE cwe_id = 'CWE-79'"
+    ).fetchone()
+    assert row == ("Cross-site Scripting", "Base",
+                   "Improper neutralization of input during web page gen.")
+
+
+def test_cwe_dim_unmatched_id_keeps_null_attributes_and_is_not_dropped(cwe_con):
+    # CWE-89 is in the bridge but not in the catalog -> present with NULL attributes.
+    row = cwe_con.execute(
+        "SELECT cwe_name, abstraction, description FROM cwe_dim WHERE cwe_id = 'CWE-89'"
+    ).fetchone()
+    assert row == (None, None, None)
+    # Both distinct bridge CWEs remain in the dim (one per cwe_id, no multiplication).
+    assert _scalar(cwe_con, "SELECT count(*) FROM cwe_dim") == 2
+
+
+def test_empty_cwe_catalog_leaves_all_attributes_null(con):
+    # The default fixture writes an empty CWE catalog: every cwe_dim row keeps NULL
+    # attributes and no rows are dropped.
+    assert _scalar(con, "SELECT count(*) FROM cwe_dim WHERE cwe_name IS NOT NULL") == 0
+    assert _scalar(con, "SELECT count(*) FROM cwe_dim") == 2

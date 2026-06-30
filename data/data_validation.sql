@@ -115,6 +115,14 @@ SELECT '=== cwe_dim Sample ===' AS info;
 SELECT * FROM cwe_dim
 LIMIT 10;
 
+-- cwe_dim enrichment (issue 003): human-readable name/abstraction from the MITRE catalog.
+-- Bridge cwe_ids absent from the catalog (e.g. NVD-CWE-noinfo) keep NULL attributes.
+SELECT '=== cwe_dim enrichment Sample ===' AS info;
+SELECT cwe_id, cwe_name, abstraction
+FROM cwe_dim
+WHERE cwe_name IS NOT NULL
+LIMIT 10;
+
 SELECT '=== kev_dim Sample ===' AS info;
 SELECT * FROM kev_dim
 LIMIT 10;
