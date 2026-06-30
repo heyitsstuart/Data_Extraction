@@ -56,7 +56,7 @@ def _throttle():
 
 
 def _request_with_retry(url, params, headers=None, max_attempts=DEFAULT_MAX_ATTEMPTS,
-                        timeout=DEFAULT_TIMEOUT):
+                        timeout=DEFAULT_TIMEOUT, parse=None):
     """Make a GET request with retry logic for transient failures.
 
     Retries on retryable HTTP statuses (429, 5xx) *and* on network-level errors
@@ -65,6 +65,11 @@ def _request_with_retry(url, params, headers=None, max_attempts=DEFAULT_MAX_ATTE
     ``ConnectionResetError``) when hit too fast; treating that as retryable instead
     of fatal keeps a transient reset from crashing the whole pipeline. Uses
     exponential backoff with jitter and respects the ``Retry-After`` header.
+
+    On a 200 the response is handed to ``parse`` and its result returned; ``parse``
+    defaults to ``response.json()`` (what the NVD JSON APIs need). Non-JSON feeds (e.g.
+    the gzipped EPSS CSV) pass ``parse=lambda r: r.content`` to get the raw bytes while
+    still reusing this backoff/Retry-After logic.
     """
     attempt = 0
     backoff = 1
@@ -85,7 +90,7 @@ def _request_with_retry(url, params, headers=None, max_attempts=DEFAULT_MAX_ATTE
             status = response.status_code
             last_status = status
             if status == 200:
-                return response.json()
+                return response.json() if parse is None else parse(response)
             # Retryable statuses
             if status == 429:
                 # Use Retry-After if present

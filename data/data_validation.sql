@@ -126,6 +126,14 @@ FROM cve_fact
 WHERE is_kev
 LIMIT 10;
 
+-- EPSS signals folded onto cve_fact (issue 002): highest exploit-probability CVEs first.
+SELECT '=== cve_fact EPSS signals Sample ===' AS info;
+SELECT cve_id, epss_score, epss_percentile, epss_score_date
+FROM cve_fact
+WHERE epss_score IS NOT NULL
+ORDER BY epss_score DESC
+LIMIT 10;
+
 SELECT '=== cve_cwe_bridge Sample ===' AS info;
 SELECT * FROM cve_cwe_bridge
 LIMIT 10;

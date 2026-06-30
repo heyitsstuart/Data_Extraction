@@ -187,7 +187,14 @@ SELECT
     (k.cve_id IS NOT NULL)                                              AS is_kev,
     TRY_CAST(k.date_added AS DATE)                                      AS kev_date_added,
     TRY_CAST(k.due_date AS DATE)                                        AS kev_due_date,
-    COALESCE(k.known_ransomware_use, FALSE)                             AS known_ransomware_use
+    COALESCE(k.known_ransomware_use, FALSE)                             AS known_ransomware_use,
+    -- EPSS exploit-probability signals, folded in via LEFT JOIN to the silver EPSS
+    -- catalog (issue 002). The catalog is the latest snapshot only and is already
+    -- filtered to CVEs in silver, so this is a plain LEFT JOIN; a CVE with no EPSS row
+    -- gets NULL scores and is not dropped. score_date is TRY_CAST off silver's ISO string.
+    e.epss_score                                                        AS epss_score,
+    e.epss_percentile                                                   AS epss_percentile,
+    TRY_CAST(e.score_date AS DATE)                                      AS epss_score_date
 FROM read_parquet('{{SILVER_DIR}}/cve/*/*.parquet') c
 LEFT JOIN headline_cvss h USING (cve_id)
 LEFT JOIN (
@@ -205,7 +212,8 @@ LEFT JOIN (
         bool_or(list_contains(tags, 'Vendor Advisory')) AS has_vendor_advisory
     FROM cve_reference_bridge GROUP BY cve_id
 ) r USING (cve_id)
-LEFT JOIN read_parquet('{{SILVER_DIR}}/kev/data.parquet') k USING (cve_id);
+LEFT JOIN read_parquet('{{SILVER_DIR}}/kev/data.parquet') k USING (cve_id)
+LEFT JOIN read_parquet('{{SILVER_DIR}}/epss/data.parquet') e USING (cve_id);
 
 -- headline_cvss is an internal build scaffold, not part of the published star.
 DROP TABLE headline_cvss;

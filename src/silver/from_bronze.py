@@ -29,6 +29,7 @@ from ..ledger.runs_ledger import RunsLedger
 from ..logging_config import configure_logging, get_logger
 from .cpe_dictionary import cpe_dictionary_path, write_cpe_dictionary
 from .kev import kev_path, write_kev
+from .epss import epss_path, write_epss
 from .transform import SILVER_TABLES, SilverRecords, transform_batch
 from .writer import write_rejects, write_silver
 
@@ -151,6 +152,9 @@ def build_silver_from_bronze(*, bronze_root=BRONZE_DIR, silver_root=SILVER_DIR,
         # than failing on a missing file.
         if not os.path.exists(kev_path(silver_root)):
             write_kev([], silver_root=silver_root)
+        # Same guarantee for the EPSS catalog (issue 002), refreshed by its own job.
+        if not os.path.exists(epss_path(silver_root)):
+            write_epss([], silver_root=silver_root)
         logger.info("bronze -> silver rebuild: %d envelope(s) -> %d silver row(s), "
                     "%d reject(s), %d partition write(s)", totals["envelopes"],
                     totals["rows_out"], totals["rejects"], totals["partitions_written"])

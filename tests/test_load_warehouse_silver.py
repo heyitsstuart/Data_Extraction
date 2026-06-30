@@ -18,6 +18,7 @@ import duckdb
 import pytest
 
 from src.silver.cpe_dictionary import write_cpe_dictionary
+from src.silver.epss import write_epss
 from src.silver.kev import write_kev
 from src.silver.legacy_union import transform_legacy_records
 from src.silver.writer import write_silver
@@ -56,8 +57,14 @@ def silver_root(tmp_path):
     records = transform_legacy_records(_CVE, _CPE, _CVSS)
     write_silver(records, silver_root=str(root))
     write_cpe_dictionary(_CPE_DICT, silver_root=str(root))
-    write_kev([], silver_root=str(root))  # empty KEV by default; populated in KEV tests
+    write_kev([], silver_root=str(root))   # empty by default; populated in KEV tests
+    write_epss([], silver_root=str(root))  # empty by default; populated in EPSS tests
     return str(root)
+
+
+# EPSS scores for CVE-2024-0001 (the other CVEs have no score, to exercise the NULL fold).
+_EPSS = [{"cve_id": "CVE-2024-0001", "epss_score": 0.97531,
+          "epss_percentile": 0.99012, "score_date": "2024-03-15"}]
 
 
 # A KEV catalog marking CVE-2024-0001 as known-exploited (ransomware) with CISA dates.
@@ -126,10 +133,11 @@ def test_cve_fact_columns_are_a_superset_of_the_json_build(con, tmp_path):
     json_con = _json_warehouse(tmp_path)
     silver_cols = [r[1] for r in con.execute("PRAGMA table_info('cve_fact')").fetchall()]
     json_cols = [r[1] for r in json_con.execute("PRAGMA table_info('cve_fact')").fetchall()]
-    # JSON columns are a prefix of the silver columns (KEV columns appended at the end).
+    # JSON columns are a prefix of the silver columns (KEV + EPSS columns appended).
     assert silver_cols[:len(json_cols)] == json_cols
     assert silver_cols[len(json_cols):] == [
-        "is_kev", "kev_date_added", "kev_due_date", "known_ransomware_use"
+        "is_kev", "kev_date_added", "kev_due_date", "known_ransomware_use",
+        "epss_score", "epss_percentile", "epss_score_date",
     ]
 
 
@@ -185,6 +193,7 @@ def test_run_from_silver_targets_scratch_and_leaves_live_untouched(tmp_path):
     write_cpe_dictionary(_CPE_DICT, silver_root=str(root))
 
     write_kev([], silver_root=str(root))
+    write_epss([], silver_root=str(root))
 
     live = tmp_path / "warehouse.duckdb"
     live.write_bytes(b"LIVE-SENTINEL")          # stand-in for the authoritative warehouse
@@ -207,6 +216,7 @@ def test_load_tolerates_empty_silver_dictionary(tmp_path):
     write_silver(records, silver_root=str(root))
     write_cpe_dictionary([], silver_root=str(root))   # empty catalog
     write_kev([], silver_root=str(root))              # empty KEV catalog
+    write_epss([], silver_root=str(root))             # empty EPSS catalog
 
     con = duckdb.connect(":memory:")
     load_warehouse_from_silver(con, str(root))        # must not raise
@@ -277,3 +287,46 @@ def test_empty_kev_folds_all_cves_to_not_kev(con):
     assert _scalar(con, "SELECT count(*) FROM cve_fact WHERE is_kev") == 0
     assert _scalar(con, "SELECT count(*) FROM cve_fact") == 3
     assert _scalar(con, "SELECT count(*) FROM kev_dim") == 0
+
+
+# --- EPSS fold-in (issue 002) ---------------------------------------------------------
+
+@pytest.fixture
+def epss_con(silver_root):
+    """Warehouse rebuilt from silver with an EPSS score on CVE-2024-0001 only."""
+    write_epss(_EPSS, silver_root=silver_root)
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, silver_root)
+    return connection
+
+
+def test_epss_signals_fold_onto_cve_fact(epss_con):
+    row = epss_con.execute(
+        "SELECT epss_score, epss_percentile, epss_score_date "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0001'"
+    ).fetchone()
+    assert row[0] == 0.97531
+    assert row[1] == 0.99012
+    assert str(row[2]) == "2024-03-15"          # epss_score_date cast to a real DATE
+
+    # epss_score_date is a real DATE column; the scores are DOUBLEs.
+    types = {r[1]: r[2] for r in epss_con.execute("PRAGMA table_info('cve_fact')").fetchall()}
+    assert types["epss_score_date"] == "DATE"
+    assert types["epss_score"] == "DOUBLE"
+
+
+def test_cve_absent_from_epss_folds_to_null_and_is_not_dropped(epss_con):
+    # CVE-2024-0002 has no EPSS row: NULL scores, but still present in cve_fact.
+    row = epss_con.execute(
+        "SELECT epss_score, epss_percentile, epss_score_date "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0002'"
+    ).fetchone()
+    assert row == (None, None, None)
+    assert _scalar(epss_con, "SELECT count(*) FROM cve_fact") == 3  # no rows dropped
+
+
+def test_empty_epss_folds_all_cves_to_null(con):
+    # The default fixture writes an empty EPSS catalog: every CVE has NULL scores and no
+    # rows are dropped.
+    assert _scalar(con, "SELECT count(*) FROM cve_fact WHERE epss_score IS NOT NULL") == 0
+    assert _scalar(con, "SELECT count(*) FROM cve_fact") == 3
