@@ -13,6 +13,7 @@ import pytest
 
 from src.load.run_load import load_warehouse
 from src.silver.cpe_dictionary import write_cpe_dictionary
+from src.silver.epss import write_epss
 from src.silver.kev import write_kev
 from src.silver.legacy_union import transform_legacy_records
 from src.silver.writer import write_silver
@@ -33,7 +34,8 @@ def silver_dir(tmp_path):
     records = transform_legacy_records(_CVE, _CPE, _CVSS)
     write_silver(records, silver_root=str(root))
     write_cpe_dictionary(_CPE_DICT, silver_root=str(root))
-    write_kev([], silver_root=str(root))  # silver-only KEV catalog (issue 001)
+    write_kev([], silver_root=str(root))   # silver-only KEV catalog (issue 001)
+    write_epss([], silver_root=str(root))  # silver-only EPSS catalog (issue 002)
     return str(root)
 
 
