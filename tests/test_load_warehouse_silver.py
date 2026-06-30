@@ -18,6 +18,7 @@ import duckdb
 import pytest
 
 from src.silver.cpe_dictionary import write_cpe_dictionary
+from src.silver.kev import write_kev
 from src.silver.legacy_union import transform_legacy_records
 from src.silver.writer import write_silver
 from src.load.run_load import (
@@ -55,7 +56,22 @@ def silver_root(tmp_path):
     records = transform_legacy_records(_CVE, _CPE, _CVSS)
     write_silver(records, silver_root=str(root))
     write_cpe_dictionary(_CPE_DICT, silver_root=str(root))
+    write_kev([], silver_root=str(root))  # empty KEV by default; populated in KEV tests
     return str(root)
+
+
+# A KEV catalog marking CVE-2024-0001 as known-exploited (ransomware) with CISA dates.
+_KEV = [{
+    "cve_id": "CVE-2024-0001",
+    "vendor_project": "Apache",
+    "product": "Syncope",
+    "vulnerability_name": "Apache Syncope RCE",
+    "date_added": "2024-02-10",
+    "short_description": "Remote code execution in Apache Syncope.",
+    "required_action": "Apply updates per vendor instructions.",
+    "due_date": "2024-02-24",
+    "known_ransomware_use": True,
+}]
 
 
 @pytest.fixture
@@ -95,19 +111,26 @@ def test_md5_keys_are_identical_to_the_json_build(con, tmp_path):
 
 
 def test_star_row_counts_match_the_json_build(con, tmp_path):
-    # AC #2: the star shape/cardinality is unchanged from the JSON warehouse.
+    # The shared star shape/cardinality is unchanged from the JSON warehouse. kev_dim is a
+    # silver-only enrichment table (issue 001) the legacy JSON build does not produce, so
+    # it is excluded from this parity comparison.
     json_con = _json_warehouse(tmp_path)
-    for t in STAR_TABLES:
+    for t in (t for t in STAR_TABLES if t != "kev_dim"):
         assert _scalar(con, f"SELECT count(*) FROM {t}") == _scalar(
             json_con, f"SELECT count(*) FROM {t}"), t
 
 
-def test_cve_fact_columns_match_the_json_build(con, tmp_path):
-    # AC #2: identical column set/order on the central fact (incl. first_ingested_date_key).
+def test_cve_fact_columns_are_a_superset_of_the_json_build(con, tmp_path):
+    # The silver cve_fact keeps every JSON-build column (shape parity) and adds the KEV
+    # signal columns (issue 001), which the legacy JSON build is not back-ported to.
     json_con = _json_warehouse(tmp_path)
     silver_cols = [r[1] for r in con.execute("PRAGMA table_info('cve_fact')").fetchall()]
     json_cols = [r[1] for r in json_con.execute("PRAGMA table_info('cve_fact')").fetchall()]
-    assert silver_cols == json_cols
+    # JSON columns are a prefix of the silver columns (KEV columns appended at the end).
+    assert silver_cols[:len(json_cols)] == json_cols
+    assert silver_cols[len(json_cols):] == [
+        "is_kev", "kev_date_added", "kev_due_date", "known_ransomware_use"
+    ]
 
 
 def test_headline_cvss_rule_preserved(con):
@@ -161,6 +184,8 @@ def test_run_from_silver_targets_scratch_and_leaves_live_untouched(tmp_path):
     write_silver(records, silver_root=str(root))
     write_cpe_dictionary(_CPE_DICT, silver_root=str(root))
 
+    write_kev([], silver_root=str(root))
+
     live = tmp_path / "warehouse.duckdb"
     live.write_bytes(b"LIVE-SENTINEL")          # stand-in for the authoritative warehouse
     scratch = tmp_path / "warehouse_scratch.duckdb"
@@ -181,6 +206,7 @@ def test_load_tolerates_empty_silver_dictionary(tmp_path):
     records = transform_legacy_records(_CVE, _CPE, _CVSS)
     write_silver(records, silver_root=str(root))
     write_cpe_dictionary([], silver_root=str(root))   # empty catalog
+    write_kev([], silver_root=str(root))              # empty KEV catalog
 
     con = duckdb.connect(":memory:")
     load_warehouse_from_silver(con, str(root))        # must not raise
@@ -188,3 +214,66 @@ def test_load_tolerates_empty_silver_dictionary(tmp_path):
         "SELECT cpe_title, is_deprecated FROM cpe_dim WHERE product = 'syncope'"
     ).fetchone()
     assert enrich == (None, None)
+
+
+# --- KEV fold-in (issue 001) ----------------------------------------------------------
+
+@pytest.fixture
+def kev_con(silver_root):
+    """Warehouse rebuilt from silver with CVE-2024-0001 marked known-exploited."""
+    write_kev(_KEV, silver_root=silver_root)
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, silver_root)
+    return connection
+
+
+def test_kev_dim_is_registered_in_star_tables():
+    assert "kev_dim" in STAR_TABLES
+
+
+def test_kev_signals_fold_onto_cve_fact(kev_con):
+    # The known-exploited CVE carries the signals as raw DATE attributes + booleans.
+    row = kev_con.execute(
+        "SELECT is_kev, kev_date_added, kev_due_date, known_ransomware_use "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0001'"
+    ).fetchone()
+    assert row[0] is True
+    assert str(row[1]) == "2024-02-10"          # kev_date_added cast to a real DATE
+    assert str(row[2]) == "2024-02-24"          # kev_due_date cast to a real DATE
+    assert row[3] is True                       # known_ransomware_use
+
+    # KEV dates are real DATE columns (exact SLA/overdue math), not strings.
+    types = {r[1]: r[2] for r in kev_con.execute("PRAGMA table_info('cve_fact')").fetchall()}
+    assert types["kev_date_added"] == "DATE"
+    assert types["kev_due_date"] == "DATE"
+
+
+def test_cve_absent_from_kev_folds_to_false_null_and_is_not_dropped(kev_con):
+    # CVE-2024-0002 is not in KEV: FALSE/NULL signals, but still present in cve_fact.
+    row = kev_con.execute(
+        "SELECT is_kev, kev_date_added, kev_due_date, known_ransomware_use "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0002'"
+    ).fetchone()
+    assert row == (False, None, None, False)
+    assert _scalar(kev_con, "SELECT count(*) FROM cve_fact") == 3  # no rows dropped
+
+
+def test_kev_dim_holds_descriptive_text_keyed_by_cve(kev_con):
+    rows = kev_con.execute(
+        "SELECT vulnerability_name, short_description, required_action "
+        "FROM kev_dim WHERE cve_id = 'CVE-2024-0001'"
+    ).fetchall()
+    assert rows == [("Apache Syncope RCE",
+                     "Remote code execution in Apache Syncope.",
+                     "Apply updates per vendor instructions.")]
+    # Only known-exploited CVEs are in kev_dim; a non-KEV CVE is absent.
+    assert _scalar(kev_con,
+                   "SELECT count(*) FROM kev_dim WHERE cve_id = 'CVE-2024-0002'") == 0
+
+
+def test_empty_kev_folds_all_cves_to_not_kev(con):
+    # The default fixture writes an empty KEV catalog: every CVE is is_kev=FALSE, no
+    # rows dropped, and kev_dim is an empty (but present) table.
+    assert _scalar(con, "SELECT count(*) FROM cve_fact WHERE is_kev") == 0
+    assert _scalar(con, "SELECT count(*) FROM cve_fact") == 3
+    assert _scalar(con, "SELECT count(*) FROM kev_dim") == 0

@@ -34,6 +34,11 @@ DESCRIBE cve_cvss_bridge;
 SELECT '===== cwe_dim table summary =====' AS info;
 DESCRIBE cwe_dim;
 
+-- kev_dim (issue 001): KEV descriptive text keyed by cve_id. The scalar KEV signals
+-- (is_kev, kev_date_added, kev_due_date, known_ransomware_use) live on cve_fact above.
+SELECT '===== kev_dim table summary =====' AS info;
+DESCRIBE kev_dim;
+
 SELECT '===== cve_cwe_bridge table summary =====' AS info;
 DESCRIBE cve_cwe_bridge;
 
@@ -66,6 +71,8 @@ UNION ALL
 SELECT 'cve_cvss_bridge', COUNT(*) FROM cve_cvss_bridge
 UNION ALL
 SELECT 'cwe_dim', COUNT(*) FROM cwe_dim
+UNION ALL
+SELECT 'kev_dim', COUNT(*) FROM kev_dim
 UNION ALL
 SELECT 'cve_cwe_bridge', COUNT(*) FROM cve_cwe_bridge
 UNION ALL
@@ -106,6 +113,17 @@ LIMIT 10;
 
 SELECT '=== cwe_dim Sample ===' AS info;
 SELECT * FROM cwe_dim
+LIMIT 10;
+
+SELECT '=== kev_dim Sample ===' AS info;
+SELECT * FROM kev_dim
+LIMIT 10;
+
+-- KEV signals folded onto cve_fact: the known-exploited CVEs with their CISA dates.
+SELECT '=== cve_fact KEV signals Sample ===' AS info;
+SELECT cve_id, is_kev, kev_date_added, kev_due_date, known_ransomware_use
+FROM cve_fact
+WHERE is_kev
 LIMIT 10;
 
 SELECT '=== cve_cwe_bridge Sample ===' AS info;
