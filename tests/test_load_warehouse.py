@@ -140,7 +140,7 @@ def _scalar(con, sql):
 def test_suffix_naming_convention():
     # The new model uses *_fact / *_dim / *_bridge suffix naming, snake_case.
     assert set(STAR_TABLES) == {
-        "date_dim", "cpe_dim", "cwe_dim", "cvss_dim",
+        "date_dim", "cpe_dim", "cwe_dim", "cvss_dim", "kev_dim",
         "cve_cpe_bridge", "cve_cwe_bridge", "cve_reference_bridge", "cve_cvss_bridge",
         "cve_fact",
     }
@@ -494,9 +494,12 @@ def test_marts_harness_runs_as_part_of_load(con, store_dir):
 
 
 def test_load_is_idempotent(con, store_dir):
-    before = {t: _scalar(con, f"SELECT count(*) FROM {t}") for t in STAR_TABLES}
+    # kev_dim is a silver-only enrichment table (issue 001); the legacy JSON build here
+    # does not produce it, so it is excluded from this JSON-build idempotency check.
+    json_tables = [t for t in STAR_TABLES if t != "kev_dim"]
+    before = {t: _scalar(con, f"SELECT count(*) FROM {t}") for t in json_tables}
     load_warehouse(con, store_dir)  # full rebuild a second time
-    after = {t: _scalar(con, f"SELECT count(*) FROM {t}") for t in STAR_TABLES}
+    after = {t: _scalar(con, f"SELECT count(*) FROM {t}") for t in json_tables}
     assert before == after
 
 

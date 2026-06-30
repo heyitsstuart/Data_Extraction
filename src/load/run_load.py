@@ -23,6 +23,7 @@ STAR_TABLES = [
     "cpe_dim",
     "cwe_dim",
     "cvss_dim",
+    "kev_dim",
     "cve_cpe_bridge",
     "cve_cwe_bridge",
     "cve_reference_bridge",
@@ -108,7 +109,11 @@ def load_warehouse(con, store_dir=OUTPUT_DIR):
         con.execute("ROLLBACK")
         raise
     con.execute("COMMIT")
-    return {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in TABLES}
+    # The legacy JSON build is not back-ported to the silver-only enrichment tables
+    # (e.g. kev_dim, issue 001), so count only the tables it actually built.
+    present = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+    return {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+            for t in TABLES if t in present}
 
 
 def load_warehouse_from_silver(con, silver_dir=SILVER_DIR):
