@@ -32,6 +32,36 @@ titles / deprecation. It is harvested separately off silver `criteria` (issue 00
 harvested it is an empty (but present) Parquet, so the gold `cpe_dim` enrichment join
 LEFT JOINs to `NULL` rather than failing.
 
+## Enrichment reference datasets (KEV / EPSS / CWE catalog)
+
+Three external reference sources enrich the star with real exploitation signals and
+human-readable weakness names. Each is a **flat, typed Parquet** under `data/silver/`
+(keyed by CVE or CWE, **not** month-partitioned, like `cpe_dictionary`), populated by its
+own standalone, idempotent, ledger-recorded refresh job that runs **outside the
+steady-state critical path** (see `docs/operations.md`). Like the CPE dictionary, each is
+written typed-even-if-empty, so the gold build `read_parquet`s it unconditionally and a
+CVE/CWE with no entry simply LEFT JOINs to `NULL`/`FALSE` (never dropped).
+
+| Source | External feed | Silver dataset | Refresh job | Gold fold-in |
+| --- | --- | --- | --- | --- |
+| **CISA KEV** | `known_exploited_vulnerabilities.json` (bulk JSON, ~1.3k entries) | `data/silver/kev/data.parquet` | `python -m src.silver.refresh_kev` | `cve_fact.is_kev` / `kev_date_added` / `kev_due_date` / `known_ransomware_use` (LEFT JOIN) + `kev_dim` (descriptive text) |
+| **EPSS** | FIRST.org daily `epss_scores-YYYY-MM-DD.csv.gz` (gzipped CSV) | `data/silver/epss/data.parquet` | `python -m src.silver.refresh_epss` | `cve_fact.epss_score` / `epss_percentile` / `epss_score_date` (LEFT JOIN) |
+| **MITRE CWE catalog** | MITRE CWE list CSV (~960 entries) | `data/silver/cwe_catalog/data.parquet` | `python -m src.silver.refresh_cwe` | enriches `cwe_dim` with `cwe_name` / `abstraction` / `description` (LEFT JOIN) |
+
+Each feed URL is overridable via an environment variable (`CISA_KEV_URL`, `EPSS_FEED_URL`,
+`CWE_CATALOG_URL`), consistent with `NVD_API_URL` / `NVD_CPE_API_URL`. KEV and EPSS are
+public and need no API key. Refresh jobs are **full-snapshot replace**: each run rewrites
+the whole reference Parquet from the freshly fetched feed, so re-running is always safe.
+EPSS keeps the **latest snapshot only** and is **filtered to CVE ids already in silver** at
+write time (referenced-only, kept lean); CVEs ingested later pick up EPSS on the next
+refresh.
+
+These three sources feed the **gold marts**: `weakness_mart` (enriched `cwe_dim` +
+KEV/EPSS off `cve_fact`), `remediation_mart` (KEV `due_date` overdue cohort), and
+`cve_catalog_mart` (KEV/EPSS signals + KEV text + primary CWE name). Because the marts read
+this silver-fed enrichment, they build only on the silver-reading gold path — the retired
+legacy JSON build produces the core star only, no marts.
+
 ## Rebuilding offline (the lineage demo)
 
 Every tier below bronze regenerates from local files with **no network**:

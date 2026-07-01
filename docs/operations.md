@@ -41,6 +41,27 @@ python -m src.silver.harvest_dictionary [--limit N] [--batch-size N]
 Harvests titles/deprecation for distinct CPE `criteria` in silver and merges them into the
 silver dictionary Parquet. No CVE re-fetch. Runs once, auto-chunked, persists per chunk.
 
+### Enrichment refresh jobs (KEV / EPSS / CWE — separate, decoupled from the sweep)
+
+```bash
+python -m src.silver.refresh_kev    # CISA KEV known-exploited catalog  -> data/silver/kev/
+python -m src.silver.refresh_epss   # FIRST.org EPSS daily scores       -> data/silver/epss/
+python -m src.silver.refresh_cwe    # MITRE CWE catalog (names)         -> data/silver/cwe_catalog/
+```
+
+Three standalone, idempotent reference-refresh jobs that enrich the gold star (KEV/EPSS
+signals on `cve_fact` + `kev_dim`; readable names on `cwe_dim`) and drive the three
+enrichment marts. Each is a **single bulk download → full-snapshot replace** of its silver
+Parquet, recorded to the runs ledger under its own stage (`kev_refresh` / `epss_refresh` /
+`cwe_refresh`). They run **on their own schedule, OUTSIDE the steady-state critical path** —
+exactly like the CPE dictionary harvest, and for the same reason: their daily cadence is
+decoupled from the NVD sweep, and each writes a **distinct** silver dataset, so they never
+block or conflict with each other, with the harvest, or with a running cycle (gold simply
+reads whatever silver is current). Feed URLs are overridable via `CISA_KEV_URL` /
+`EPSS_FEED_URL` / `CWE_CATALOG_URL`; KEV and EPSS need no API key. EPSS keeps the latest
+snapshot only and is filtered to CVE ids already in silver. Being full-snapshot replace,
+they are always safe to re-run — the default recovery action is just to run the job again.
+
 ### Offline tier rebuilds (no network)
 
 ```bash
@@ -196,9 +217,11 @@ python -c "import duckdb; print(duckdb.connect('data/runs_ledger.duckdb').sql(\"
 ```
 
 Recorded stages: `bronze_sweep` (per feed), `silver_from_bronze`, `gold_load`,
-`dictionary_harvest` (+ retired legacy stages). A **`failed`** row carries the window and
-partial progress, so it agrees with the durable cursor the stage left behind — recovery is
-informed, not blind.
+`dictionary_harvest`, the enrichment refreshes `kev_refresh` / `epss_refresh` /
+`cwe_refresh` (+ retired legacy stages). A **`failed`** row carries the window and partial
+progress, so it agrees with the durable cursor the stage left behind — recovery is informed,
+not blind. Use the `*_refresh` rows to audit when each external reference source was last
+updated (e.g. `r.last_run(stage="kev_refresh")`).
 
 ---
 
@@ -241,3 +264,9 @@ is the payoff of the immutable bronze tier.
 
 **"Titles are missing in the warehouse."** Run the harvest:
 `python -m src.silver.harvest_dictionary`. Resumable; never blocks the core warehouse.
+
+**"KEV/EPSS signals or CWE names are missing/stale."** Run the relevant refresh, then
+rebuild gold: `python -m src.silver.refresh_kev` (or `refresh_epss` / `refresh_cwe`) →
+`python -m src.load`. Full-snapshot replace, always safe to re-run; a CVE/CWE absent from a
+feed simply stays `FALSE`/`NULL` (never blocks the build). Check freshness in the ledger via
+the `kev_refresh` / `epss_refresh` / `cwe_refresh` stages.

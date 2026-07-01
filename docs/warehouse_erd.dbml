@@ -33,8 +33,15 @@ Table cve_fact [headercolor: #8b2c2c] {
   attack_complexity       varchar  [null]
   privileges_required     varchar  [null]
   user_interaction        varchar  [null]
+  is_kev                  boolean  [note: 'CISA KEV known-exploited; FALSE when absent from KEV']
+  kev_date_added          date     [null, note: 'raw DATE (not a date_dim key), for exact SLA math']
+  kev_due_date            date     [null, note: 'CISA remediation deadline; raw DATE']
+  known_ransomware_use    boolean  [note: 'KEV known-ransomware-campaign flag; FALSE when absent']
+  epss_score              double   [null, note: 'EPSS exploitation probability; NULL when unscored']
+  epss_percentile         double   [null]
+  epss_score_date         date     [null, note: 'EPSS snapshot date; raw DATE']
 
-  Note: 'One row per CVE (authoritative entity list), including CVEs with no CPE (~58%) and no CVSS (~14%). Headline CVSS (Primary, newest version) folded in 1:1; missing = NULL, never a sentinel.'
+  Note: 'One row per CVE (authoritative entity list), including CVEs with no CPE (~58%) and no CVSS (~14%). Headline CVSS (Primary, newest version) folded in 1:1; missing = NULL, never a sentinel. KEV/EPSS signals folded in via LEFT JOIN to the silver KEV/EPSS reference datasets; a CVE absent from a feed gets FALSE/NULL, never dropped.'
 }
 
 // ----- Dimensions -------------------------------------------------------
@@ -69,7 +76,24 @@ Table cpe_dim [headercolor: #15803d] {
 }
 
 Table cwe_dim [headercolor: #15803d] {
-  cwe_id varchar [pk, note: 'e.g. CWE-79']
+  cwe_id      varchar [pk, note: 'e.g. CWE-79']
+  cwe_name    varchar [null, note: 'from the MITRE CWE catalog; NULL for ids absent from it (e.g. NVD-CWE-noinfo)']
+  abstraction varchar [null, note: 'MITRE abstraction level: Pillar / Class / Base / Variant']
+  description text    [null]
+
+  Note: 'Distinct CWE ids, enriched with human-readable name/abstraction/description from the silver MITRE CWE catalog (LEFT JOIN; un-catalogued ids keep NULL attributes, not dropped).'
+}
+
+// kev_dim: CISA KEV descriptive text, keyed by cve_id (one KEV entry per CVE). The scalar
+// prioritization signals (is_kev, dates, ransomware flag) live on cve_fact; this dim keeps
+// the prose off the fact for the CVE detail page.
+Table kev_dim [headercolor: #15803d] {
+  cve_id             varchar [pk, ref: - cve_fact.cve_id]
+  vulnerability_name varchar [null]
+  short_description  text    [null]
+  required_action    text    [null]
+
+  Note: 'Present only for known-exploited CVEs (subset of cve_fact). One row per KEV entry.'
 }
 
 Table cvss_dim [headercolor: #15803d] {
@@ -135,4 +159,15 @@ Table cve_reference_bridge [headercolor: #15803d] {
 //
 // Marts layer (not shown — thin CREATE OR REPLACE projections off the star, one per
 // analytical goal): cvss_methodology_mart, severity_trends_mart, exploitability_mart,
-// vendor_risk_mart. See CONTEXT.md "Marts layer".
+// vendor_risk_mart, and the three enrichment-driven marts —
+//   * weakness_mart      — per (cwe_id, year): cve_count, avg/max base_score, KEV share,
+//                          avg EPSS, exploit-ref share + the readable cwe_name/abstraction.
+//   * remediation_mart   — per (published month x severity x has_patch_ref x
+//                          has_vendor_advisory): volume + avg severity, plus a
+//                          kev_overdue_no_patch cohort (in KEV, past due_date, no patch).
+//   * cve_catalog_mart   — wide one-row-per-CVE serving table: severity/flags/counts +
+//                          KEV/EPSS signals + primary CWE + KEV text + LIST columns
+//                          (cwe_ids, top_vendors) for chip rendering without a join.
+// All marts are GOLD-tier: they read the silver-fed KEV/EPSS/CWE enrichment, so they build
+// only on the silver-reading path (the retired JSON build produces the core star only).
+// See CONTEXT.md "Marts layer".
