@@ -3,7 +3,10 @@
 Incrementally ingests CVE (Common Vulnerabilities and Exposures) data from the **NVD API v2**,
 lands it through a **medallion architecture** (bronze → silver → gold), and serves a
 **DuckDB star-schema warehouse** for analytical / research SQL. Each run fetches only what was
-published or modified since the last run, so the data set grows incrementally.
+published or modified since the last run, so the data set grows incrementally. The star is
+enriched with real exploitation signals — **CISA KEV** (known-exploited) and **EPSS**
+(exploitation probability) — and **MITRE CWE** names, driving frontend marts for weakness,
+remediation-backlog, and per-CVE catalog views.
 
 ```
 NVD API v2 ──▶ BRONZE ──▶ SILVER ──▶ GOLD ──▶ analysts / research SQL
@@ -51,6 +54,9 @@ python -c "import duckdb; print(duckdb.connect('data/warehouse.duckdb').sql('SEL
 python -m src.pipeline                         # default: one incremental medallion cycle (resumable)
 python -m src.load                             # rebuild gold from silver (no network)
 python -m src.silver.harvest_dictionary        # enrich CPE titles (separate, rate-limited, resumable)
+python -m src.silver.refresh_kev               # refresh CISA KEV known-exploited catalog (separate job)
+python -m src.silver.refresh_epss              # refresh EPSS exploitation-probability scores (separate job)
+python -m src.silver.refresh_cwe               # refresh MITRE CWE names (separate job)
 python -m src.silver.from_bronze               # rebuild silver from bronze (no network)
 python -m pytest                               # run the test suite
 ```
@@ -62,10 +68,10 @@ recipes.
 
 ```
 src/
-  extract/     NVD API v2 clients (CVE + CPE dictionary), retry/backoff
+  extract/     NVD API v2 clients (CVE + CPE dictionary) + KEV/EPSS/CWE feed clients, retry/backoff
   transform/   pure transforms: CPE/CVSS/reference extraction, normalization, merge
   bronze/      immutable raw NDJSON landing + resumable sweep
-  silver/      bronze→silver transform/writer, dictionary harvest, legacy union
+  silver/      bronze→silver transform/writer, dictionary harvest, KEV/EPSS/CWE refresh jobs, legacy union
   load/        gold: DuckDB star + marts (SQL-first), live/scratch/legacy builds
   store/       legacy JSON-store persistence (retired path)
   migrate/     migration validation + strangler cutover harness
