@@ -90,3 +90,46 @@ JOIN cpe_dim d USING (cpe_key)
 LEFT JOIN cve_fact f USING (cve_id)
 GROUP BY d.vendor, d.product
 ORDER BY cve_count DESC, max_base_score DESC NULLS LAST, d.vendor, d.product;
+
+-- weakness_mart: the weakness-class (CWE) mart for AppSec engineers and threat-intel
+-- analysts. One row per (cwe_id, publication year) over cve_cwe_bridge -> cve_fact ->
+-- date_dim, joined to the enriched cwe_dim for the human-readable name/abstraction.
+-- Measures: distinct CVE count, avg/max headline base_score, KEV share, average EPSS,
+-- and exploit-reference share. A CVE with no Primary CVSS / KEV / EPSS still contributes
+-- to cve_count (its NULL score simply drops out of avg/max), and a cwe_id absent from the
+-- MITRE catalog (e.g. NVD-CWE-noinfo) still appears with a NULL cwe_name — so coverage
+-- gaps stay visible rather than being silently truncated.
+--
+-- This is a GOLD-tier mart: it reads is_kev/epss_score off cve_fact and cwe_name off
+-- cwe_dim, both of which exist only in the silver-reading star. The distinct (cwe_id,
+-- cve_id) CTE collapses a CVE that maps the same cwe_id as both Primary and Secondary to a
+-- single contribution, so no measure double-counts on the (cwe_id, year) grain.
+CREATE OR REPLACE TABLE weakness_mart AS
+WITH weakness_cve AS (
+    SELECT DISTINCT
+        b.cwe_id,
+        f.cve_id,
+        d.year,
+        f.base_score,
+        f.is_kev,
+        f.epss_score,
+        f.has_exploit_ref
+    FROM cve_cwe_bridge b
+    JOIN cve_fact f USING (cve_id)
+    JOIN date_dim d ON f.published_date_key = d.date_key
+)
+SELECT
+    wc.cwe_id,
+    w.cwe_name,
+    w.abstraction,
+    wc.year,
+    count(*)                                                     AS cve_count,
+    round(avg(wc.base_score), 2)                                 AS avg_base_score,
+    max(wc.base_score)                                           AS max_base_score,
+    round(avg(CASE WHEN wc.is_kev THEN 1.0 ELSE 0.0 END), 4)     AS kev_share,
+    round(avg(wc.epss_score), 4)                                 AS avg_epss_score,
+    round(avg(CASE WHEN wc.has_exploit_ref THEN 1.0 ELSE 0.0 END), 4) AS exploit_ref_share
+FROM weakness_cve wc
+LEFT JOIN cwe_dim w USING (cwe_id)
+GROUP BY wc.cwe_id, w.cwe_name, w.abstraction, wc.year
+ORDER BY wc.year, cve_count DESC, wc.cwe_id;

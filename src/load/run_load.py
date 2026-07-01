@@ -32,12 +32,16 @@ STAR_TABLES = [
 ]
 
 # Derived marts built by marts.sql, in the order they are built.
-# Suffix naming to match the star: *_mart.
+# Suffix naming to match the star: *_mart. Marts are a GOLD-tier concern: they project
+# off the silver-reading star and use its enrichment (KEV/EPSS on cve_fact, names on
+# cwe_dim), so they are built only by the silver/gold path — the archived JSON build
+# (retired on the strangler cutover) no longer builds marts.
 MART_VIEWS = [
     "severity_trends_mart",
     "cvss_methodology_mart",
     "exploitability_mart",
     "vendor_risk_mart",
+    "weakness_mart",
 ]
 
 # Everything the loader reports row counts for.
@@ -95,22 +99,24 @@ def build_marts(con, store_dir=OUTPUT_DIR):
 
 
 def load_warehouse(con, store_dir=OUTPUT_DIR):
-    """Rebuild the full two-layer warehouse in ``con`` from the JSON stores.
+    """Rebuild the core star in ``con`` from the archived JSON stores (retired path).
 
-    The core star and the marts layer build inside a single transaction: on any
-    failure the prior warehouse is left untouched. The load is a full, idempotent
-    rebuild and performs no API calls. Returns a dict of table name -> row count.
+    This is the legacy JSON-store build, retired on the strangler cutover (the stores
+    were archived). It builds the core star only inside a single transaction: the marts
+    are a gold-tier concern that depend on the silver star's enrichment (KEV/EPSS on
+    cve_fact, names on cwe_dim), which this build does not produce, so it does not build
+    them. The load is a full, idempotent rebuild and performs no API calls. Returns a
+    dict of table name -> row count.
     """
     con.execute("BEGIN TRANSACTION")
     try:
         build_star(con, store_dir)
-        build_marts(con, store_dir)
     except Exception:
         con.execute("ROLLBACK")
         raise
     con.execute("COMMIT")
-    # The legacy JSON build is not back-ported to the silver-only enrichment tables
-    # (e.g. kev_dim, issue 001), so count only the tables it actually built.
+    # This build produces the core star only (no marts, no silver-only enrichment tables
+    # such as kev_dim), so count only the tables it actually built.
     present = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
     return {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
             for t in TABLES if t in present}
