@@ -60,6 +60,9 @@ DESCRIBE vendor_risk_mart;
 SELECT '===== weakness_mart summary =====' AS info;
 DESCRIBE weakness_mart;
 
+SELECT '===== remediation_mart summary =====' AS info;
+DESCRIBE remediation_mart;
+
 
 
 -- View all tables with their record count at once
@@ -91,7 +94,9 @@ SELECT 'severity_trends_mart', COUNT(*) FROM severity_trends_mart
 UNION ALL
 SELECT 'vendor_risk_mart', COUNT(*) FROM vendor_risk_mart
 UNION ALL
-SELECT 'weakness_mart', COUNT(*) FROM weakness_mart;
+SELECT 'weakness_mart', COUNT(*) FROM weakness_mart
+UNION ALL
+SELECT 'remediation_mart', COUNT(*) FROM remediation_mart;
 
 
 
@@ -180,4 +185,11 @@ LIMIT 10;
 SELECT '=== weakness_mart Sample ===' AS info;
 SELECT * FROM weakness_mart
 ORDER BY cve_count DESC, year DESC
+LIMIT 10;
+
+-- remediation_mart: patch-backlog cohorts over time. Ordered to surface the urgent
+-- overdue-known-exploited-no-patch backlog first, then the largest cohorts.
+SELECT '=== remediation_mart Sample ===' AS info;
+SELECT * FROM remediation_mart
+ORDER BY kev_overdue_no_patch DESC, cve_count DESC, year DESC, month DESC
 LIMIT 10;
