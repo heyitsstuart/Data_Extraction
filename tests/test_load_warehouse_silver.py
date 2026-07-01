@@ -558,3 +558,70 @@ def test_remediation_mart_empty_kev_has_no_overdue(con):
     # (all three CVEs) are still present.
     assert _scalar(con, "SELECT sum(kev_overdue_no_patch) FROM remediation_mart") == 0
     assert _scalar(con, "SELECT sum(cve_count) FROM remediation_mart") == 3
+
+
+# --- cve_catalog_mart (issue 006) -----------------------------------------------------
+# Reuses the weakness_con fixture (KEV + EPSS + CWE catalog all populated), so the wide
+# serving row carries real KEV/EPSS/primary-CWE values.
+
+def test_cve_catalog_mart_registered_in_mart_views():
+    assert "cve_catalog_mart" in MART_VIEWS
+
+
+def test_cve_catalog_mart_is_one_row_per_cve(weakness_con):
+    # Every cve_fact row appears exactly once, including CVE-2024-0003 (no CPE/CWE/CVSS/KEV).
+    assert _scalar(weakness_con, "SELECT count(*) FROM cve_catalog_mart") == 3
+    assert _scalar(weakness_con, "SELECT count(DISTINCT cve_id) FROM cve_catalog_mart") == 3
+    assert _scalar(weakness_con, "SELECT count(*) FROM cve_catalog_mart") == \
+        _scalar(weakness_con, "SELECT count(*) FROM cve_fact")
+
+
+def test_cve_catalog_mart_list_columns_render_as_lists(weakness_con):
+    # cwe_ids and top_vendors are DuckDB LIST columns queryable element-wise.
+    types = {r[1]: r[2] for r in weakness_con.execute(
+        "PRAGMA table_info('cve_catalog_mart')").fetchall()}
+    assert types["cwe_ids"] == "VARCHAR[]"
+    assert types["top_vendors"] == "VARCHAR[]"
+    row = weakness_con.execute(
+        "SELECT cwe_ids, top_vendors FROM cve_catalog_mart WHERE cve_id = 'CVE-2024-0001'"
+    ).fetchone()
+    assert row[0] == ["CWE-79", "CWE-89"]         # all cwe_ids, sorted
+    assert row[1] == ["apache", "linux"]          # distinct affected vendors
+
+
+def test_cve_catalog_mart_no_cwe_or_vendor_yields_empty_lists(weakness_con):
+    # CVE-2024-0003 has no CWE and no CPE: empty lists (not NULL), and it is not dropped.
+    row = weakness_con.execute(
+        "SELECT cwe_ids, top_vendors, primary_cwe_id FROM cve_catalog_mart "
+        "WHERE cve_id = 'CVE-2024-0003'"
+    ).fetchone()
+    assert row == ([], [], None)
+
+
+def test_cve_catalog_mart_primary_cwe(weakness_con):
+    # The primary CWE (id + readable name) is surfaced for the list/detail view.
+    rows = dict(weakness_con.execute(
+        "SELECT cve_id, primary_cwe_id FROM cve_catalog_mart"
+    ).fetchall())
+    assert rows == {"CVE-2024-0001": "CWE-79", "CVE-2024-0002": "CWE-79",
+                    "CVE-2024-0003": None}
+    name = _scalar(weakness_con, "SELECT primary_cwe_name FROM cve_catalog_mart "
+                   "WHERE cve_id = 'CVE-2024-0001'")
+    assert name == "Cross-site Scripting"
+
+
+def test_cve_catalog_mart_kev_epss_and_descriptive_text(weakness_con):
+    # The known-exploited CVE carries KEV signals + descriptive text and EPSS scores.
+    row = weakness_con.execute(
+        "SELECT is_kev, known_ransomware_use, epss_score, epss_percentile, "
+        "kev_vulnerability_name, kev_required_action "
+        "FROM cve_catalog_mart WHERE cve_id = 'CVE-2024-0001'"
+    ).fetchone()
+    assert row == (True, True, 0.97531, 0.99012,
+                   "Apache Syncope RCE", "Apply updates per vendor instructions.")
+    # A CVE absent from KEV/EPSS has FALSE/NULL signals but is still present.
+    row2 = weakness_con.execute(
+        "SELECT is_kev, epss_score, kev_vulnerability_name "
+        "FROM cve_catalog_mart WHERE cve_id = 'CVE-2024-0002'"
+    ).fetchone()
+    assert row2 == (False, None, None)

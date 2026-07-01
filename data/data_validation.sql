@@ -63,6 +63,9 @@ DESCRIBE weakness_mart;
 SELECT '===== remediation_mart summary =====' AS info;
 DESCRIBE remediation_mart;
 
+SELECT '===== cve_catalog_mart summary =====' AS info;
+DESCRIBE cve_catalog_mart;
+
 
 
 -- View all tables with their record count at once
@@ -96,7 +99,9 @@ SELECT 'vendor_risk_mart', COUNT(*) FROM vendor_risk_mart
 UNION ALL
 SELECT 'weakness_mart', COUNT(*) FROM weakness_mart
 UNION ALL
-SELECT 'remediation_mart', COUNT(*) FROM remediation_mart;
+SELECT 'remediation_mart', COUNT(*) FROM remediation_mart
+UNION ALL
+SELECT 'cve_catalog_mart', COUNT(*) FROM cve_catalog_mart;
 
 
 
@@ -192,4 +197,11 @@ LIMIT 10;
 SELECT '=== remediation_mart Sample ===' AS info;
 SELECT * FROM remediation_mart
 ORDER BY kev_overdue_no_patch DESC, cve_count DESC, year DESC, month DESC
+LIMIT 10;
+
+-- cve_catalog_mart: the wide one-row-per-CVE serving table (search/list/detail). Sampled
+-- most-severe first; cwe_ids / top_vendors are LIST columns rendered as chips by the UI.
+SELECT '=== cve_catalog_mart Sample ===' AS info;
+SELECT * FROM cve_catalog_mart
+ORDER BY base_score DESC NULLS LAST, cve_id
 LIMIT 10;

@@ -43,6 +43,7 @@ MART_VIEWS = [
     "vendor_risk_mart",
     "weakness_mart",
     "remediation_mart",
+    "cve_catalog_mart",
 ]
 
 # Everything the loader reports row counts for.

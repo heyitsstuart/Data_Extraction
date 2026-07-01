@@ -168,3 +168,79 @@ FROM cve_fact f
 JOIN date_dim d ON f.published_date_key = d.date_key
 GROUP BY d.year, d.month, f.base_severity, f.has_patch_ref, f.has_vendor_advisory
 ORDER BY d.year, d.month, f.base_severity NULLS FIRST, f.has_patch_ref, f.has_vendor_advisory;
+
+-- cve_catalog_mart: the wide, one-row-per-CVE serving table that powers the frontend's
+-- search / list / detail pages without re-joining the star at request time. It carries
+-- cve_fact's severity/vector/flags/counts and the folded-in KEV/EPSS signals verbatim,
+-- plus a primary CWE (id + readable name) and the KEV descriptive text for the detail page.
+--
+-- Multi-valued fields render as chips without a join via two DuckDB LIST columns (reusing
+-- the tags-as-LIST idiom): cwe_ids (all of a CVE's CWE ids, sorted) and top_vendors (the
+-- distinct affected vendors via cve_cpe_bridge -> cpe_dim, ordered by affected-CPE count so
+-- the most-present vendor leads). A CVE with no CWE / no CPE gets an EMPTY list (not NULL,
+-- not dropped) via COALESCE, so every cve_fact row appears exactly once.
+--
+-- This is a GOLD-tier mart: is_kev/epss and the enriched cwe_dim/kev_dim it reads exist
+-- only on the silver-reading star.
+CREATE OR REPLACE TABLE cve_catalog_mart AS
+WITH cwe_agg AS (
+    SELECT cve_id, list(DISTINCT cwe_id ORDER BY cwe_id) AS cwe_ids
+    FROM cve_cwe_bridge
+    GROUP BY cve_id
+),
+primary_cwe AS (
+    -- One primary CWE per CVE; min() is a deterministic tiebreak in the rare multi-Primary case.
+    SELECT cve_id, min(cwe_id) AS primary_cwe_id
+    FROM cve_cwe_bridge
+    WHERE cwe_type = 'Primary'
+    GROUP BY cve_id
+),
+vendor_agg AS (
+    SELECT cve_id, list(vendor ORDER BY n DESC, vendor) AS top_vendors
+    FROM (
+        SELECT b.cve_id, d.vendor, count(*) AS n
+        FROM cve_cpe_bridge b
+        JOIN cpe_dim d USING (cpe_key)
+        GROUP BY b.cve_id, d.vendor
+    )
+    GROUP BY cve_id
+)
+SELECT
+    f.cve_id,
+    f.published_date_key,
+    f.vuln_status,
+    f.is_rejected,
+    f.description,
+    f.base_score,
+    f.base_severity,
+    f.attack_vector,
+    f.attack_complexity,
+    f.privileges_required,
+    f.user_interaction,
+    f.product_count,
+    f.cwe_count,
+    f.reference_count,
+    f.has_patch_ref,
+    f.has_exploit_ref,
+    f.has_vendor_advisory,
+    f.is_kev,
+    f.kev_date_added,
+    f.kev_due_date,
+    f.known_ransomware_use,
+    f.epss_score,
+    f.epss_percentile,
+    f.epss_score_date,
+    pc.primary_cwe_id,
+    cw.cwe_name          AS primary_cwe_name,
+    k.vulnerability_name AS kev_vulnerability_name,
+    k.short_description  AS kev_short_description,
+    k.required_action    AS kev_required_action,
+    COALESCE(ca.cwe_ids, []::VARCHAR[])     AS cwe_ids,
+    COALESCE(va.top_vendors, []::VARCHAR[]) AS top_vendors
+FROM cve_fact f
+LEFT JOIN cwe_agg ca USING (cve_id)
+LEFT JOIN primary_cwe pc USING (cve_id)
+LEFT JOIN cwe_dim cw ON pc.primary_cwe_id = cw.cwe_id
+LEFT JOIN vendor_agg va USING (cve_id)
+LEFT JOIN kev_dim k USING (cve_id)
+ORDER BY f.cve_id;
