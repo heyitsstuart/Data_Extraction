@@ -133,3 +133,38 @@ FROM weakness_cve wc
 LEFT JOIN cwe_dim w USING (cwe_id)
 GROUP BY wc.cwe_id, w.cwe_name, w.abstraction, wc.year
 ORDER BY wc.year, cve_count DESC, wc.cwe_id;
+
+-- remediation_mart: the patch-backlog-over-time mart for vulnerability management and
+-- GRC/risk. One row per (published year, month, base_severity, has_patch_ref,
+-- has_vendor_advisory) over cve_fact -> date_dim, carrying volume + average severity so
+-- the remediation cohort mix can be trended without re-deriving the date/reference joins.
+-- Unscored CVEs keep a NULL base_severity row (their NULL score drops out of avg) so total
+-- volume is never silently truncated.
+--
+-- kev_overdue_no_patch is the urgent regulatory-deadline backlog measure: within each
+-- cohort, the count of CVEs that are in KEV, PAST their CISA due date, and carry no patch
+-- reference. "Past due" is evaluated against CURRENT_DATE, so the measure reflects the
+-- overdue backlog as of the rebuild (a CVE not yet due, or since patched, drops out). It is
+-- nonzero only in has_patch_ref = FALSE cohorts (a CVE with a patch reference is excluded by
+-- construction); summing it across the mart sizes the whole overdue-no-patch cohort, and
+-- grouping by (year, month) trends it monthly.
+--
+-- This is a GOLD-tier mart: is_kev / kev_due_date exist only on the silver-reading star.
+CREATE OR REPLACE TABLE remediation_mart AS
+SELECT
+    d.year,
+    d.month,
+    f.base_severity,
+    f.has_patch_ref,
+    f.has_vendor_advisory,
+    count(*)                    AS cve_count,
+    round(avg(f.base_score), 2) AS avg_base_score,
+    count(*) FILTER (
+        WHERE f.is_kev
+          AND f.kev_due_date < CURRENT_DATE
+          AND NOT f.has_patch_ref
+    )                           AS kev_overdue_no_patch
+FROM cve_fact f
+JOIN date_dim d ON f.published_date_key = d.date_key
+GROUP BY d.year, d.month, f.base_severity, f.has_patch_ref, f.has_vendor_advisory
+ORDER BY d.year, d.month, f.base_severity NULLS FIRST, f.has_patch_ref, f.has_vendor_advisory;

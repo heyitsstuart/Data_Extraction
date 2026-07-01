@@ -467,3 +467,94 @@ def test_weakness_mart_absent_from_empty_default_signals(con):
         "FROM weakness_mart WHERE cwe_id = 'CWE-79'"
     ).fetchone()
     assert row == (2, 0.0, None, 0.5)  # 0001 still has its Exploit reference tag
+
+
+# --- remediation_mart (issue 005) -----------------------------------------------------
+
+# A KEV catalog exercising all three overdue-cohort branches against the fixtures:
+#   0001 - past due, but HAS a Patch reference -> excluded (already remediable)
+#   0002 - past due, NO references (no patch)  -> counts (the urgent backlog)
+#   0003 - due far in the future, no patch     -> excluded (not yet overdue)
+# 2020/2999 due dates keep "past due" deterministic regardless of the rebuild date.
+_KEV_OVERDUE = [
+    {"cve_id": "CVE-2024-0001", "vendor_project": "Apache", "product": "Syncope",
+     "vulnerability_name": "Apache Syncope RCE", "date_added": "2024-02-10",
+     "short_description": "RCE.", "required_action": "Patch.",
+     "due_date": "2020-01-01", "known_ransomware_use": True},
+    {"cve_id": "CVE-2024-0002", "vendor_project": "X", "product": "Y",
+     "vulnerability_name": "Overdue no-patch", "date_added": "2024-01-10",
+     "short_description": "Overdue.", "required_action": "Patch.",
+     "due_date": "2020-01-01", "known_ransomware_use": False},
+    {"cve_id": "CVE-2024-0003", "vendor_project": "Z", "product": "W",
+     "vulnerability_name": "Not yet due", "date_added": "2024-03-05",
+     "short_description": "Future.", "required_action": "Patch.",
+     "due_date": "2999-01-01", "known_ransomware_use": False},
+]
+
+
+@pytest.fixture
+def remediation_con(silver_root):
+    """Warehouse rebuilt from silver with the overdue-cohort KEV catalog above."""
+    write_kev(_KEV_OVERDUE, silver_root=silver_root)
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, silver_root)
+    return connection
+
+
+def test_remediation_mart_registered_in_mart_views():
+    assert "remediation_mart" in MART_VIEWS
+
+
+def test_remediation_mart_shape(remediation_con):
+    cols = [r[1] for r in remediation_con.execute(
+        "PRAGMA table_info('remediation_mart')").fetchall()]
+    assert cols == [
+        "year", "month", "base_severity", "has_patch_ref", "has_vendor_advisory",
+        "cve_count", "avg_base_score", "kev_overdue_no_patch",
+    ]
+
+
+def test_remediation_mart_grain_keeps_all_cves(remediation_con):
+    # Grain (published month x severity x has_patch_ref x has_vendor_advisory). The three
+    # fixture CVEs land in three distinct cohorts; no CVE is dropped (NULL severity kept).
+    total = _scalar(remediation_con, "SELECT count(*) FROM remediation_mart")
+    distinct = _scalar(remediation_con, "SELECT count(*) FROM (SELECT DISTINCT "
+                       "year, month, base_severity, has_patch_ref, has_vendor_advisory "
+                       "FROM remediation_mart)")
+    assert total == distinct == 3
+    assert _scalar(remediation_con, "SELECT sum(cve_count) FROM remediation_mart") == 3
+    # The unscored CVEs keep NULL-severity rows (coverage gap visible).
+    assert _scalar(remediation_con,
+                   "SELECT count(*) FROM remediation_mart WHERE base_severity IS NULL") == 2
+
+
+def test_remediation_mart_kev_overdue_no_patch_measure(remediation_con):
+    # Only CVE-2024-0002 (in KEV, past due, no patch) is in the urgent backlog. 0001 is past
+    # due but has a Patch reference (excluded); 0003 is not yet due (excluded).
+    assert _scalar(remediation_con,
+                   "SELECT sum(kev_overdue_no_patch) FROM remediation_mart") == 1
+    # It sits in 0002's cohort: 2024-01, NULL severity, no patch, no vendor advisory.
+    overdue = remediation_con.execute(
+        "SELECT year, month, cve_count, kev_overdue_no_patch FROM remediation_mart "
+        "WHERE kev_overdue_no_patch > 0"
+    ).fetchall()
+    assert overdue == [(2024, 1, 1, 1)]
+    # 0001's cohort (has patch) contributes zero to the overdue backlog despite being KEV.
+    assert _scalar(remediation_con, "SELECT kev_overdue_no_patch FROM remediation_mart "
+                   "WHERE has_patch_ref") == 0
+
+
+def test_remediation_mart_volume_and_severity(remediation_con):
+    # 0001 is the only scored CVE: its cohort carries avg severity 9.8; unscored cohorts NULL.
+    row = remediation_con.execute(
+        "SELECT cve_count, avg_base_score FROM remediation_mart "
+        "WHERE base_severity = 'CRITICAL'"
+    ).fetchone()
+    assert row == (1, 9.8)
+
+
+def test_remediation_mart_empty_kev_has_no_overdue(con):
+    # The default fixture writes an empty KEV catalog: no CVE is overdue, but volume rows
+    # (all three CVEs) are still present.
+    assert _scalar(con, "SELECT sum(kev_overdue_no_patch) FROM remediation_mart") == 0
+    assert _scalar(con, "SELECT sum(cve_count) FROM remediation_mart") == 3
