@@ -26,6 +26,7 @@ from src.silver.writer import write_silver
 from src.load.run_load import (
     DEFAULT_DB_PATH,
     DEFAULT_SCRATCH_DB_PATH,
+    MART_VIEWS,
     STAR_TABLES,
     _SILVER_SCHEMA_PATH,
     _render_silver,
@@ -381,3 +382,88 @@ def test_empty_cwe_catalog_leaves_all_attributes_null(con):
     # attributes and no rows are dropped.
     assert _scalar(con, "SELECT count(*) FROM cwe_dim WHERE cwe_name IS NOT NULL") == 0
     assert _scalar(con, "SELECT count(*) FROM cwe_dim") == 2
+
+
+# --- weakness_mart (issue 004) --------------------------------------------------------
+
+@pytest.fixture
+def weakness_con(silver_root):
+    """Warehouse rebuilt from silver with KEV + EPSS + CWE-catalog all populated, so the
+    weakness mart's KEV/EPSS/name measures are exercised. CVE-2024-0001 is known-exploited,
+    EPSS-scored, and carries CWE-79 (Primary) + CWE-89 (Secondary); CVE-2024-0002 carries
+    CWE-79 (Primary) but has no Primary CVSS / KEV / EPSS (the NULL-signal contributor)."""
+    write_kev(_KEV, silver_root=silver_root)
+    write_epss(_EPSS, silver_root=silver_root)
+    write_cwe_catalog(_CWE_CATALOG, silver_root=silver_root)
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, silver_root)
+    return connection
+
+
+def test_weakness_mart_registered_in_mart_views():
+    assert "weakness_mart" in MART_VIEWS
+
+
+def test_weakness_mart_shape(weakness_con):
+    cols = [r[1] for r in weakness_con.execute(
+        "PRAGMA table_info('weakness_mart')").fetchall()]
+    assert cols == [
+        "cwe_id", "cwe_name", "abstraction", "year",
+        "cve_count", "avg_base_score", "max_base_score",
+        "kev_share", "avg_epss_score", "exploit_ref_share",
+    ]
+
+
+def test_weakness_mart_grain_is_one_row_per_cwe_year(weakness_con):
+    # Grain (cwe_id, year): no duplicate (cwe_id, year) pairs. The fixtures have CWE-79 and
+    # CWE-89, both in publication year 2024 -> exactly two rows.
+    total = _scalar(weakness_con, "SELECT count(*) FROM weakness_mart")
+    distinct = _scalar(
+        weakness_con, "SELECT count(*) FROM (SELECT DISTINCT cwe_id, year FROM weakness_mart)")
+    assert total == distinct == 2
+
+
+def test_weakness_mart_cwe79_measures(weakness_con):
+    # CWE-79 spans CVE-2024-0001 (scored 9.8, KEV, EPSS 0.97531, has Exploit ref) and
+    # CVE-2024-0002 (no Primary CVSS / KEV / EPSS / exploit ref) -> shares are 0.5.
+    row = weakness_con.execute(
+        "SELECT cwe_name, abstraction, year, cve_count, avg_base_score, max_base_score, "
+        "kev_share, avg_epss_score, exploit_ref_share "
+        "FROM weakness_mart WHERE cwe_id = 'CWE-79'"
+    ).fetchone()
+    assert row == (
+        "Cross-site Scripting", "Base", 2024,
+        2,          # both CVEs counted (the NULL-signal one is kept)
+        9.8,        # avg over the single scored CVE (NULL drops out of avg)
+        9.8,        # max
+        0.5,        # 1 of 2 CVEs in KEV
+        0.9753,     # avg EPSS over the single scored CVE
+        0.5,        # 1 of 2 CVEs has an exploit reference
+    )
+
+
+def test_weakness_mart_unnamed_cwe_still_appears(weakness_con):
+    # CWE-89 is in the bridge but absent from the MITRE catalog -> it still appears, with a
+    # NULL cwe_name (coverage gap stays visible), covering only CVE-2024-0001.
+    row = weakness_con.execute(
+        "SELECT cwe_name, abstraction, cve_count, kev_share, exploit_ref_share "
+        "FROM weakness_mart WHERE cwe_id = 'CWE-89'"
+    ).fetchone()
+    assert row == (None, None, 1, 1.0, 1.0)
+
+
+def test_weakness_mart_keeps_null_signal_cve_in_count(weakness_con):
+    # CVE-2024-0002 (CWE-79) has no Primary CVSS, no KEV, no EPSS — it must still be counted
+    # under CWE-79, so coverage gaps are visible rather than silently truncated.
+    assert _scalar(
+        weakness_con, "SELECT cve_count FROM weakness_mart WHERE cwe_id = 'CWE-79'") == 2
+
+
+def test_weakness_mart_absent_from_empty_default_signals(con):
+    # With the default (empty KEV/EPSS/CWE) fixture, the mart still builds: every CVE with a
+    # CWE contributes, shares fold to 0.0, and EPSS averages to NULL.
+    row = con.execute(
+        "SELECT cve_count, kev_share, avg_epss_score, exploit_ref_share "
+        "FROM weakness_mart WHERE cwe_id = 'CWE-79'"
+    ).fetchone()
+    assert row == (2, 0.0, None, 0.5)  # 0001 still has its Exploit reference tag

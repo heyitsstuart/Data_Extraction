@@ -57,6 +57,9 @@ DESCRIBE severity_trends_mart;
 SELECT '===== vendor_risk_mart summary =====' AS info;
 DESCRIBE vendor_risk_mart;
 
+SELECT '===== weakness_mart summary =====' AS info;
+DESCRIBE weakness_mart;
+
 
 
 -- View all tables with their record count at once
@@ -86,7 +89,9 @@ SELECT 'exploitability_mart', COUNT(*) FROM exploitability_mart
 UNION ALL
 SELECT 'severity_trends_mart', COUNT(*) FROM severity_trends_mart
 UNION ALL
-SELECT 'vendor_risk_mart', COUNT(*) FROM vendor_risk_mart;
+SELECT 'vendor_risk_mart', COUNT(*) FROM vendor_risk_mart
+UNION ALL
+SELECT 'weakness_mart', COUNT(*) FROM weakness_mart;
 
 
 
@@ -168,4 +173,11 @@ LIMIT 10;
 
 SELECT '=== vendor_risk_mart Sample ===' AS info;
 SELECT * FROM vendor_risk_mart
+LIMIT 10;
+
+-- weakness_mart: per (cwe_id, year), most-prevalent weakness classes first, with the
+-- readable CWE name and the KEV/EPSS/exploit-reference exposure measures.
+SELECT '=== weakness_mart Sample ===' AS info;
+SELECT * FROM weakness_mart
+ORDER BY cve_count DESC, year DESC
 LIMIT 10;
