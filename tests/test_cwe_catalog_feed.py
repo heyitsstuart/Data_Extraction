@@ -59,8 +59,9 @@ def test_empty_and_header_only_feeds_yield_empty_list():
             assert fetch_cwe_catalog() == []
 
 
-def test_passes_text_parser_to_retry_helper():
-    # The client must ask the retry helper for text (parse=lambda r: r.text), not JSON.
+def test_passes_bytes_parser_to_retry_helper():
+    # The client must ask the retry helper for raw bytes (parse=lambda r: r.content) —
+    # MITRE zip-compresses the payload, and .text would decode zip bytes as mojibake.
     captured = {}
 
     def fake_retry(url, params, parse=None):
@@ -69,16 +70,40 @@ def test_passes_text_parser_to_retry_helper():
 
     with patch.object(cwe_catalog, "_request_with_retry", side_effect=fake_retry):
         fetch_cwe_catalog()
-    resp = Mock(text="RAW-CSV")
-    assert captured["parse"](resp) == "RAW-CSV"
+    resp = Mock(content=b"RAW-BYTES")
+    assert captured["parse"](resp) == b"RAW-BYTES"
+
+
+def test_zip_compressed_payload_is_extracted():
+    # MITRE serves https://cwe.mitre.org/data/csv/2000.csv as a ZIP archive containing
+    # the CSV (found on the first production run) — the client must unzip it.
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("2000.csv", _csv('"79","XSS","Base","Stable","desc"'))
+
+    with patch.object(cwe_catalog, "_request_with_retry", return_value=buf.getvalue()):
+        records = fetch_cwe_catalog()
+    assert records == [{"cwe_id": "CWE-79", "name": "XSS",
+                        "abstraction": "Base", "description": "desc"}]
+
+
+def test_plain_bytes_payload_is_decoded():
+    # A mirror set via CWE_CATALOG_URL may serve the CSV uncompressed; bytes decode
+    # UTF-8 (BOM-tolerant) and parse the same.
+    body = _csv('"79","XSS","Base","Stable","desc"', bom=True).encode("utf-8")
+    with patch.object(cwe_catalog, "_request_with_retry", return_value=body):
+        assert fetch_cwe_catalog()[0]["cwe_id"] == "CWE-79"
 
 
 def test_fetch_retries_on_transient_failure():
-    # A 503 then a 200 exercises the shared _request_with_retry backoff path with a text
-    # (CSV) payload — single bulk download, retry on the one request.
+    # A 503 then a 200 exercises the shared _request_with_retry backoff path with a
+    # bytes (CSV) payload — single bulk download, retry on the one request.
     resp_503 = Mock(status_code=503, headers={})
     resp_200 = Mock(status_code=200, headers={})
-    resp_200.text = _csv('"79","XSS","Base","Stable","desc"')
+    resp_200.content = _csv('"79","XSS","Base","Stable","desc"').encode("utf-8")
 
     with patch("src.extract.cve_api.requests.get", side_effect=[resp_503, resp_200]) as get, \
             patch("src.extract.cve_api.time.sleep") as sleep, \
