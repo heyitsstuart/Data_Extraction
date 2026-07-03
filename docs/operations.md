@@ -13,6 +13,25 @@ design, see [`architecture.md`](architecture.md); to get set up, see [`setup.md`
 
 ## 1. Command surface
 
+### Normal operation — the recurring schedule
+
+Four independent jobs, each idempotent and safe to run while any other is running (they
+write disjoint datasets; the shared runs ledger retries through lock collisions):
+
+```bash
+python -m src.pipeline                    # per cycle (e.g. daily): CVEs, bronze -> silver -> gold
+python -m src.silver.refresh_dictionary   # daily/weekly: CPE title/deprecation deltas
+python -m src.silver.refresh_kev          # daily: CISA KEV catalog (exploited-in-the-wild)
+python -m src.silver.refresh_epss         # daily: EPSS scores (they change every day)
+python -m src.silver.refresh_cwe          # monthly: MITRE CWE names (nearly static)
+```
+
+Ordering does not matter: gold is rebuilt in full from whatever silver is current, so a
+refresh landing after a cycle simply shows up in the *next* gold rebuild (or run
+`python -m src.load` to fold it in immediately). One-time setup — the bulk CPE dictionary
+download (`python -m src.silver.bulk_dictionary`) — is done once per environment; after
+that, `refresh_dictionary` keeps it current forever (see §3.7 for the rare exceptions).
+
 ### Steady state (the default operating mode)
 
 ```bash
@@ -32,14 +51,45 @@ python -m src.load --scratch    # gold ← silver, into the non-authoritative sc
 python -m src.load --legacy     # retired JSON-store build (stores archived in issue 008)
 ```
 
-### CPE dictionary title harvest (separate, rate-limited, resumable)
+### CPE dictionary titles — bulk download + local resolve (preferred)
+
+```bash
+python -m src.silver.bulk_dictionary [--download-only | --resolve-only]
+```
+
+Two steps, both recorded to the runs ledger. **Download** pages the *entire* NVD CPE
+dictionary (~1.8M entries ≈ 180 max-size pages) into `data/silver/cpe_dictionary_full/`,
+landing each page atomically; an interruption or NVD outage resumes from the last landed
+page (exit 2, same re-run-to-resume contract as the sweep). **Resolve** then matches
+every unresolved silver `criteria` against that local copy — cpeMatchString-like
+wildcard semantics, zero API calls — and merges the titles into the silver dictionary
+Parquet.
+
+### CPE dictionary incremental refresh (keep the mirror fresh)
+
+```bash
+python -m src.silver.refresh_dictionary
+```
+
+Fetches only the dictionary entries NVD **modified since the last refresh**
+(`lastModStartDate` window, auto-chunked to NVD's 120-day cap — typically a page or two),
+lands them as `updates-*.parquet` beside the bulk pages (updates override pages per
+`cpe_name`), and **re-resolves the affected criteria** so retitles/deprecation flips
+propagate into the serving catalog. The window is stamped in
+`cpe_dictionary_full/refresh_state.json` only after a fully successful run; a first
+refresh baselines from the oldest bulk page's mtime. Run it on the same cadence as the
+KEV/EPSS/CWE refreshes (daily/weekly) — it is cheap, idempotent, and replaces any need
+to periodically re-download the full dictionary.
+
+### CPE dictionary title harvest (legacy per-name path)
 
 ```bash
 python -m src.silver.harvest_dictionary [--limit N] [--batch-size N]
 ```
 
-Harvests titles/deprecation for distinct CPE `criteria` in silver and merges them into the
-silver dictionary Parquet. No CVE re-fetch. Runs once, auto-chunked, persists per chunk.
+The original one-request-per-name harvest. Still works and still skips known names, but
+at ~50 req/30s a ~370k-name backlog needs days of continuous NVD uptime — use
+`bulk_dictionary` for anything more than a small top-up.
 
 ### Enrichment refresh jobs (KEV / EPSS / CWE — separate, decoupled from the sweep)
 
@@ -150,13 +200,16 @@ misbehaving run is diagnosable from `logs/pipeline.log` alone.
 
 ### 3.5 CPE title harvest stalls or aborts
 
-- **Symptom:** harvest is very slow, or exits 2 with `harvest aborted …`.
-- **What happened:** the CPE API is rate-limited (~50 req/30s with a key), so a full harvest is
-  **ongoing operational work**, not a one-shot. A breaker trip means NVD is down.
-- **Recovery:** re-run `python -m src.silver.harvest_dictionary` — it skips names already in
-  the dictionary and resumes. The core warehouse is **never** affected (titles only enrich;
-  un-harvested products show `NULL`). This is by design — see
-  [`architecture.md` §6](architecture.md).
+- **Symptom:** harvest is very slow, or exits 2 with `harvest aborted …` (or the bulk
+  download exits 2 with `Bulk download paused …`).
+- **What happened:** the CPE API is rate-limited (~50 req/30s with a key) and NVD throws
+  frequent 503 storms, so the *per-name* harvest cannot finish a large backlog. A breaker
+  trip / download pause means NVD is down right now.
+- **Recovery:** prefer the bulk path — `python -m src.silver.bulk_dictionary` downloads the
+  whole dictionary in ~140 pages (resumable per page) and resolves criteria locally with
+  zero further API calls. The per-name `harvest_dictionary` remains for small top-ups. The
+  core warehouse is **never** affected either way (titles only enrich; unresolved products
+  show `NULL`). This is by design — see [`architecture.md` §6](architecture.md).
 
 ### 3.6 Warehouse build fails mid-load
 
@@ -165,6 +218,33 @@ misbehaving run is diagnosable from `logs/pipeline.log` alone.
   **rolls back** to the prior good warehouse — there is never a half-built warehouse on disk.
 - **Recovery:** fix the cause (usually a malformed silver Parquet or a SQL change) and re-run
   `python -m src.load`. It's a full idempotent rebuild; safe to run anytime, never touches NVD.
+
+### 3.7 CPE dictionary mirror problems — and when a bulk re-download IS required
+
+The mirror (`data/silver/cpe_dictionary_full/`) is designed so a **re-download is never
+part of normal operation**: NVD never deletes dictionary entries (deprecation arrives as a
+modification), so `refresh_dictionary` can bring an arbitrarily stale mirror current — its
+window auto-chunks to NVD's 120-day cap, so even a year-long gap is a handful of requests.
+
+- **Refresh exits 2 (`Dictionary refresh paused`):** NVD is down. The window stamp was not
+  advanced; re-run the same command later. Landed updates from the aborted run are harmless
+  (idempotent — newest file wins per `cpe_name`).
+- **`refresh_state.json` deleted or missing:** not a problem. The next refresh baselines
+  from the oldest bulk page's file mtime and re-covers everything since — slower, but
+  correct (upsert).
+- **Stale titles suspected** (a product NVD retitled/deprecated still shows old data):
+  run `python -m src.silver.refresh_dictionary` — modified entries mark their
+  `(vendor, product)` criteria stale and force a re-resolve. If a specific criteria still
+  looks wrong afterwards, delete `data/silver/cpe_dictionary/data.parquet` and run
+  `python -m src.silver.bulk_dictionary --resolve-only` to rebuild the entire serving
+  catalog from the mirror (fully local, no API calls, ~1–2 h of compute).
+- **Re-download IS required only when the mirror itself is lost or damaged:** page files
+  deleted/corrupted (e.g. disk failure, a bad copy that truncated Parquets — symptom:
+  DuckDB `IO Error`/`Invalid Parquet file` from `load_full_index` or `resolve_criteria`),
+  or file mtimes destroyed *and* `refresh_state.json` lost together (the baseline would
+  be wrong). Recovery: delete `data/silver/cpe_dictionary_full/` entirely and re-run
+  `python -m src.silver.bulk_dictionary` (~180 pages, resumable per page, a few hours).
+  The serving catalog and warehouse are unaffected while it runs.
 
 ---
 
@@ -217,8 +297,10 @@ python -c "import duckdb; print(duckdb.connect('data/runs_ledger.duckdb').sql(\"
 ```
 
 Recorded stages: `bronze_sweep` (per feed), `silver_from_bronze`, `gold_load`,
-`dictionary_harvest`, the enrichment refreshes `kev_refresh` / `epss_refresh` /
-`cwe_refresh` (+ retired legacy stages). A **`failed`** row carries the window and partial
+`dictionary_bulk_download` / `dictionary_resolve` / `dictionary_refresh` (the bulk CPE
+dictionary path and its incremental refresh), `dictionary_harvest` (legacy per-name),
+the enrichment refreshes `kev_refresh` / `epss_refresh` / `cwe_refresh` (+ retired
+legacy stages). A **`failed`** row carries the window and partial
 progress, so it agrees with the durable cursor the stage left behind — recovery is informed,
 not blind. Use the `*_refresh` rows to audit when each external reference source was last
 updated (e.g. `r.last_run(stage="kev_refresh")`).
@@ -262,8 +344,9 @@ overlap safe.
 `python -m src.silver.from_bronze` (optionally `--since` to bound it). No NVD re-fetch — this
 is the payoff of the immutable bronze tier.
 
-**"Titles are missing in the warehouse."** Run the harvest:
-`python -m src.silver.harvest_dictionary`. Resumable; never blocks the core warehouse.
+**"Titles are missing in the warehouse."** Run the bulk path:
+`python -m src.silver.bulk_dictionary` (download once, resolve locally). Resumable; never
+blocks the core warehouse.
 
 **"KEV/EPSS signals or CWE names are missing/stale."** Run the relevant refresh, then
 rebuild gold: `python -m src.silver.refresh_kev` (or `refresh_epss` / `refresh_cwe`) →

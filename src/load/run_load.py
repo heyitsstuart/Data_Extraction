@@ -163,12 +163,15 @@ def run_from_silver(silver_dir=SILVER_DIR, db_path=DEFAULT_SCRATCH_DB_PATH):
     (``DEFAULT_DB_PATH``) authoritative until migration validation (issue 008) promotes
     the new tier. Returns table row counts.
     """
-    logger.info("rebuilding SCRATCH warehouse at %s from silver %s", db_path, silver_dir)
+    # Callers pick the target: the steady-state cycle passes the LIVE path, migration
+    # validation the scratch default — name the actual file, not an assumed tier.
+    tier = "SCRATCH" if db_path == DEFAULT_SCRATCH_DB_PATH else "LIVE"
+    logger.info("rebuilding %s warehouse at %s from silver %s", tier, db_path, silver_dir)
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     con = duckdb.connect(db_path)
     try:
         counts = load_warehouse_from_silver(con, silver_dir)
-        logger.info("scratch warehouse rebuilt: %s",
+        logger.info("%s warehouse rebuilt: %s", tier,
                     ", ".join(f"{t}={n}" for t, n in counts.items()))
         return counts
     finally:

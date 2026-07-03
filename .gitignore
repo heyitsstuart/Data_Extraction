@@ -52,5 +52,10 @@ logs/
 data/processed/fetch_state.json
 data/processed/fetch_state.json.tmp
 
+# Ingest high-water mark — per-machine runtime state advanced by every cycle. A
+# committed value could move another clone's cursor FORWARD on pull, silently
+# skipping data (see operations.md §4). Missing file = epoch = full backfill.
+data/last_run.txt
+
 # Scratch run logs
 _pipeline_run.log

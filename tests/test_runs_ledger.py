@@ -138,3 +138,47 @@ def test_coverage_over_time_aggregates_rows_written_by_day(tmp_path):
     assert by_day[datetime(2026, 6, 1).date()]["rows_written"] == 80
     assert by_day[datetime(2026, 6, 1).date()]["runs"] == 2
     assert by_day[datetime(2026, 6, 2).date()]["rows_written"] == 20
+
+
+# --- transient lock retry ----------------------------------------------------------
+
+def test_connect_retries_through_a_transient_lock(tmp_path, monkeypatch):
+    # Concurrent jobs (cycle + bulk dictionary + refreshes) each open the ledger for
+    # milliseconds; DuckDB's exclusive file lock makes a collision an IOException.
+    # _connect must ride through a transient lock instead of crashing the job.
+    import duckdb as _duckdb
+
+    led = _ledger(tmp_path)
+    real_connect = _duckdb.connect
+    failures = {"left": 2}
+
+    def flaky_connect(path, *a, **kw):
+        if failures["left"] > 0:
+            failures["left"] -= 1
+            raise _duckdb.IOException(
+                "IO Error: Cannot open file: being used by another process")
+        return real_connect(path, *a, **kw)
+
+    monkeypatch.setattr("src.ledger.runs_ledger.duckdb.connect", flaky_connect)
+    monkeypatch.setattr(RunsLedger, "_LOCK_RETRY_INTERVAL", 0.01)
+    led.record(stage="bronze_sweep", status="success",
+               started_at=W0, ended_at=W1)  # would previously raise
+    assert failures["left"] == 0
+    assert led.last_run(stage="bronze_sweep")["status"] == "success"
+
+
+def test_connect_gives_up_after_the_retry_deadline(tmp_path, monkeypatch):
+    import duckdb as _duckdb
+
+    led = _ledger(tmp_path)
+
+    def always_locked(path, *a, **kw):
+        raise _duckdb.IOException(
+            "IO Error: Cannot open file: being used by another process")
+
+    monkeypatch.setattr("src.ledger.runs_ledger.duckdb.connect", always_locked)
+    monkeypatch.setattr(RunsLedger, "_LOCK_RETRY_SECS", 0.05)
+    monkeypatch.setattr(RunsLedger, "_LOCK_RETRY_INTERVAL", 0.01)
+    with pytest.raises(_duckdb.IOException):
+        led.record(stage="bronze_sweep", status="success",
+                   started_at=W0, ended_at=W1)
