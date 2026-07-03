@@ -16,8 +16,9 @@ NVD API v2 ──▶ BRONZE ──▶ SILVER ──▶ GOLD ──▶ analysts /
 ```
 
 The application has been migrated from its original JSON-store pipeline to this medallion
-architecture (a strangler-fig cutover); the legacy stores are archived and the CPE dictionary
-harvest is ongoing. See [`docs/lineage.md`](docs/lineage.md) for that story.
+architecture (a strangler-fig cutover); the legacy stores are archived. CPE titles come
+from a locally mirrored NVD dictionary (bulk-downloaded once, kept fresh incrementally).
+See [`docs/lineage.md`](docs/lineage.md) for that story.
 
 ## Quick start
 
@@ -53,7 +54,8 @@ python -c "import duckdb; print(duckdb.connect('data/warehouse.duckdb').sql('SEL
 ```bash
 python -m src.pipeline                         # default: one incremental medallion cycle (resumable)
 python -m src.load                             # rebuild gold from silver (no network)
-python -m src.silver.harvest_dictionary        # enrich CPE titles (separate, rate-limited, resumable)
+python -m src.silver.bulk_dictionary           # one-time: mirror the NVD CPE dictionary + resolve titles
+python -m src.silver.refresh_dictionary        # keep CPE titles fresh (modified-entries delta, cheap)
 python -m src.silver.refresh_kev               # refresh CISA KEV known-exploited catalog (separate job)
 python -m src.silver.refresh_epss              # refresh EPSS exploitation-probability scores (separate job)
 python -m src.silver.refresh_cwe               # refresh MITRE CWE names (separate job)

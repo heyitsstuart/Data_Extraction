@@ -15,6 +15,7 @@ module is pure HTTP + parsing so it can be unit-tested with mocked requests.
 import os
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import timedelta
 
 import dotenv
 
@@ -64,6 +65,11 @@ CPE_API_URL = os.getenv(
 )
 API_KEY = os.getenv("NVD_API_KEY", "")
 
+# Page size for the *bulk* dictionary download (the API maximum). The whole ~1.4M-entry
+# dictionary is ~140 pages at this size — minutes of request budget versus the weeks a
+# one-request-per-name harvest needs.
+FULL_PAGE_SIZE = int(os.getenv("NVD_CPE_PAGE_SIZE", "10000"))
+
 
 class HarvestBreaker:
     """Sliding-window failure-rate circuit breaker for the CPE harvest.
@@ -103,6 +109,91 @@ def _english_title(titles):
         if entry.get("lang") == "en":
             return entry.get("title")
     return titles[0].get("title") if titles else None
+
+
+def _parse_products(data):
+    """Reduce an NVD CPE API response to ``{cpe_name, title, deprecated}`` entries."""
+    entries = []
+    for product in data.get("products", []) or []:
+        cpe = product.get("cpe", {}) or {}
+        name = cpe.get("cpeName")
+        if not name:
+            continue
+        entries.append({
+            "cpe_name": name,
+            "title": _english_title(cpe.get("titles")),
+            "deprecated": bool(cpe.get("deprecated", False)),
+        })
+    return entries
+
+
+def iter_full_dictionary_pages(start_index=0, page_size=FULL_PAGE_SIZE):
+    """Yield ``(entries, next_index, total)`` pages of the **entire** NVD CPE dictionary.
+
+    Unlike the per-name harvest this walks ``/cpes/2.0`` with *no* filter, so the whole
+    ~1.4M-entry dictionary arrives in ~140 max-size pages — a bulk job measured in
+    minutes of request budget, not weeks. Each page's products are reduced to the three
+    fields the silver dictionary needs (``cpe_name``, ``title``, ``deprecated``); entries
+    without a ``cpeName`` are dropped. ``start_index`` lets a caller resume from a
+    persisted cursor (the caller is responsible for durably landing each yielded page
+    before advancing). Reuses ``_request_with_retry`` — pacing, backoff, and Retry-After
+    are identical to every other NVD call.
+    """
+    params = {"resultsPerPage": page_size, "startIndex": start_index}
+    headers = {"apiKey": API_KEY} if API_KEY else None
+    logger.info("bulk dictionary: fetching CPE pages from index %d (%d/page)",
+                start_index, page_size)
+    while True:
+        data = _request_with_retry(CPE_API_URL, dict(params), headers=headers)
+        total = data.get("totalResults", 0)
+        entries = _parse_products(data)
+        next_index = params["startIndex"] + page_size
+        logger.info("bulk dictionary: page @%d — %d entr(y/ies), %d/%d",
+                    params["startIndex"], len(entries), min(next_index, total), total)
+        yield entries, next_index, total
+        if next_index >= total:
+            break
+        params["startIndex"] = next_index
+
+
+# NVD caps lastModStartDate..lastModEndDate ranges at 120 consecutive days; longer
+# refresh windows are walked in chunks under that cap.
+MAX_MOD_WINDOW = timedelta(days=115)
+
+
+def iter_modified_dictionary_pages(start, end, page_size=FULL_PAGE_SIZE):
+    """Yield ``(entries, next_index, total)`` pages of dictionary entries modified in ``[start, end]``.
+
+    The incremental complement to :func:`iter_full_dictionary_pages`: only entries NVD
+    modified (created, retitled, deprecated) inside the window are returned, so keeping
+    a local mirror fresh costs a few pages instead of a full re-download. Windows longer
+    than NVD's 120-day cap are transparently walked in :data:`MAX_MOD_WINDOW` chunks;
+    ``next_index``/``total`` are per-chunk (callers typically just consume ``entries``).
+    """
+    headers = {"apiKey": API_KEY} if API_KEY else None
+    cursor = start
+    while cursor < end:
+        chunk_end = min(cursor + MAX_MOD_WINDOW, end)
+        params = {
+            "resultsPerPage": page_size,
+            "startIndex": 0,
+            "lastModStartDate": cursor.isoformat(),
+            "lastModEndDate": chunk_end.isoformat(),
+        }
+        logger.info("dictionary refresh: fetching entries modified %s..%s",
+                    cursor.isoformat(), chunk_end.isoformat())
+        while True:
+            data = _request_with_retry(CPE_API_URL, dict(params), headers=headers)
+            total = data.get("totalResults", 0)
+            entries = _parse_products(data)
+            next_index = params["startIndex"] + page_size
+            logger.info("dictionary refresh: page @%d — %d entr(y/ies), %d/%d",
+                        params["startIndex"], len(entries), min(next_index, total), total)
+            yield entries, next_index, total
+            if next_index >= total:
+                break
+            params["startIndex"] = next_index
+        cursor = chunk_end
 
 
 def fetch_cpe_dictionary_entry(cpe_name):

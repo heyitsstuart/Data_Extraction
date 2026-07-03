@@ -18,9 +18,12 @@ That makes the harvest cheap, incremental, and resumable:
   every title gathered so far; a later run sees them as "known" and continues with the
   rest. Each run records one ``dictionary_harvest`` row to the runs ledger.
 
-Running it to *full* coverage is ongoing operational work (the dictionary has hundreds of
-thousands of names and the CPE API is rate-limited), not a one-shot — re-run it on a
-schedule and it converges.
+**Superseded for bulk work** (July 2026): at ~50 req/30s a ~370k-name backlog needs days
+of continuous NVD uptime that its 503 storms never allow — a week of day-long runs covered
+under 9% of it. :mod:`src.silver.bulk_dictionary` (mirror the whole dictionary once,
+resolve criteria locally) replaced this as the way to reach coverage, with
+:mod:`src.silver.refresh_dictionary` keeping the mirror current. This module remains for
+small targeted top-ups (a handful of names where a live NVD answer is preferable).
 
     python -m src.silver.harvest_dictionary [--limit N] [--batch-size N]
 """

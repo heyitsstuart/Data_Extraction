@@ -19,6 +19,7 @@ so the ledger is an immutable audit trail. The database file is rebuildable hist
 is kept out of version control.
 """
 
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -100,8 +101,23 @@ class RunsLedger:
         with self._connect() as con:
             con.execute(_SCHEMA)
 
+    # DuckDB holds an exclusive file lock for the lifetime of a connection, and several
+    # independent jobs (steady-state cycle, bulk dictionary, enrichment refreshes) may
+    # legitimately run at once and each open the ledger briefly. Those opens are
+    # milliseconds long, so a lock collision is transient — retry instead of crashing
+    # the whole job over a bookkeeping write.
+    _LOCK_RETRY_SECS = 15.0
+    _LOCK_RETRY_INTERVAL = 0.25
+
     def _connect(self):
-        return duckdb.connect(self.db_path)
+        deadline = time.monotonic() + self._LOCK_RETRY_SECS
+        while True:
+            try:
+                return duckdb.connect(self.db_path)
+            except duckdb.IOException:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(self._LOCK_RETRY_INTERVAL)
 
     def record(self, *, stage, status, started_at, ended_at, feed=None,
                window_start=None, window_end=None, pages=0, rows_in=0,

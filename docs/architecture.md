@@ -185,36 +185,61 @@ only a convenience denormalization.
 
 ---
 
-## 6. The CPE dictionary: referenced-only, off the critical path
+## 6. The CPE dictionary: local mirror, referenced-only serving, off the critical path
 
-Two related decisions, both about keeping the slow, rate-limited CPE-title enrichment from
-dragging on core ingest.
+The CPE-title enrichment went through two designs; both generations and the failure that
+forced the second are recorded here because the constraints still hold.
 
-**Decision A — harvest only *referenced* CPE names**, not the full NVD dictionary. The store
-holds titles/deprecation for just the CPE names that actually appear on ingested CVEs.
+**Decision A — the *serving catalog* holds only *referenced* CPE names.** The silver
+dictionary Parquet that gold joins carries titles/deprecation for just the criteria that
+actually appear on ingested CVEs.
 
-*Why:* the full NVD CPE dictionary is enormous and mostly irrelevant to the CVEs we hold.
-Referenced-only keeps the enrichment proportional to the data and lets the warehouse `LEFT
-JOIN` titles in pure SQL (so an un-harvested product simply shows `NULL` title, never a
-failure).
+*Why:* it keeps the gold join proportional to the data, and the warehouse `LEFT JOIN`s
+titles in pure SQL — an unresolved product simply shows `NULL` title, never a failure.
+This is also why **dictionary coverage never gates anything**: not the cycle, not
+migration validation (which checks count and md5-key parity only).
 
-**Decision B — keep the harvest off the ingest critical path.** The title harvest is a
-**separate, resumable, rate-limited job** (`python -m src.silver.harvest_dictionary`), not a
-step of `python -m src.pipeline`. Driven off silver's stored `criteria`, it needs **no CVE
-re-fetch**.
+**Decision B — keep dictionary work off the ingest critical path.** All dictionary jobs
+are **separate, resumable jobs**, never steps of `python -m src.pipeline`.
 
-*Why this matters (a real failure we designed around):* when NVD mass-modifies its catalog, a
-tiny date window suddenly returns ~every CVE. With the harvest inline, the cursor / `last_run`
-advance was gated behind *thousands* of slow per-name CPE lookups — a single cycle could
-take hours and stall the high-water mark. Pulling the harvest out means a cycle does only
+*Why this matters (a real failure we designed around):* when NVD mass-modifies its
+catalog, a tiny date window suddenly returns ~every CVE. With title lookups inline, the
+cursor / `last_run` advance was gated behind *thousands* of slow per-name CPE lookups — a
+single cycle could take hours and stall the high-water mark. Off-path, a cycle does only
 sweep → silver → gold and advances promptly; titles fill in on their own schedule and only
 ever enrich (never block) the warehouse.
 
-The harvest is itself hardened: ~8 retries per lookup ride through a *misfiring* server, while
-a **run-spanning failure-rate circuit breaker** (`HarvestBreaker`) stops the run fast when NVD
-is genuinely *down* — and because the breaker spans the whole run, even a tiny batch size
-can't defeat it. On a trip it persists everything harvested so far, records a `failed` ledger
-row with resume context, and exits 2 (resumable). See [`operations.md`](operations.md).
+**Decision C — fetch by bulk mirror, not per-name lookups** (July 2026 revision). The
+first-generation harvest (`harvest_dictionary`, retained for small top-ups) asked NVD one
+`cpeMatchString` question per criteria. *That approach cannot finish*: at ~50 req/30s and
+~370k referenced criteria, it needs days of continuous NVD uptime, and NVD's chronic 503
+storms guarantee it never gets them — a week of day-long runs had covered 8.7% of the
+backlog. The replacement (`python -m src.silver.bulk_dictionary`) downloads the **entire**
+dictionary (~1.8M entries ≈ 180 max-size pages, one evening even through outages) into a
+local mirror (`silver/cpe_dictionary_full/`, per-page Parquets, resume cursor derived from
+the files on disk), then **resolves criteria locally** with cpeMatchString-like wildcard
+matching — zero API calls for the entire backlog. The counterintuitive lesson: fetching
+*everything* is ~2,000× fewer requests than fetching only what you need one name at a
+time. Decision A still holds — the full mirror is a *fetch* optimization; the serving
+catalog stays referenced-only.
+
+**Decision D — keep the mirror fresh incrementally, never by re-download.**
+`python -m src.silver.refresh_dictionary` fetches only entries NVD modified since the
+last refresh (`lastModStartDate` window, auto-chunked to NVD's 120-day cap — typically a
+page or two), lands them as `updates-*.parquet` that override the bulk pages per
+`cpe_name`, and **re-resolves the criteria whose products changed** (the "stale keys"),
+so retitles and deprecation flips propagate instead of the catalog being write-once.
+NVD never deletes dictionary entries (deprecation *is* a modification), so an
+arbitrarily old mirror always catches up incrementally; re-downloading is disaster
+recovery only. The refresh window stamp (`refresh_state.json`) advances only after a
+fully successful land + re-resolve, so failed runs re-cover their window (idempotent
+upsert — the newest file wins per name).
+
+The legacy per-name harvest remains hardened for its top-up role: ~8 retries per lookup
+ride through a *misfiring* server, while a **run-spanning failure-rate circuit breaker**
+(`HarvestBreaker`) stops the run fast when NVD is genuinely *down*. On a trip it persists
+everything harvested so far, records a `failed` ledger row, and exits 2 (resumable).
+See [`operations.md`](operations.md) for the runbook.
 
 ---
 
@@ -262,7 +287,11 @@ failure**, instead of leaving operational state scattered across loose files.
   alone, which is only a coarse high-water mark.
 
 Stages recorded: `bronze_sweep` (per feed), `silver_from_bronze`, `gold_load`,
-`dictionary_harvest` (+ the retired legacy stages).
+`dictionary_bulk_download` / `dictionary_resolve` / `dictionary_refresh`,
+`dictionary_harvest` (legacy per-name), `kev_refresh` / `epss_refresh` / `cwe_refresh`
+(+ the retired legacy stages). The ledger database is opened briefly by each of these
+concurrent jobs; `RunsLedger` retries through DuckDB's exclusive-file-lock collisions
+(bounded, ~15s) so simultaneous jobs never crash on bookkeeping.
 
 ---
 
@@ -298,7 +327,8 @@ git-ignored artifacts are always one command away from being regenerated.
 | 5 | Gold full rebuild in one transaction | No drift, crash-safe, trivially cheap at current scale |
 | 6 | `cve_fact` one row per CVE incl. childless ones | Coverage questions are answerable; NULL not sentinel |
 | 7 | Version windows on the bridge, md5 keys on `cpe_dim` | Preserve dedup; content-derived keys hash identically across builds |
-| 8 | CPE dictionary referenced-only, harvested off-path | Mass-modify events can't stall ingest; enrichment never blocks |
+| 8 | CPE dictionary: bulk local mirror + local resolve, off-path | Per-name harvest can't finish under NVD rate limits/outages; mass-modify events can't stall ingest; enrichment never blocks |
+| 8b | Dictionary freshness via `lastModified` refresh + stale re-resolve | No re-downloads ever; retitles/deprecations propagate (catalog not write-once) |
 | 9 | Retry + circuit-breaker + cursor on every network stage | Survive NVD's flakiness/outages without losing or double-counting |
 | 10 | Append-only runs ledger | Operational freshness/coverage as queryable, immutable history |
 | 11 | Validate against JSON schema before any write | Fail closed at the trust boundary |
