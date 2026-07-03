@@ -6,8 +6,11 @@ the KEV (001) and EPSS (002) clients this is a *single bulk download* reusing
 ``_request_with_retry`` (no circuit breaker, no API key); the feed URL is overridable via
 ``CWE_CATALOG_URL``.
 
-The payload is plain CSV text (the client requests ``parse=lambda r: r.text``). MITRE's
-CSV header looks like::
+MITRE serves the payload **zip-compressed** (the ``.csv`` URL returns a ZIP archive
+containing the CSV — discovered on the first production run; the raw bytes start with
+``PK\\x03\\x04``), so the client fetches bytes and transparently extracts the CSV member;
+a plain-text payload (e.g. a mirror set via ``CWE_CATALOG_URL``) is accepted as-is.
+MITRE's CSV header looks like::
 
     "CWE-ID","Name","Weakness Abstraction","Status","Description","Extended Description",...
 
@@ -23,6 +26,7 @@ orchestrator live alongside it.
 import csv
 import io
 import os
+import zipfile
 
 import dotenv
 
@@ -51,16 +55,40 @@ def _normalize_cwe_id(raw):
     return f"CWE-{num}" if num else None
 
 
+def _payload_text(raw):
+    """The CSV text of a catalog payload, whatever the transport wrapped it in.
+
+    MITRE serves the ``.csv`` URL as a ZIP archive; a payload starting with the ZIP
+    magic has its first ``.csv`` member extracted. Bytes are decoded as UTF-8
+    (BOM-tolerant); ``str`` passes through (a mirror serving plain text just works).
+    """
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    if raw[:4] == b"PK\x03\x04":
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            names = archive.namelist()
+            csv_name = next((n for n in names if n.lower().endswith(".csv")),
+                            names[0] if names else None)
+            if csv_name is None:
+                return ""
+            raw = archive.read(csv_name)
+    return raw.decode("utf-8-sig", errors="replace")
+
+
 def _parse_cwe_csv(text):
     """Parse the MITRE CWE CSV text into normalized ``{cwe_id, name, abstraction,
     description}`` records.
 
     Strips a leading UTF-8 BOM (MITRE's CSV often carries one, which would otherwise
     corrupt the first header name), normalizes the id, and skips rows with no usable id.
+    ``newline=''`` keeps the reader from mangling the embedded newlines MITRE's quoted
+    description fields contain.
     """
     text = text.lstrip(chr(0xFEFF))  # strip a leading UTF-8 BOM if present
     out = []
-    for row in csv.DictReader(io.StringIO(text)):
+    for row in csv.DictReader(io.StringIO(text, newline="")):
         cwe_id = _normalize_cwe_id(row.get("CWE-ID"))
         if cwe_id is None:
             continue
@@ -76,11 +104,13 @@ def _parse_cwe_csv(text):
 def fetch_cwe_catalog():
     """Fetch the MITRE CWE catalog and return normalized per-CWE records.
 
-    Single bulk CSV download via the shared retry helper (no API key, no params); the CSV
-    text is parsed and ids normalized to ``CWE-<n>``. An empty or header-only feed yields
-    ``[]``. Each record is ``{cwe_id, name, abstraction, description}``.
+    Single bulk download via the shared retry helper (no API key, no params). The raw
+    bytes are fetched (MITRE zip-compresses the payload — see :func:`_payload_text`),
+    the CSV extracted/decoded, and ids normalized to ``CWE-<n>``. An empty or
+    header-only feed yields ``[]``. Each record is ``{cwe_id, name, abstraction,
+    description}``.
     """
-    text = _request_with_retry(CWE_CATALOG_URL, {}, parse=lambda r: r.text)
-    records = _parse_cwe_csv(text or "")
+    raw = _request_with_retry(CWE_CATALOG_URL, {}, parse=lambda r: r.content)
+    records = _parse_cwe_csv(_payload_text(raw))
     logger.info("cwe catalog: parsed %d weakness definition(s)", len(records))
     return records
