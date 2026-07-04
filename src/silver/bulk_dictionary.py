@@ -20,9 +20,11 @@ steps:
    whole backlog resolves in one run.
 
 Entries already in the silver dictionary (from prior harvests) are kept and skipped,
-and each step records one runs-ledger row. NVD publishes new dictionary entries over
-time; to refresh, delete ``cpe_dictionary_full/`` and re-run the download (criteria
-already resolved are not re-resolved).
+and each step records one runs-ledger row. This module is the **one-time** bulk load;
+NVD keeps publishing new and edited entries, but staying fresh does **not** mean
+re-running this download — that is the job of the cheap incremental
+:mod:`.refresh_dictionary`, which pulls only the entries modified since the last refresh
+and re-resolves just the touched criteria.
 
     python -m src.silver.bulk_dictionary [--download-only | --resolve-only]
 """
@@ -200,7 +202,7 @@ def _component_matches(pattern, value):
     return pattern.lower() == value.lower()
 
 
-def load_full_index(silver_root=SILVER_DIR):
+def load_full_index(silver_root=SILVER_DIR, *, only_keys=None):
     """Index the downloaded dictionary by ``(vendor, product)`` for O(1) bucket lookup.
 
     Reads the bulk ``page-*`` files plus any incremental ``updates-*`` files, keeping
@@ -208,24 +210,38 @@ def load_full_index(silver_root=SILVER_DIR):
     updates (timestamp-named, so lexically ordered) override earlier ones. Each bucket
     holds ``(components, title, deprecated)`` tuples. Returns ``None`` when no pages
     are downloaded yet (caller decides how to report that).
+
+    ``only_keys`` — a set of ``(vendor, product)`` tuples — restricts the read to just
+    those buckets (pushed down into SQL via ``split_part`` on ``cpe_name``), so an
+    *incremental refresh* materializes only the handful of touched buckets instead of the
+    whole ~1.8M-entry mirror. Omit it (the bulk one-time resolve) to index everything.
     """
     files = _page_files(silver_root)
     if not files:
         return None
     files = [f.replace("\\", "/") for f in files + _update_files(silver_root)]
+    where, params = "", [files]
+    if only_keys:
+        pairs = list(only_keys)
+        placeholders = ", ".join(["(?, ?)"] * len(pairs))
+        # vendor is the 4th colon-field of a cpe:2.3 name, product the 5th (see _components).
+        where = ("WHERE (lower(split_part(cpe_name, ':', 4)), "
+                 f"lower(split_part(cpe_name, ':', 5))) IN ({placeholders})")
+        params.extend(v for pair in pairs for v in pair)
     con = duckdb.connect()
     try:
         rows = con.execute(
-            """
+            f"""
             SELECT cpe_name, title, deprecated FROM (
                 SELECT cpe_name, title, deprecated, row_number() OVER (
                     PARTITION BY cpe_name
                     ORDER BY (filename LIKE '%updates-%') DESC, filename DESC
                 ) AS rn
                 FROM read_parquet(?, filename = true)
+                {where}
             ) WHERE rn = 1
             """,
-            [files],
+            params,
         ).fetchall()
     finally:
         con.close()
@@ -234,8 +250,9 @@ def load_full_index(silver_root=SILVER_DIR):
         comps = _components(name)
         key = (comps[1].lower(), comps[2].lower())  # vendor, product
         index.setdefault(key, []).append((comps, title, bool(deprecated)))
-    logger.info("bulk dictionary: indexed %d entr(y/ies) across %d vendor/product buckets",
-                len(rows), len(index))
+    scope = "touched-bucket" if only_keys else "full"
+    logger.info("cpe dictionary: indexed %d entr(y/ies) across %d vendor/product bucket(s) "
+                "(%s scope)", len(rows), len(index), scope)
     return index
 
 
@@ -282,10 +299,15 @@ def resolve_criteria(*, silver_root=SILVER_DIR, ledger=None, stale_keys=None):
     just changed (an incremental refresh landed updates for them) — forces the matching
     criteria to be *re*-resolved instead of skipped as known, so title edits and
     deprecation flips propagate into the serving catalog rather than staying write-once.
+    It *also* scopes the work to those buckets: only the mirror's touched buckets are
+    indexed, and only criteria in a touched bucket are candidates — the rest cannot have
+    changed, so an incremental refresh does not re-attempt every one of the ~90k criteria
+    that match nothing (the dominant cost when this ran the full sweep every time).
+    Omit ``stale_keys`` (the bulk one-time resolve) to sweep the whole backlog.
 
     Raises ``FileNotFoundError`` when no bulk download has been landed yet.
     """
-    index = load_full_index(silver_root)
+    index = load_full_index(silver_root, only_keys=stale_keys)
     if index is None:
         raise FileNotFoundError(
             f"no bulk dictionary pages under {full_dictionary_dir(silver_root)} - "
@@ -301,6 +323,8 @@ def resolve_criteria(*, silver_root=SILVER_DIR, ledger=None, stale_keys=None):
         merged = fresh
     known = len(merged)
     candidates = [c for c in dict.fromkeys(criteria) if c not in merged]
+    if stale_keys:
+        candidates = [c for c in candidates if vendor_product_key(c) in stale_keys]
 
     def _run(handle=None):
         if handle is not None:

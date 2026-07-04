@@ -18,6 +18,7 @@ import duckdb
 
 from ..config.config import SILVER_DIR
 from ..logging_config import get_logger
+from .bulk_insert import bulk_insert
 
 logger = get_logger(__name__)
 
@@ -49,12 +50,11 @@ def write_cpe_dictionary(entries, silver_root=SILVER_DIR):
     con = duckdb.connect()
     try:
         con.execute(f"CREATE OR REPLACE TEMP TABLE _dict ({coldefs})")
-        if entries:
-            placeholders = ", ".join("?" * len(cols))
-            con.executemany(
-                f"INSERT INTO _dict VALUES ({placeholders})",
-                [[e.get(c) for c in cols] for e in entries],
-            )
+        # Bulk insert (chunked multi-row VALUES): the catalog is ~277k rows and is
+        # rewritten in full on every resolve, so the row-by-row path this replaced took
+        # hours. Bound params keep NULL titles as NULL and need no escaping for titles
+        # carrying commas/quotes.
+        bulk_insert(con, "_dict", _DICT_SCHEMA, ([e.get(c) for c in cols] for e in entries))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = os.path.join(os.path.dirname(path), f".tmp-{uuid.uuid4().hex}.parquet")
         con.execute(f"COPY _dict TO '{tmp.replace(chr(92), '/')}' (FORMAT PARQUET)")
