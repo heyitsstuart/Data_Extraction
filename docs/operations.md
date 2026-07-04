@@ -28,11 +28,49 @@ python -m src.silver.refresh_epss         # daily: EPSS scores (they change ever
 python -m src.silver.refresh_cwe          # monthly: MITRE CWE names (nearly static)
 ```
 
-Ordering does not matter: gold is rebuilt in full from whatever silver is current, so a
-refresh landing after a cycle simply shows up in the *next* gold rebuild (or run
-`python -m src.load` to fold it in immediately). One-time setup — the bulk CPE dictionary
+Ordering does not matter *for correctness*: gold is rebuilt in full from whatever silver is
+current, so a refresh landing after a cycle simply shows up in the *next* gold rebuild (or
+run `python -m src.load` to fold it in immediately). One-time setup — the bulk CPE dictionary
 download (`python -m src.silver.bulk_dictionary`) — is done once per environment; after
 that, `refresh_dictionary` keeps it current forever (see §3.7 for the rare exceptions).
+
+### Recommended daily schedule (the order to actually run)
+
+While ordering is not required for correctness, this order maximizes **same-day freshness** —
+the enrichment jobs see the CVEs this cycle just ingested, and a final gold rebuild folds
+everything in at once:
+
+```bash
+python -m src.pipeline                    # 1. ingest today's CVEs (bronze->silver->gold), advance last_run
+python -m src.silver.refresh_kev          # 2. KEV   -> silver
+python -m src.silver.refresh_epss         # 3. EPSS  -> silver (filtered to CVEs now in silver)
+python -m src.silver.refresh_cwe          # 4. CWE   -> silver
+python -m src.silver.refresh_dictionary   # 5. CPE title/deprecation deltas -> re-resolve touched criteria
+python -m src.load                        # 6. rebuild gold, folding in steps 2-5' enrichment
+```
+
+Why this order: step 1 brings silver current **before** enrichment, so `refresh_epss` (filtered
+to CVE ids already in silver) and `refresh_dictionary` (resolves silver `criteria`) enrich
+today's new CVEs *this* cycle instead of next. Steps 2–5 write disjoint datasets and are
+order-independent among themselves. The pipeline in step 1 already built gold, but steps 2–5
+land after it, so step 6 is a final gold rebuild that folds today's enrichment in immediately.
+
+**Typical timing** (measured 2026-07-04, ~15 h ingest window, NVD API key set; all exit 0):
+
+| Step | Job | Elapsed | Notes |
+|------|-----|---------|-------|
+| 1 | `src.pipeline` | ~3 min | network-bound sweep; scales with window size / CVE volume |
+| 2 | `refresh_kev` | ~1 min | mostly the CISA bulk download |
+| 3 | `refresh_epss` | ~20 s | ~345k scores (was ~3.2 h before the bulk-write fix) |
+| 4 | `refresh_cwe` | ~20 s | ~970 definitions |
+| 5 | `refresh_dictionary` | seconds–minutes | seconds when nothing changed; a couple of minutes on a large delta |
+| 6 | `src.load` | ~1.5 min | full star + marts rebuild over ~345k CVEs |
+
+End-to-end ≈ **6–7 minutes**. Cadence tuning: steps 1–3 genuinely change daily; `refresh_cwe`
+can drop to weekly/monthly (MITRE publishes rarely); `refresh_dictionary` is cheap enough to
+keep daily. Because each job exits fast and holds a per-stage lock, wiring steps 1–6 as a single
+scheduled script is safe — if a slow NVD day makes one run overrun into the next tick, the
+overlapping run exits **3** (§3.8) instead of double-hammering NVD.
 
 ### Steady state (the default operating mode)
 
