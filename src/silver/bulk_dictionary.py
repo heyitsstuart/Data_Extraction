@@ -41,6 +41,7 @@ import duckdb
 from ..config.config import SILVER_DIR
 from ..extract.cpe_dictionary import iter_full_dictionary_pages
 from ..ledger.runs_ledger import RunsLedger
+from ..ledger.stage_lock import StageAlreadyRunning, StageLock
 from ..logging_config import configure_logging, get_logger
 from ..store.cpe_dictionary_store import to_dictionary_record
 from .cpe_dictionary import write_cpe_dictionary
@@ -51,11 +52,15 @@ logger = get_logger(__name__)
 # Stage names recorded in the runs ledger, one row per step.
 DOWNLOAD_STAGE = "dictionary_bulk_download"
 RESOLVE_STAGE = "dictionary_resolve"
+# Lock name for the whole bulk job (download + resolve), so two bulk runs never overlap.
+BULK_STAGE = "dictionary_bulk"
 
 # Same contract as the harvest CLI: exit 2 means "NVD unavailable, progress preserved,
 # re-run the same command to resume" — distinct from a real failure.
 EXIT_OK = 0
 EXIT_RESUMABLE = 2
+# Exit code when another instance of this stage already holds the lock (see stage_lock).
+EXIT_LOCKED = 3
 
 
 def full_dictionary_dir(silver_root=SILVER_DIR):
@@ -360,7 +365,7 @@ def resolve_criteria(*, silver_root=SILVER_DIR, ledger=None, stale_keys=None):
 
 
 def main(argv=None, *, download=download_full_dictionary, resolve=resolve_criteria,
-         ledger_factory=RunsLedger):
+         ledger_factory=RunsLedger, lock=None):
     """``python -m src.silver.bulk_dictionary`` — bulk download, then resolve locally."""
     parser = argparse.ArgumentParser(
         prog="python -m src.silver.bulk_dictionary",
@@ -377,26 +382,33 @@ def main(argv=None, *, download=download_full_dictionary, resolve=resolve_criter
                       help="Only resolve criteria against an already-landed download.")
     args = parser.parse_args(argv)
     configure_logging()
-    ledger = ledger_factory()
 
-    if not args.resolve_only:
-        try:
-            dl = download(silver_root=args.silver_root, ledger=ledger)
-        except RuntimeError as exc:
-            print(f"Bulk download paused - NVD persistently unavailable.\n  {exc}")
-            print("  Pages landed so far are persisted. Re-run the same command to resume.")
-            return EXIT_RESUMABLE
-        print(f"Bulk download complete - {dl['entries']} entr(y/ies) in {dl['pages']} "
-              f"page(s) this run (resumed from index {dl['resumed_from']}; dictionary "
-              f"total {dl['total']}).")
+    lock = lock if lock is not None else StageLock(BULK_STAGE)
+    try:
+        with lock:
+            ledger = ledger_factory()
+            if not args.resolve_only:
+                try:
+                    dl = download(silver_root=args.silver_root, ledger=ledger)
+                except RuntimeError as exc:
+                    print(f"Bulk download paused - NVD persistently unavailable.\n  {exc}")
+                    print("  Pages landed so far are persisted. Re-run the same command "
+                          "to resume.")
+                    return EXIT_RESUMABLE
+                print(f"Bulk download complete - {dl['entries']} entr(y/ies) in {dl['pages']} "
+                      f"page(s) this run (resumed from index {dl['resumed_from']}; dictionary "
+                      f"total {dl['total']}).")
 
-    if not args.download_only:
-        summary = resolve(silver_root=args.silver_root, ledger=ledger)
-        print(f"Resolve complete - {summary['criteria']} distinct criteria in silver, "
-              f"{summary['known']} already known; resolved {summary['resolved']} of "
-              f"{summary['candidates']} candidate(s) locally ({summary['unmatched']} "
-              f"unmatched). Zero API calls. Recorded to the runs ledger.")
-    return EXIT_OK
+            if not args.download_only:
+                summary = resolve(silver_root=args.silver_root, ledger=ledger)
+                print(f"Resolve complete - {summary['criteria']} distinct criteria in silver, "
+                      f"{summary['known']} already known; resolved {summary['resolved']} of "
+                      f"{summary['candidates']} candidate(s) locally ({summary['unmatched']} "
+                      f"unmatched). Zero API calls. Recorded to the runs ledger.")
+            return EXIT_OK
+    except StageAlreadyRunning as exc:
+        print(f"Bulk dictionary skipped - {exc}. Not starting a second run.")
+        return EXIT_LOCKED
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ import argparse
 from ..config.config import SILVER_DIR
 from ..extract.kev_feed import fetch_kev_catalog
 from ..ledger.runs_ledger import RunsLedger
+from ..ledger.stage_lock import StageAlreadyRunning, StageLock
 from ..logging_config import configure_logging, get_logger
 from .kev import write_kev
 
@@ -25,6 +26,9 @@ logger = get_logger(__name__)
 
 # Stage name recorded in the runs ledger for a KEV-refresh run.
 LEDGER_STAGE = "kev_refresh"
+
+# Exit code when another instance of this stage already holds the lock (see stage_lock).
+EXIT_LOCKED = 3
 
 
 def refresh_kev(*, silver_root=SILVER_DIR, ledger=None, fetcher=fetch_kev_catalog):
@@ -51,7 +55,7 @@ def refresh_kev(*, silver_root=SILVER_DIR, ledger=None, fetcher=fetch_kev_catalo
         return _run(handle)
 
 
-def main(argv=None, *, refresh=refresh_kev, ledger_factory=RunsLedger):
+def main(argv=None, *, refresh=refresh_kev, ledger_factory=RunsLedger, lock=None):
     """``python -m src.silver.refresh_kev`` — refresh silver KEV, recorded & idempotent."""
     parser = argparse.ArgumentParser(
         prog="python -m src.silver.refresh_kev",
@@ -63,7 +67,13 @@ def main(argv=None, *, refresh=refresh_kev, ledger_factory=RunsLedger):
     args = parser.parse_args(argv)
     configure_logging()
 
-    summary = refresh(silver_root=args.silver_root, ledger=ledger_factory())
+    lock = lock if lock is not None else StageLock(LEDGER_STAGE)
+    try:
+        with lock:
+            summary = refresh(silver_root=args.silver_root, ledger=ledger_factory())
+    except StageAlreadyRunning as exc:
+        print(f"KEV refresh skipped - {exc}. Not starting a second run.")
+        return EXIT_LOCKED
     print(f"KEV refresh complete - fetched {summary['fetched']} known-exploited "
           f"entr(y/ies), wrote {summary['written']} to silver. Recorded to the runs ledger.")
     return 0

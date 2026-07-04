@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from ..config.config import SILVER_DIR
 from ..extract.cpe_dictionary import iter_modified_dictionary_pages
 from ..ledger.runs_ledger import RunsLedger
+from ..ledger.stage_lock import StageAlreadyRunning, StageLock
 from ..logging_config import configure_logging, get_logger
 from .bulk_dictionary import (
     _page_files,
@@ -51,6 +52,10 @@ STATE_FILENAME = "refresh_state.json"
 
 EXIT_OK = 0
 EXIT_RESUMABLE = 2
+# Exit code when another instance of this stage already holds the lock (see stage_lock).
+# StageAlreadyRunning subclasses RuntimeError, so the lock is acquired *outside* the
+# RuntimeError-as-resumable handler below to keep the two cases distinct.
+EXIT_LOCKED = 3
 
 
 def _state_path(silver_root=SILVER_DIR):
@@ -138,7 +143,7 @@ def refresh_dictionary(*, silver_root=SILVER_DIR, ledger=None,
         return _run(handle)
 
 
-def main(argv=None, *, refresh=refresh_dictionary, ledger_factory=RunsLedger):
+def main(argv=None, *, refresh=refresh_dictionary, ledger_factory=RunsLedger, lock=None):
     """``python -m src.silver.refresh_dictionary`` — incremental mirror refresh + re-resolve."""
     parser = argparse.ArgumentParser(
         prog="python -m src.silver.refresh_dictionary",
@@ -151,12 +156,19 @@ def main(argv=None, *, refresh=refresh_dictionary, ledger_factory=RunsLedger):
     args = parser.parse_args(argv)
     configure_logging()
 
+    lock = lock if lock is not None else StageLock(LEDGER_STAGE)
     try:
-        summary = refresh(silver_root=args.silver_root, ledger=ledger_factory())
-    except RuntimeError as exc:
-        print(f"Dictionary refresh paused - NVD persistently unavailable.\n  {exc}")
-        print("  The refresh window was not advanced. Re-run the same command to resume.")
-        return EXIT_RESUMABLE
+        with lock:
+            try:
+                summary = refresh(silver_root=args.silver_root, ledger=ledger_factory())
+            except RuntimeError as exc:
+                print(f"Dictionary refresh paused - NVD persistently unavailable.\n  {exc}")
+                print("  The refresh window was not advanced. Re-run the same command "
+                      "to resume.")
+                return EXIT_RESUMABLE
+    except StageAlreadyRunning as exc:
+        print(f"Dictionary refresh skipped - {exc}. Not starting a second run.")
+        return EXIT_LOCKED
 
     window = f"{summary['window_start'].isoformat()} .. {summary['window_end'].isoformat()}"
     if not summary["entries"]:

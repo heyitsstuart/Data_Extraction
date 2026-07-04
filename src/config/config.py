@@ -26,5 +26,11 @@ LEDGER_DB = os.path.join(
 LOG_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "logs"
 )
+# Stage locks: one lockfile per stage so a scheduled job never runs concurrently with a
+# still-running instance of itself (the pipeline's "never a second run of the same job"
+# rule). Ephemeral coordination state, kept out of version control like the ledger.
+LOCK_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "locks"
+)
 API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0")
 API_KEY = os.getenv("NVD_API_KEY", "")

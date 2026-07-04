@@ -24,6 +24,10 @@ data/warehouse_scratch.duckdb.wal
 data/runs_ledger.duckdb
 data/runs_ledger.duckdb.wal
 
+# Per-stage run locks (see src/ledger/stage_lock.py) — ephemeral coordination files
+# held only for the duration of a run, never meaningful across machines or commits.
+data/locks/
+
 # Large pipeline output stores (100s of MB each) — rebuildable by re-running the
 # pipeline against NVD. Committing them bloats the repo and makes VS Code freeze
 # (git diff + watcher + indexing on ~1GB of JSON). Kept on disk, out of version control.
