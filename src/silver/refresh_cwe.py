@@ -18,6 +18,7 @@ import argparse
 from ..config.config import SILVER_DIR
 from ..extract.cwe_catalog import fetch_cwe_catalog
 from ..ledger.runs_ledger import RunsLedger
+from ..ledger.stage_lock import StageAlreadyRunning, StageLock
 from ..logging_config import configure_logging, get_logger
 from .cwe_catalog import write_cwe_catalog
 
@@ -25,6 +26,9 @@ logger = get_logger(__name__)
 
 # Stage name recorded in the runs ledger for a CWE-refresh run.
 LEDGER_STAGE = "cwe_refresh"
+
+# Exit code when another instance of this stage already holds the lock (see stage_lock).
+EXIT_LOCKED = 3
 
 
 def refresh_cwe(*, silver_root=SILVER_DIR, ledger=None, fetcher=fetch_cwe_catalog):
@@ -50,7 +54,7 @@ def refresh_cwe(*, silver_root=SILVER_DIR, ledger=None, fetcher=fetch_cwe_catalo
         return _run(handle)
 
 
-def main(argv=None, *, refresh=refresh_cwe, ledger_factory=RunsLedger):
+def main(argv=None, *, refresh=refresh_cwe, ledger_factory=RunsLedger, lock=None):
     """``python -m src.silver.refresh_cwe`` — refresh silver CWE catalog, recorded & idempotent."""
     parser = argparse.ArgumentParser(
         prog="python -m src.silver.refresh_cwe",
@@ -62,7 +66,13 @@ def main(argv=None, *, refresh=refresh_cwe, ledger_factory=RunsLedger):
     args = parser.parse_args(argv)
     configure_logging()
 
-    summary = refresh(silver_root=args.silver_root, ledger=ledger_factory())
+    lock = lock if lock is not None else StageLock(LEDGER_STAGE)
+    try:
+        with lock:
+            summary = refresh(silver_root=args.silver_root, ledger=ledger_factory())
+    except StageAlreadyRunning as exc:
+        print(f"CWE refresh skipped - {exc}. Not starting a second run.")
+        return EXIT_LOCKED
     print(f"CWE refresh complete - fetched {summary['fetched']} weakness definition(s), "
           f"wrote {summary['written']} to silver. Recorded to the runs ledger.")
     return 0

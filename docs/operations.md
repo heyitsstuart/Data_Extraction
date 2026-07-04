@@ -15,8 +15,10 @@ design, see [`architecture.md`](architecture.md); to get set up, see [`setup.md`
 
 ### Normal operation — the recurring schedule
 
-Four independent jobs, each idempotent and safe to run while any other is running (they
-write disjoint datasets; the shared runs ledger retries through lock collisions):
+Four independent jobs, each idempotent and safe to run while any *other* is running (they
+write disjoint datasets; the shared runs ledger retries through lock collisions). Each job
+will **not** run concurrently with a second copy of *itself*, though: a per-stage lock makes
+the second invocation exit **3** immediately without doing work (see §2 and §3.8):
 
 ```bash
 python -m src.pipeline                    # per cycle (e.g. daily): CVEs, bronze -> silver -> gold
@@ -79,7 +81,11 @@ propagate into the serving catalog. The window is stamped in
 `cpe_dictionary_full/refresh_state.json` only after a fully successful run; a first
 refresh baselines from the oldest bulk page's mtime. Run it on the same cadence as the
 KEV/EPSS/CWE refreshes (daily/weekly) — it is cheap, idempotent, and replaces any need
-to periodically re-download the full dictionary.
+to periodically re-download the full dictionary. Runtime is **seconds to a couple of
+minutes**: the re-resolve indexes only the touched `(vendor, product)` buckets and rewrites
+the serving catalog with a bulk NDJSON load — not the hours the old full-index reload +
+row-by-row write cost (see [`architecture.md` §4/§6](architecture.md)). A run that appears
+to hang for *hours* is a regression, not normal.
 
 ### CPE dictionary title harvest (legacy per-name path)
 
@@ -145,6 +151,7 @@ python -m src.pipeline.backfill_cpe_dictionary  # legacy title backfill (re-fetc
 |------|---------|-----------|
 | `0` | Success — the cycle/job completed. | Nothing. |
 | `2` | **Resumable pause.** NVD is persistently unavailable (steady-state `CircuitOpen`) or the harvest breaker tripped (`HarvestAborted`). Progress is **preserved**; no traceback. | **Re-run the same command** once NVD recovers. It resumes the same window. |
+| `3` | **Already running.** Another instance of this same stage holds its lock (`… skipped - stage '<stage>' is already running …`). No work was done; no traceback. | Nothing — the first run is still going. If you're certain it isn't, see §3.8 (stale lock). |
 | non-zero (other) | An unexpected error propagated (with traceback). | Read `logs/pipeline.log`, fix the cause, re-run. Durable progress is still preserved. |
 
 Exit `2` is the designed-for "wait and retry" signal — safe to wire into a scheduler that
@@ -237,7 +244,8 @@ window auto-chunks to NVD's 120-day cap, so even a year-long gap is a handful of
   `(vendor, product)` criteria stale and force a re-resolve. If a specific criteria still
   looks wrong afterwards, delete `data/silver/cpe_dictionary/data.parquet` and run
   `python -m src.silver.bulk_dictionary --resolve-only` to rebuild the entire serving
-  catalog from the mirror (fully local, no API calls, ~1–2 h of compute).
+  catalog from the mirror (fully local, no API calls; a few minutes — the full-index load
+  plus a bulk NDJSON rewrite, no longer the hours the old row-by-row write took).
 - **Re-download IS required only when the mirror itself is lost or damaged:** page files
   deleted/corrupted (e.g. disk failure, a bad copy that truncated Parquets — symptom:
   DuckDB `IO Error`/`Invalid Parquet file` from `load_full_index` or `resolve_criteria`),
@@ -245,6 +253,23 @@ window auto-chunks to NVD's 120-day cap, so even a year-long gap is a handful of
   be wrong). Recovery: delete `data/silver/cpe_dictionary_full/` entirely and re-run
   `python -m src.silver.bulk_dictionary` (~180 pages, resumable per page, a few hours).
   The serving catalog and warehouse are unaffected while it runs.
+
+### 3.8 Stage skipped — "already running" (exit 3)
+
+- **Symptom:** a job prints `… skipped - stage '<stage>' is already running (pid N on HOST
+  since …). Not starting a second run.` and exits **3**. Nothing was written.
+- **What happened:** a per-stage lock (`data/locks/<stage>.lock`) is held by another live
+  instance of the same job — usually a previous run that is still going (e.g. a slow
+  `refresh_dictionary`) overlapping the next scheduler tick, or a manual re-run on top of a
+  scheduled one. This is the guard working as designed: it prevents two copies from doubling
+  the NVD request rate and racing on the same Parquet.
+- **Recovery:** normally **none** — let the first run finish; the scheduler's next tick will
+  succeed. Confirm the holder is real with the pid in the message (or check the ledger for an
+  in-flight stage). **Stale lock (rare):** if the holding process is genuinely gone (hard
+  crash/power loss) the *next* run detects the dead pid and reclaims the lock automatically —
+  so simply re-running clears it. Only if that somehow fails, delete the specific
+  `data/locks/<stage>.lock` by hand and re-run. The lockfile is ephemeral coordination state
+  (git-ignored); deleting it never affects data.
 
 ---
 
@@ -315,6 +340,7 @@ updated (e.g. `r.last_run(stage="kev_refresh")`).
 | `data/bronze/sweep_<feed>.cursor.json` | In-flight sweep resume point (pinned window + page index) | Present only mid-sweep; pinned across resumes. |
 | `data/processed/fetch_state.json` | Legacy in-flight fetch cursor | Present only mid-window on the legacy path; deleted on completion. |
 | `data/runs_ledger.duckdb` | Append-only audit history | Immutable; rebuildable. |
+| `data/locks/<stage>.lock` | Per-stage run lock (pid+host+start) — see §3.8 | Held only for a run's duration; released on exit; stale locks auto-reclaimed. |
 | `data/bronze/…` | Immutable raw replay log | Append-only; never mutated. |
 | `data/silver/…` | Typed Parquet | Rebuildable from bronze offline. |
 | `data/warehouse.duckdb` | Live gold warehouse | Rebuildable from silver in one transaction. |

@@ -22,6 +22,7 @@ date string (as silver ``cve`` stores ``published``); the gold build ``TRY_CAST`
 ``DATE``.
 """
 
+import glob
 import os
 import uuid
 
@@ -29,6 +30,7 @@ import duckdb
 
 from ..config.config import SILVER_DIR
 from ..logging_config import get_logger
+from .bulk_insert import bulk_insert
 
 logger = get_logger(__name__)
 
@@ -46,17 +48,21 @@ def epss_path(silver_root=SILVER_DIR):
     return os.path.join(silver_root, "epss", "data.parquet")
 
 
+def _cve_glob(silver_root):
+    """Forward-slashed glob over the silver ``cve`` month partitions (for read_parquet)."""
+    return os.path.join(silver_root, "cve", "month=*", "data.parquet").replace("\\", "/")
+
+
 def known_cve_ids(silver_root=SILVER_DIR):
     """The set of ``cve_id``s present in the silver ``cve`` dataset.
 
     Returns an empty set when the silver ``cve`` dataset does not exist yet (nothing is
     "known", so EPSS is filtered to nothing — referenced-only).
     """
-    glob = os.path.join(silver_root, "cve", "month=*", "data.parquet").replace("\\", "/")
     con = duckdb.connect()
     try:
         rows = con.execute(
-            f"SELECT DISTINCT cve_id FROM read_parquet('{glob}')"
+            f"SELECT DISTINCT cve_id FROM read_parquet('{_cve_glob(silver_root)}')"
         ).fetchall()
     except duckdb.IOException:
         return set()  # no silver cve partitions on disk yet
@@ -72,22 +78,30 @@ def write_epss(entries, silver_root=SILVER_DIR):
     (referenced-only), then writes them as the latest snapshot (full replace). Always
     writes a typed file — even when the filtered result is empty. Returns the number of
     rows written (after filtering), so callers can record an accurate ``rows_written``.
-    """
-    known = known_cve_ids(silver_root)
-    rows = [e for e in entries if e.get("cve_id") in known]
 
+    The whole snapshot (~345k scores) is staged with a single bulk insert and filtered to
+    known CVEs by a SQL semi-join against the silver ``cve`` partitions — no per-row insert
+    and no 345k-entry Python set. EPSS publishes a score for *every* CVE, so ``entries`` is
+    large; the row-by-row path this replaced took hours.
+    """
     path = epss_path(silver_root)
     cols = [c for c, _ in _EPSS_SCHEMA]
     coldefs = ", ".join(f'"{c}" {t}' for c, t in _EPSS_SCHEMA)
+    have_cve = bool(glob.glob(_cve_glob(silver_root)))
     con = duckdb.connect()
     try:
+        con.execute(f"CREATE OR REPLACE TEMP TABLE _fetched ({coldefs})")
+        bulk_insert(con, "_fetched", _EPSS_SCHEMA, ([e.get(c) for c in cols] for e in entries))
+
         con.execute(f"CREATE OR REPLACE TEMP TABLE _epss ({coldefs})")
-        if rows:
-            placeholders = ", ".join("?" * len(cols))
-            con.executemany(
-                f"INSERT INTO _epss VALUES ({placeholders})",
-                [[e.get(c) for c in cols] for e in rows],
+        if have_cve:
+            # Semi-join to the known-CVE set in SQL (referenced-only) — no Python round-trip.
+            con.execute(
+                "INSERT INTO _epss SELECT * FROM _fetched WHERE cve_id IN "
+                f"(SELECT cve_id FROM read_parquet('{_cve_glob(silver_root)}'))"
             )
+        written = con.execute("SELECT COUNT(*) FROM _epss").fetchone()[0]
+
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = os.path.join(os.path.dirname(path), f".tmp-{uuid.uuid4().hex}.parquet")
         con.execute(f"COPY _epss TO '{tmp.replace(chr(92), '/')}' (FORMAT PARQUET)")
@@ -95,5 +109,5 @@ def write_epss(entries, silver_root=SILVER_DIR):
     finally:
         con.close()
     logger.info("silver epss: wrote %d of %d score(s) (filtered to known CVEs) to %s",
-                len(rows), len(entries), path)
-    return len(rows)
+                written, len(entries), path)
+    return written

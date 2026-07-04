@@ -122,6 +122,32 @@ dataset rather than failing the batch.
   the whole catalog; because the upsert is idempotent, chunked flushes converge to the same
   silver as a single write.
 
+### Bulk-snapshot writes: NDJSON load, not row-by-row (July 2026 perf fix)
+
+**Decision.** The full-snapshot reference writers (`write_epss`, `write_cpe_dictionary`)
+stage their rows into DuckDB by streaming them to a temporary **newline-delimited JSON**
+file and ingesting it with `read_json` — via the shared helper
+`src/silver/bulk_insert.py::bulk_insert(con, table, schema, rows)` — rather than looping
+`con.executemany("INSERT … VALUES …")`.
+
+**Why (the bug this fixed).** These catalogs are large — EPSS is a score for *every* CVE
+(~345k rows), and the CPE dictionary serving catalog is ~277k rows rewritten in full on
+every resolve. DuckDB's `executemany` issues **one INSERT statement per row** (~33 rows/s
+measured), so `write_epss` took **~3.2 hours** and every dictionary resolve took hours —
+the "second offline part" of a refresh that looked like a hang. `read_json` ingests the
+same data at ~15k rows/s: EPSS refresh end-to-end went from **~3.2 h to ~33 s**.
+
+**Why JSON and not CSV.** The fast alternatives were benchmarked. A DataFrame/Arrow
+register is unavailable (no pandas/pyarrow installed); multi-row `INSERT … VALUES` (bound
+or literal) is still slow (DuckDB re-parses a huge statement, ~1.3k rows/s); CSV `COPY` is
+fast **but** has no way to distinguish `NULL` from an empty string without a marker like
+`nullstr ''` — which conflates "no title" with "empty title" and violates the pipeline's
+**null-not-sentinel** rule (§5, `cve_fact`). JSON carries `null` natively and distinct
+from `""`, so a Python `None` round-trips to true SQL `NULL` with no sentinel, and titles
+containing commas/quotes/newlines need no escaping. `write_epss` additionally filters to
+known CVEs with a SQL semi-join against the `cve` partitions rather than pulling ~345k ids
+into a Python set.
+
 ---
 
 ## 5. Gold: a SQL-first, single-transaction, idempotent star rebuild
@@ -235,6 +261,18 @@ recovery only. The refresh window stamp (`refresh_state.json`) advances only aft
 fully successful land + re-resolve, so failed runs re-cover their window (idempotent
 upsert — the newest file wins per name).
 
+*The re-resolve is scoped to the touched buckets, not the whole backlog.* An incremental
+refresh only changes entries in a handful of `(vendor, product)` buckets, so
+`resolve_criteria(stale_keys=…)` (a) indexes **only** those buckets —
+`load_full_index(only_keys=…)` pushes the filter into SQL via `split_part`, ~50 s / 150k
+buckets → ~7 s / a handful — and (b) narrows the resolve candidates to criteria in those
+buckets. Without this, every refresh re-attempted all ~90k criteria that match nothing in
+the dictionary (they are never stored, so they were retried forever) and reloaded the whole
+~1.8M-entry mirror into a ~300 MB Python dict. The full backlog sweep still happens, but
+only in the one-time `bulk_dictionary` resolve (`stale_keys=None`). During a refresh the
+index-load log reads `cpe dictionary: indexed … (touched-bucket scope)` — earlier it said
+`bulk dictionary: indexed 1.8M …`, which misleadingly implied a re-download.
+
 The legacy per-name harvest remains hardened for its top-up role: ~8 retries per lookup
 ride through a *misfiring* server, while a **run-spanning failure-rate circuit breaker**
 (`HarvestBreaker`) stops the run fast when NVD is genuinely *down*. On a trip it persists
@@ -267,6 +305,29 @@ interrupted and resumed without losing or double-counting data.**
 The deliberate design rule throughout: **make progress durable before advancing the marker**,
 and **make every re-run idempotent**, so the universal recovery action is simply "re-run it."
 
+### One run per stage: the concurrency lock
+
+**Decision.** Each scheduled job holds an exclusive **per-stage lock** for the duration of
+its run (`src/ledger/stage_lock.py::StageLock`, wrapped around every refresh `main()` and
+`bulk_dictionary`). A second run of the *same* stage — a slow run overlapping the next
+scheduler tick, or a careless manual re-run — is refused: it prints who holds the lock and
+exits **3** (`EXIT_LOCKED`) without doing any work.
+
+**Why.** Idempotency makes re-running *after* a failure safe, but it does **not** make two
+copies running *at once* safe: two instances of a refresh would double the NVD request rate
+(429 storms) and race two writers onto the same full-snapshot Parquet (last-writer-wins,
+possibly clobbering the other's resolved rows). The runs ledger only records a row *after* a
+run ends, so it cannot answer "is one already running?" *while* one is in flight — this lock
+fills that gap. Note this complements, and does not replace, the fact that **different**
+stages remain safe to run concurrently (they write disjoint datasets — §8).
+
+**How it is safe.** Acquisition is atomic — `os.open(..., O_CREAT | O_EXCL)` either creates
+the lockfile (`data/locks/<stage>.lock`, carrying pid + host + start time) or fails because
+a holder exists, with no check-then-write race. A lock left behind by a *crashed* run is not
+a permanent wedge: the next run reads the holder's pid, finds the process gone (cross-platform
+liveness check), treats the lock as **stale**, and reclaims it. The lock is released on
+context exit — including on exception — so a normal failure frees it immediately.
+
 ---
 
 ## 8. The runs ledger: operational state as queryable history
@@ -291,7 +352,9 @@ Stages recorded: `bronze_sweep` (per feed), `silver_from_bronze`, `gold_load`,
 `dictionary_harvest` (legacy per-name), `kev_refresh` / `epss_refresh` / `cwe_refresh`
 (+ the retired legacy stages). The ledger database is opened briefly by each of these
 concurrent jobs; `RunsLedger` retries through DuckDB's exclusive-file-lock collisions
-(bounded, ~15s) so simultaneous jobs never crash on bookkeeping.
+(bounded, ~15s) so simultaneous jobs never crash on bookkeeping. (That is about *different*
+stages sharing the ledger file; preventing two runs of the **same** stage is the separate
+per-stage run lock — §7.)
 
 ---
 
@@ -329,7 +392,10 @@ git-ignored artifacts are always one command away from being regenerated.
 | 7 | Version windows on the bridge, md5 keys on `cpe_dim` | Preserve dedup; content-derived keys hash identically across builds |
 | 8 | CPE dictionary: bulk local mirror + local resolve, off-path | Per-name harvest can't finish under NVD rate limits/outages; mass-modify events can't stall ingest; enrichment never blocks |
 | 8b | Dictionary freshness via `lastModified` refresh + stale re-resolve | No re-downloads ever; retitles/deprecations propagate (catalog not write-once) |
+| 8c | Refresh re-resolve scoped to touched `(vendor,product)` buckets | Stop reloading the 1.8M-entry mirror and re-attempting ~90k never-matching criteria every run |
 | 9 | Retry + circuit-breaker + cursor on every network stage | Survive NVD's flakiness/outages without losing or double-counting |
+| 9b | Bulk-snapshot writes via NDJSON `read_json`, not `executemany` | Row-by-row insert was ~33 rows/s → EPSS write 3.2 h; JSON preserves NULL (no sentinel), ~33 s |
+| 9c | Per-stage run lock (exit 3 if already running) | Idempotency covers re-runs, not concurrent double-runs; prevent 429 storms + write races |
 | 10 | Append-only runs ledger | Operational freshness/coverage as queryable, immutable history |
 | 11 | Validate against JSON schema before any write | Fail closed at the trust boundary |
 | 12 | Git-ignore everything rebuildable | Small, fast repo; artifacts regenerate on command |
