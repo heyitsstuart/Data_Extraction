@@ -14,8 +14,29 @@ import pytest
 import src.pipeline.run_pipeline as rp
 from src.bronze.sweep import CircuitOpen
 from src.ledger.runs_ledger import RunsLedger
+from src.ledger.stage_lock import StageAlreadyRunning, StageLock
 from src.load.run_load import DEFAULT_DB_PATH
-from src.pipeline.steady_state import GOLD_STAGE, main, run_steady_state
+from src.pipeline.steady_state import GOLD_STAGE, LOCK_STAGE, main, run_steady_state
+
+
+class _NoLock:
+    """A no-op stand-in for StageLock so CLI tests never touch the real data/locks/."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _BusyLock:
+    """A lock whose acquire always reports another live holder (exit-3 path)."""
+
+    def __enter__(self):
+        raise StageAlreadyRunning(LOCK_STAGE, {"pid": 999, "host": "other", "started_at": "now"})
+
+    def __exit__(self, *exc):
+        return False
 
 
 @pytest.fixture
@@ -118,7 +139,8 @@ def test_cli_resumable_exit_on_breaker(last_run, tmp_path):
     def run(**kwargs):
         raise CircuitOpen("NVD persistently down")
 
-    code = main([], run=run, ledger_factory=lambda: RunsLedger(db_path=str(tmp_path / "l.duckdb")))
+    code = main([], run=run, lock=_NoLock(),
+                ledger_factory=lambda: RunsLedger(db_path=str(tmp_path / "l.duckdb")))
     assert code == 2
 
 
@@ -130,5 +152,40 @@ def test_cli_ok_exit_on_success(last_run, tmp_path):
                                 sweep=sweep, build_silver=build_silver,
                                 build_gold=build_gold, **kwargs)
 
-    code = main([], run=run, ledger_factory=lambda: RunsLedger(db_path=str(tmp_path / "l.duckdb")))
+    code = main([], run=run, lock=_NoLock(),
+                ledger_factory=lambda: RunsLedger(db_path=str(tmp_path / "l.duckdb")))
     assert code == 0
+
+
+def test_cli_exit_3_when_already_running(last_run, tmp_path):
+    # A live holder of the pipeline lock -> the second invocation does no work and exits 3.
+    ran = []
+
+    def run(**kwargs):
+        ran.append(True)
+        return run_steady_state(**kwargs)
+
+    code = main([], run=run, lock=_BusyLock(),
+                ledger_factory=lambda: RunsLedger(db_path=str(tmp_path / "l.duckdb")))
+    assert code == 3
+    assert ran == []  # the cycle body never ran under a held lock
+
+
+def test_cli_lock_is_released_after_a_successful_cycle(last_run, tmp_path):
+    # A real StageLock (in a temp dir) is acquired for the run and released on exit, so a
+    # subsequent cycle can acquire it again rather than being wedged.
+    calls, sweep, build_silver, build_gold = _fakes()
+    lock_dir = tmp_path / "locks"
+
+    def run(**kwargs):
+        return run_steady_state(now=datetime(2026, 6, 26, tzinfo=timezone.utc),
+                                sweep=sweep, build_silver=build_silver,
+                                build_gold=build_gold, **kwargs)
+
+    def invoke():
+        return main([], run=run, lock=StageLock(LOCK_STAGE, lock_dir=str(lock_dir)),
+                    ledger_factory=lambda: RunsLedger(db_path=str(tmp_path / "l.duckdb")))
+
+    assert invoke() == 0
+    assert not (lock_dir / f"{LOCK_STAGE}.lock").exists()  # released
+    assert invoke() == 0  # and re-acquirable

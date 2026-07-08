@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from ..bronze.sweep import CircuitOpen, run_sweep
 from ..config.config import BRONZE_DIR, SILVER_DIR
 from ..ledger.runs_ledger import RunsLedger
+from ..ledger.stage_lock import StageAlreadyRunning, StageLock
 from ..load.run_load import DEFAULT_DB_PATH, run_from_silver
 from ..logging_config import configure_logging, get_logger
 from ..silver.from_bronze import build_silver_from_bronze
@@ -36,12 +37,19 @@ logger = get_logger(__name__)
 # Stage name recorded in the runs ledger for the gold rebuild step of a steady-state run.
 GOLD_STAGE = "gold_load"
 
+# Per-stage run-lock name for the whole cycle. The cycle writes silver partitions and the
+# live warehouse, so two overlapping cycles would race the same Parquet and collide on the
+# single-writer DuckDB file — the lock refuses the second (exit 3) rather than crashing.
+LOCK_STAGE = "pipeline"
+
 # The feeds swept each cycle, published before modified (a CVE published in-window is
 # landed under its publish date; later modifications land under their modified date).
 FEEDS = ("published", "modified")
 
 EXIT_OK = 0
 EXIT_RESUMABLE = 2
+# Exit code when another instance of this stage already holds the lock (see stage_lock).
+EXIT_LOCKED = 3
 
 
 def run_steady_state(*, feeds=FEEDS, bronze_root=BRONZE_DIR, silver_root=SILVER_DIR,
@@ -84,8 +92,13 @@ def run_steady_state(*, feeds=FEEDS, bronze_root=BRONZE_DIR, silver_root=SILVER_
             "silver": silver_summary, "gold": counts}
 
 
-def main(argv=None, *, run=run_steady_state, ledger_factory=RunsLedger):
-    """``python -m src.pipeline`` — run (or resume) one steady-state incremental cycle."""
+def main(argv=None, *, run=run_steady_state, ledger_factory=RunsLedger, lock=None):
+    """``python -m src.pipeline`` — run (or resume) one steady-state incremental cycle.
+
+    The whole cycle is held under a per-stage lock so a second copy (a slow run overrunning
+    the next scheduler tick, or a careless manual re-run) exits 3 immediately rather than
+    racing silver partition writes and colliding on the single-writer live warehouse.
+    """
     parser = argparse.ArgumentParser(
         prog="python -m src.pipeline",
         description="Run one incremental medallion cycle (bronze -> silver -> gold), the "
@@ -94,8 +107,13 @@ def main(argv=None, *, run=run_steady_state, ledger_factory=RunsLedger):
     parser.parse_args(argv)
     configure_logging()
 
+    lock = lock if lock is not None else StageLock(LOCK_STAGE)
     try:
-        summary = run(ledger=ledger_factory())
+        with lock:
+            summary = run(ledger=ledger_factory())
+    except StageAlreadyRunning as exc:
+        print(f"Cycle skipped - {exc}. Not starting a second run.")
+        return EXIT_LOCKED
     except CircuitOpen as exc:
         print(f"Cycle paused - NVD persistently unavailable.\n  {exc}")
         print("  Progress is preserved (durable bronze cursor + last_run). Re-run to resume.")
