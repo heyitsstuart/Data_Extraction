@@ -2,11 +2,11 @@
 
 ## What This Project Does
 
-Incrementally ingests CVE (Common Vulnerabilities and Exposures) data from the NVD API v2 and transforms it into three structured JSON stores: one for CVE records, one for associated CPE (Common Platform Enumeration) records, and one for CVSS scoring metrics (all versions — v2.0/v3.0/v3.1/v4.0 — and both Primary and Secondary scorers, multiple rows per CVE). Each pipeline run fetches only data published or modified since the last run, so the stores grow incrementally rather than being rebuilt from scratch.
+Incrementally ingests CVE (Common Vulnerabilities and Exposures) data from the NVD API v2 through a **medallion architecture** (bronze → silver → gold): raw NVD pages land verbatim in **bronze** (immutable NDJSON), are derived into typed, deduplicated **silver** Parquet, and are rebuilt into a **gold** DuckDB star-schema warehouse for analytical / research SQL. CVSS is captured for all versions (v2.0/v3.0/v3.1/v4.0) and both Primary and Secondary scorers (multiple rows per CVE). Each cycle sweeps only what was published or modified since the last run, so the tiers grow incrementally rather than being rebuilt from NVD every time.
 
-A separate **load** step (`src/load/`) builds a DuckDB star-schema data warehouse from those JSON stores for analytical / research SQL. The load is a full rebuild — it re-derives the whole warehouse from the current stores each run — and is decoupled from extraction, so it can run independently without hitting the NVD API.
+The gold **load** step (`src/load/`) is a full, idempotent rebuild — it re-derives the whole warehouse from the current silver tier each run — and is decoupled from extraction, so it can run independently without hitting the NVD API.
 
-The JSON stores live in `data/processed/`; the generated (git-ignored) warehouse is `data/warehouse.duckdb`.
+Bronze lives in `data/bronze/`, silver in `data/silver/`; the generated (git-ignored) warehouse is `data/warehouse.duckdb`. The pre-migration path wrote three monolithic JSON stores under `data/processed/` — that path is **retired** (the stores were archived on the strangler cutover, issue 008) and survives only for reference and the test suite; it is described in the "Legacy JSON-store path (retired)" and "Pipeline Flow" sections below. See `docs/architecture.md` for the medallion design and rationale.
 
 ---
 
@@ -117,6 +117,35 @@ Failure modes are logged explicitly so a misbehaving run is diagnosable from the
 
 ## Pipeline Flow
 
+### Medallion flow (current — `python -m src.pipeline`)
+
+```
+NVD API v2
+  └─ bronze sweep (published + modified feeds)
+        │  raw NVD pages landed verbatim, gzipped NDJSON
+        ▼
+  data/bronze/feed=<feed>/date=<YYYY-MM-DD>/*.ndjson.gz   (immutable replay log)
+        │  build_silver_from_bronze(since=last_run)
+        │  transform_batch: dedup by cve_id, replace-if-newer
+        ▼
+  data/silver/{cve,cpe_match,cvss,reference,cwe}/month=*/data.parquet
+  data/silver/{kev,epss,cpe_dictionary,cwe_catalog}/…      (refreshed by their own jobs)
+        │  python -m src.load  (run_from_silver: read_parquet + CREATE OR REPLACE, one txn)
+        ▼
+  data/warehouse.duckdb
+        │  last_run.txt advances only after gold rebuilds
+```
+
+Each stage records one row to the runs ledger; the whole cycle is held under a per-stage
+run lock (`StageLock("pipeline")`) so an overlapping second cycle exits 3 rather than
+racing silver writes / the single-writer warehouse. The KEV/EPSS/CWE and CPE-dictionary
+datasets are refreshed by their own decoupled jobs (see the Module Map), not this cycle.
+
+### Legacy JSON-store flow (retired — `python -m src.pipeline.run_pipeline`)
+
+The pre-migration path, kept for reference and the test suite; the production stores it
+wrote were archived on the strangler cutover (issue 008).
+
 ```
 NVD API v2
   └─ fetch_published_cves(last_run)   ─┐
@@ -141,14 +170,13 @@ NVD API v2
                       data/last_run.txt
                                         │
                          _harvest_cpe_titles()  (opt-in; OFF by default —
-                           PIPELINE_HARVEST_TITLES=1. Normally done out-of-band
-                           by backfill_cpe_dictionary. NVD CPE API: titles/
+                           PIPELINE_HARVEST_TITLES=1. NVD CPE API: titles/
                            deprecation for newly-seen CPE names only)
                                         ▼
                       data/processed/cpe_dictionary_store.json
 ```
 
-The warehouse load is a separate, decoupled step that reads those JSON stores:
+The retired warehouse load (`python -m src.load --legacy`) reads those JSON stores:
 
 ```
 data/processed/*.json
@@ -521,7 +549,7 @@ All output records are validated against JSON schemas before the stores are writ
 | `NVD_BACKOFF_CAP` | `60` | Ceiling (seconds) on the exponential retry backoff so a long chain never runs away |
 | `PIPELINE_CHUNK_DAYS` | `30` | Max width of each date chunk the fetch window is split into (≤120, NVD's cap); `last_run` advances per completed chunk |
 | `PIPELINE_PAGE_BATCH` | `5` | Pages ingested+persisted per durable cursor advance within a feed |
-| `PIPELINE_HARVEST_TITLES` | `0` | When `1`, runs the CPE-title harvest inline per batch during a pipeline run. Off by default — titles are normally populated out-of-band by `backfill_cpe_dictionary` so the harvest never gates the ingest critical path |
+| `PIPELINE_HARVEST_TITLES` | `0` | Legacy-path only: when `1`, runs the CPE-title harvest inline per batch during a `run_pipeline` run. Off by default — CPE titles are populated out-of-band by the silver-driven CPE dictionary jobs (`bulk_dictionary` / `refresh_dictionary`), so the harvest never gates the ingest critical path |
 | `NVD_HARVEST_WORKERS` | `6` | Thread-pool width for the CPE-title harvest; overlaps network latency without exceeding the shared rate limit |
 | `NVD_HARVEST_FAILURE_WINDOW` | `25` | Sliding window (recent completions) for the harvest circuit breaker |
 | `NVD_HARVEST_FAILURE_RATIO` | `0.8` | Failure rate over that window at which the harvest aborts (NVD down, not flaky) |
