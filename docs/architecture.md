@@ -30,6 +30,23 @@ full command surface.
 
 ---
 
+## Diagrams
+
+Two rendered references (regenerate with `python docs/generate_diagrams.py`; PNG copies
+sit beside the SVGs for tooling that can't display SVG).
+
+**Pipeline flow** — the medallion tiers, the daily reference-enrichment feeds that fold
+into silver, and the orchestration contract:
+
+![CVE pipeline flow: NVD API to bronze, silver and gold, with KEV/EPSS/CWE/CPE enrichment feeds](pipeline_flow.svg)
+
+**Warehouse ERD** — the gold star schema: the central `cve_fact`, its role-playing
+`date_dim`, the CPE/CWE/CVSS/KEV dimensions, and the many-to-many bridges:
+
+![CVE warehouse star-schema ERD: cve_fact surrounded by dimensions and bridges](warehouse_erd.svg)
+
+---
+
 ## 2. The big decision: medallion architecture over the legacy JSON stores
 
 **Decision.** Replace the original "fetch → transform → three big JSON stores → rebuild
