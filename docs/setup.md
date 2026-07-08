@@ -139,7 +139,7 @@ python -c "from src.ledger.runs_ledger import RunsLedger; r=RunsLedger(); print(
 
 Example analytical queries are in
 [`../CONTEXT.md` → Example queries](../CONTEXT.md#example-queries), and the warehouse shape is
-in [`warehouse_erd.dbml`](warehouse_erd.dbml) (paste into <https://dbdiagram.io> to render).
+in the [star-schema ERD](warehouse_erd.svg) (see [`architecture.md` → Diagrams](architecture.md#diagrams)).
 
 ---
 

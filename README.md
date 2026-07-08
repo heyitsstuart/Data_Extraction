@@ -45,7 +45,7 @@ python -c "import duckdb; print(duckdb.connect('data/warehouse.duckdb').sql('SEL
 | [`docs/architecture.md`](docs/architecture.md) | Architectural decisions and **why** they were made (the design rationale). |
 | [`docs/operations.md`](docs/operations.md) | Operations runbook: command surface, exit codes, **failure modes & recovery**. |
 | [`docs/lineage.md`](docs/lineage.md) | Data lineage and the medallion migration / strangler cutover procedure. |
-| [`docs/warehouse_erd.dbml`](docs/warehouse_erd.dbml) | The gold star-schema ERD (render at <https://dbdiagram.io>). |
+| [`docs/architecture.md` → Diagrams](docs/architecture.md#diagrams) | Rendered [pipeline flow](docs/pipeline_flow.svg) and [warehouse star-schema ERD](docs/warehouse_erd.svg). |
 | [`CONTEXT.md`](CONTEXT.md) | Deep reference: full module map, output schemas, env-var table, example queries. |
 | [`issues/`](issues/) | The PRD and the per-issue history (001–009) that built the system. |
 
