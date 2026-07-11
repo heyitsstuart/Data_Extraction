@@ -44,7 +44,16 @@ MART_VIEWS = [
     "weakness_mart",
     "remediation_mart",
     "cve_catalog_mart",
+    "product_lookup_mart",
+    "kev_deadline_mart",
+    "recent_activity_mart",
+    "headline_stats_mart",
 ]
+
+# Trailing window (days) for recent_activity_mart's "what's new" feed (issue 120). A
+# substitutable constant: build_marts renders it into {{RECENT_WINDOW_DAYS}} so the window
+# can be widened/narrowed without editing the SQL. Evaluated vs CURRENT_DATE at rebuild.
+RECENT_ACTIVITY_WINDOW_DAYS = 30
 
 # Everything the loader reports row counts for.
 TABLES = STAR_TABLES + MART_VIEWS
@@ -90,13 +99,17 @@ def build_star_from_silver(con, silver_dir=SILVER_DIR):
         con.execute(stmt)
 
 
-def build_marts(con, store_dir=OUTPUT_DIR):
+def build_marts(con, store_dir=OUTPUT_DIR, recent_window_days=RECENT_ACTIVITY_WINDOW_DAYS):
     """Build the derived marts layer as thin projections off the star.
 
     Each statement in marts.sql is a goal-oriented `CREATE OR REPLACE TABLE … AS
     SELECT` projection off the core star (see MART_VIEWS for the current set).
+    ``recent_window_days`` is substituted into recent_activity_mart's
+    ``{{RECENT_WINDOW_DAYS}}`` trailing-window bound (issue 120).
     """
-    for stmt in _split_statements(_render(_MARTS_PATH, store_dir)):
+    sql = _render(_MARTS_PATH, store_dir).replace(
+        "{{RECENT_WINDOW_DAYS}}", str(int(recent_window_days)))
+    for stmt in _split_statements(sql):
         con.execute(stmt)
 
 

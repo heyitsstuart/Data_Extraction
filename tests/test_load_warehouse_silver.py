@@ -13,6 +13,7 @@ network.
 """
 
 import json
+from datetime import date, timedelta
 
 import duckdb
 import pytest
@@ -625,3 +626,330 @@ def test_cve_catalog_mart_kev_epss_and_descriptive_text(weakness_con):
         "FROM cve_catalog_mart WHERE cve_id = 'CVE-2024-0002'"
     ).fetchone()
     assert row2 == (False, None, None)
+
+
+# --- product_lookup_mart (issue 118) --------------------------------------------------
+# The "is my version of product X affected?" serving table: one row per (vendor, product,
+# cve_id, version window) off cve_cpe_bridge -> cpe_dim -> cve_fact. Reuses the KEV+EPSS+CWE
+# fixture (weakness_con) to exercise the folded KEV/EPSS signals on a real product row.
+
+def test_product_lookup_mart_registered_in_mart_views():
+    assert "product_lookup_mart" in MART_VIEWS
+
+
+def test_product_lookup_mart_shape(con):
+    cols = [r[1] for r in con.execute(
+        "PRAGMA table_info('product_lookup_mart')").fetchall()]
+    assert cols == [
+        "vendor", "product", "version", "cve_id", "cpe_title",
+        "version_start_including", "version_start_excluding",
+        "version_end_including", "version_end_excluding",
+        "base_score", "base_severity", "is_kev", "epss_score",
+        "has_patch_ref", "published_year",
+    ]
+
+
+def test_product_lookup_mart_grain_is_one_row_per_product_cve_window(con):
+    # The fixtures have three (vendor, product, version, cve_id, window) rows: syncope<-0001,
+    # syncope<-0002, ubuntu<-0001. CVE-2024-0003 has no CPE, so it is absent (this mart is
+    # CPE-driven by construction). Grain uniqueness: no duplicate tuples.
+    total = _scalar(con, "SELECT count(*) FROM product_lookup_mart")
+    distinct = _scalar(con, "SELECT count(*) FROM (SELECT DISTINCT vendor, product, version, "
+                       "cve_id, version_start_including, version_start_excluding, "
+                       "version_end_including, version_end_excluding FROM product_lookup_mart)")
+    assert total == distinct == 3
+
+
+def test_product_lookup_mart_pinned_versions_do_not_collide(tmp_path):
+    # Two exact-version CPEs of the same product/CVE (both with all-NULL range bounds) must
+    # stay two distinct grain rows — the pinned `version` token disambiguates them, so the
+    # grain does not collapse to one row (issue 118 grain integrity).
+    cves = [{"cve_id": "CVE-VER-0001", "descriptions": "v", "published": "2024-06-01T00:00:00",
+             "vuln_status": "Analyzed", "source_identifier": "nvd@nist.gov",
+             "references": [], "cwe": []}]
+    base = {"part": "APPLICATION", "vendor": "acme", "product": "widget", "update": "ANY",
+            "edition": "ANY", "target_software": "ANY", "target_hardware": "ANY",
+            "version_start_including": None, "version_start_excluding": None,
+            "version_end_including": None, "version_end_excluding": None, "is_vulnerable": True}
+    cpes = [{"cve_id": "CVE-VER-0001", "version": "1.0", **base},
+            {"cve_id": "CVE-VER-0001", "version": "2.0", **base}]
+    root = tmp_path / "ver_silver"
+    write_silver(transform_legacy_records(cves, cpes, []), silver_root=str(root))
+    write_cpe_dictionary([], silver_root=str(root))
+    write_kev([], silver_root=str(root))
+    write_epss([], silver_root=str(root))
+    write_cwe_catalog([], silver_root=str(root))
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, str(root))
+    versions = [r[0] for r in connection.execute(
+        "SELECT version FROM product_lookup_mart WHERE cve_id = 'CVE-VER-0001' ORDER BY version"
+    ).fetchall()]
+    assert versions == ["1.0", "2.0"]
+
+
+def test_product_lookup_mart_carries_windows_verbatim_and_measures(con):
+    # ubuntu<-0001 carries the version window verbatim from the bridge and the headline
+    # severity/score + patch flag + published year off cve_fact.
+    row = con.execute(
+        "SELECT cpe_title, version_start_including, version_start_excluding, "
+        "version_end_including, version_end_excluding, base_score, base_severity, "
+        "has_patch_ref, published_year FROM product_lookup_mart "
+        "WHERE vendor = 'linux' AND product = 'ubuntu'"
+    ).fetchone()
+    assert row == ("Ubuntu Linux", "20.04", None, None, "22.10", 9.8, "CRITICAL", True, 2024)
+
+
+def test_product_lookup_mart_null_window_and_null_signal_cohort_kept(con):
+    # syncope<-0002 has no version window (all four bounds NULL, null-not-sentinel), no
+    # headline CVSS (NULL score/severity), and no patch reference — it still appears.
+    row = con.execute(
+        "SELECT version_start_including, version_start_excluding, version_end_including, "
+        "version_end_excluding, base_score, base_severity, is_kev, epss_score, has_patch_ref "
+        "FROM product_lookup_mart WHERE product = 'syncope' AND cve_id = 'CVE-2024-0002'"
+    ).fetchone()
+    assert row == (None, None, None, None, None, None, False, None, False)
+
+
+def test_product_lookup_mart_folds_kev_and_epss_signals(weakness_con):
+    # With KEV+EPSS populated, the known-exploited/scored CVE's product rows carry the signals.
+    rows = weakness_con.execute(
+        "SELECT is_kev, epss_score FROM product_lookup_mart WHERE cve_id = 'CVE-2024-0001' "
+        "ORDER BY vendor"
+    ).fetchall()
+    # Two product rows for 0001 (syncope + ubuntu), both carrying the folded signals.
+    assert rows == [(True, 0.97531), (True, 0.97531)]
+
+
+# --- kev_deadline_mart (issue 119) ----------------------------------------------------
+# The vulnerability manager's daily worklist: one row per KEV CVE with the remediation
+# deadline maths. Reuses the _KEV_OVERDUE fixture (0001/0002 past due, 0003 due 2999) so the
+# overdue-vs-not-yet-due branches are deterministic regardless of the rebuild date.
+
+@pytest.fixture
+def kev_deadline_con(silver_root):
+    write_kev(_KEV_OVERDUE, silver_root=silver_root)
+    write_epss(_EPSS, silver_root=silver_root)   # EPSS on 0001 only, to exercise the fold
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, silver_root)
+    return connection
+
+
+def test_kev_deadline_mart_registered_in_mart_views():
+    assert "kev_deadline_mart" in MART_VIEWS
+
+
+def test_kev_deadline_mart_shape(kev_deadline_con):
+    cols = [r[1] for r in kev_deadline_con.execute(
+        "PRAGMA table_info('kev_deadline_mart')").fetchall()]
+    assert cols == [
+        "cve_id", "kev_date_added", "kev_due_date", "days_until_due", "is_overdue",
+        "known_ransomware_use", "base_severity", "base_score", "epss_score",
+        "has_patch_ref", "vulnerability_name", "short_description", "required_action",
+    ]
+
+
+def test_kev_deadline_mart_grain_is_one_row_per_kev_cve(kev_deadline_con):
+    # All three fixture CVEs are in the overdue-cohort KEV catalog -> exactly three rows.
+    total = _scalar(kev_deadline_con, "SELECT count(*) FROM kev_deadline_mart")
+    distinct = _scalar(kev_deadline_con,
+                       "SELECT count(DISTINCT cve_id) FROM kev_deadline_mart")
+    assert total == distinct == 3
+    # Only KEV CVEs are present (parity with cve_fact.is_kev).
+    assert total == _scalar(kev_deadline_con, "SELECT count(*) FROM cve_fact WHERE is_kev")
+
+
+def test_kev_deadline_mart_overdue_vs_not_yet_due(kev_deadline_con):
+    # 0001/0002 due 2020 -> overdue, negative days_until_due; 0003 due 2999 -> not overdue,
+    # large positive days_until_due. Evaluated against CURRENT_DATE at rebuild.
+    rows = dict(kev_deadline_con.execute(
+        "SELECT cve_id, is_overdue FROM kev_deadline_mart").fetchall())
+    assert rows == {"CVE-2024-0001": True, "CVE-2024-0002": True, "CVE-2024-0003": False}
+    overdue_days = _scalar(kev_deadline_con,
+                           "SELECT days_until_due FROM kev_deadline_mart WHERE cve_id = 'CVE-2024-0002'")
+    future_days = _scalar(kev_deadline_con,
+                          "SELECT days_until_due FROM kev_deadline_mart WHERE cve_id = 'CVE-2024-0003'")
+    assert overdue_days < 0 and future_days > 0
+
+
+def test_kev_deadline_mart_carries_signals_and_descriptive_text(kev_deadline_con):
+    # 0001: ransomware, CRITICAL/9.8, EPSS scored, HAS a patch ref, and the KEV prose.
+    row = kev_deadline_con.execute(
+        "SELECT known_ransomware_use, base_severity, base_score, epss_score, has_patch_ref, "
+        "vulnerability_name, required_action FROM kev_deadline_mart WHERE cve_id = 'CVE-2024-0001'"
+    ).fetchone()
+    assert row == (True, "CRITICAL", 9.8, 0.97531, True, "Apache Syncope RCE", "Patch.")
+    # 0002: unscored (NULL severity/score), no EPSS, no patch ref, not ransomware — kept.
+    row2 = kev_deadline_con.execute(
+        "SELECT known_ransomware_use, base_severity, base_score, epss_score, has_patch_ref "
+        "FROM kev_deadline_mart WHERE cve_id = 'CVE-2024-0002'"
+    ).fetchone()
+    assert row2 == (False, None, None, None, False)
+
+
+def test_kev_deadline_mart_empty_kev_is_empty(con):
+    # The default fixture writes an empty KEV catalog: no KEV CVEs, so the worklist is empty
+    # (but the table is present).
+    assert _scalar(con, "SELECT count(*) FROM kev_deadline_mart") == 0
+
+
+# --- recent_activity_mart (issue 120) -------------------------------------------------
+# The homepage "what's new and dangerous" feed: one row per CVE published or last-modified
+# inside a trailing window (default 30 days), evaluated vs CURRENT_DATE at rebuild. The 2024
+# fixtures are far outside any current window, so this needs its own recently-dated silver.
+
+def _recent_silver(tmp_path, cves):
+    root = tmp_path / "recent_silver"
+    records = transform_legacy_records(cves, [], [])
+    write_silver(records, silver_root=str(root))
+    write_cpe_dictionary([], silver_root=str(root))
+    write_kev([], silver_root=str(root))
+    write_epss([], silver_root=str(root))
+    write_cwe_catalog([], silver_root=str(root))
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, str(root))
+    return connection
+
+
+def _iso(d):
+    return d.isoformat() + "T00:00:00"
+
+
+def test_recent_activity_mart_registered_in_mart_views():
+    assert "recent_activity_mart" in MART_VIEWS
+
+
+def test_recent_activity_mart_shape(con):
+    cols = [r[1] for r in con.execute(
+        "PRAGMA table_info('recent_activity_mart')").fetchall()]
+    assert cols == [
+        "cve_id", "activity_kind", "published_date", "last_modified_date",
+        "base_severity", "attack_vector", "is_kev", "epss_score",
+    ]
+
+
+def test_recent_activity_mart_window_membership_and_kind(tmp_path):
+    today = date.today()
+    cves = [
+        # Published 5 days ago, never modified -> inside window, kind 'new'.
+        {"cve_id": "CVE-REC-NEW", "descriptions": "x", "published": _iso(today - timedelta(days=5)),
+         "vuln_status": "Analyzed", "source_identifier": "nvd@nist.gov", "references": [], "cwe": []},
+        # Published 100 days ago (outside) but modified 3 days ago -> inside via modified,
+        # kind 'modified'.
+        {"cve_id": "CVE-REC-MOD", "descriptions": "y", "published": _iso(today - timedelta(days=100)),
+         "last_modified": _iso(today - timedelta(days=3)), "vuln_status": "Modified",
+         "source_identifier": "nvd@nist.gov", "references": [], "cwe": []},
+        # Published 200 days ago, modified 150 days ago -> both outside -> excluded.
+        {"cve_id": "CVE-REC-OLD", "descriptions": "z", "published": _iso(today - timedelta(days=200)),
+         "last_modified": _iso(today - timedelta(days=150)), "vuln_status": "Analyzed",
+         "source_identifier": "nvd@nist.gov", "references": [], "cwe": []},
+    ]
+    rec_con = _recent_silver(tmp_path, cves)
+    rows = dict(rec_con.execute(
+        "SELECT cve_id, activity_kind FROM recent_activity_mart").fetchall())
+    # Only the two in-window CVEs appear; the old one is excluded.
+    assert rows == {"CVE-REC-NEW": "new", "CVE-REC-MOD": "modified"}
+
+
+def test_recent_activity_mart_window_is_substitutable(tmp_path):
+    # The window length is a substitutable constant: widen it to 300 days and the "old" CVE
+    # (modified 150 days ago) now falls inside.
+    from src.load.run_load import build_star_from_silver, build_marts
+    today = date.today()
+    cves = [
+        {"cve_id": "CVE-REC-OLD", "descriptions": "z", "published": _iso(today - timedelta(days=200)),
+         "last_modified": _iso(today - timedelta(days=150)), "vuln_status": "Analyzed",
+         "source_identifier": "nvd@nist.gov", "references": [], "cwe": []},
+    ]
+    root = tmp_path / "recent_silver_wide"
+    write_silver(transform_legacy_records(cves, [], []), silver_root=str(root))
+    write_cpe_dictionary([], silver_root=str(root))
+    write_kev([], silver_root=str(root))
+    write_epss([], silver_root=str(root))
+    write_cwe_catalog([], silver_root=str(root))
+
+    connection = duckdb.connect(":memory:")
+    connection.execute("BEGIN TRANSACTION")
+    build_star_from_silver(connection, str(root))
+    build_marts(connection, str(root), recent_window_days=300)
+    connection.execute("COMMIT")
+    assert _scalar(connection,
+                   "SELECT count(*) FROM recent_activity_mart WHERE cve_id = 'CVE-REC-OLD'") == 1
+
+
+def test_recent_activity_mart_excludes_stale_fixtures(con):
+    # The default fixtures (published/modified in 2024) are far outside a 30-day window, so
+    # the feed is empty — nothing recent to show.
+    assert _scalar(con, "SELECT count(*) FROM recent_activity_mart") == 0
+
+
+def test_recent_activity_mart_carries_signals(tmp_path):
+    today = date.today()
+    cves = [
+        {"cve_id": "CVE-REC-NEW", "descriptions": "x", "published": _iso(today - timedelta(days=2)),
+         "vuln_status": "Analyzed", "source_identifier": "nvd@nist.gov", "references": [], "cwe": []},
+    ]
+    rec_con = _recent_silver(tmp_path, cves)
+    # No CVSS/KEV/EPSS -> NULL signals, but the row is kept (coverage gap visible).
+    row = rec_con.execute(
+        "SELECT base_severity, attack_vector, is_kev, epss_score "
+        "FROM recent_activity_mart WHERE cve_id = 'CVE-REC-NEW'"
+    ).fetchone()
+    assert row == (None, None, False, None)
+
+
+# --- headline_stats_mart (issue 121) --------------------------------------------------
+# A single wide row of site-wide KPIs for the landing page + a freshness indicator.
+
+def test_headline_stats_mart_registered_in_mart_views():
+    assert "headline_stats_mart" in MART_VIEWS
+
+
+def test_headline_stats_mart_is_exactly_one_row(con):
+    assert _scalar(con, "SELECT count(*) FROM headline_stats_mart") == 1
+
+
+def test_headline_stats_mart_shape(con):
+    cols = [r[1] for r in con.execute(
+        "PRAGMA table_info('headline_stats_mart')").fetchall()]
+    assert cols == [
+        "total_cves", "critical_count", "high_count", "medium_count", "low_count",
+        "unscored_count", "kev_count", "kev_overdue_count", "patch_reference_share",
+        "scored_coverage_share", "max_published_date", "epss_score_date",
+    ]
+
+
+def test_headline_stats_mart_counts_reconcile_and_shares(con):
+    # Fixtures (default empty KEV/EPSS): 0001 CRITICAL (scored, has patch), 0002/0003 unscored.
+    row = con.execute(
+        "SELECT total_cves, critical_count, high_count, medium_count, low_count, "
+        "unscored_count, kev_count, kev_overdue_count, patch_reference_share, "
+        "scored_coverage_share FROM headline_stats_mart"
+    ).fetchone()
+    (total, crit, high, med, low, unscored, kev, kev_overdue,
+     patch_share, scored_share) = row
+    assert total == 3
+    assert (crit, high, med, low, unscored) == (1, 0, 0, 0, 2)
+    # Severity buckets (incl. the explicit unscored bucket) reconcile with the row count.
+    assert crit + high + med + low + unscored == total
+    assert (kev, kev_overdue) == (0, 0)
+    assert patch_share == 0.3333    # 1 of 3 CVEs carries a Patch reference
+    assert scored_share == 0.3333   # 1 of 3 CVEs has a headline CVSS score
+
+
+def test_headline_stats_mart_freshness_and_kev(kev_deadline_con):
+    # Freshness marks: max published date across the catalog + the EPSS score date. KEV
+    # counts come from the overdue-cohort fixture (all three CVEs KEV; two past due).
+    row = kev_deadline_con.execute(
+        "SELECT kev_count, kev_overdue_count, max_published_date, epss_score_date "
+        "FROM headline_stats_mart"
+    ).fetchone()
+    kev, kev_overdue, max_pub, epss_date = row
+    assert kev == 3
+    assert kev_overdue == 2                    # 0001 + 0002 are past their 2020 due date
+    assert str(max_pub) == "2024-03-01"        # latest published fixture date
+    assert str(epss_date) == "2024-03-15"      # the EPSS snapshot's score date
+
+
+def test_headline_stats_mart_freshness_null_when_no_epss(con):
+    # With the default (empty) EPSS catalog, the EPSS freshness mark is NULL, not a sentinel.
+    assert _scalar(con, "SELECT epss_score_date FROM headline_stats_mart") is None

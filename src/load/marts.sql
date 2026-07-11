@@ -6,7 +6,8 @@
 --
 -- Each new mart appends a statement here and its name to MART_VIEWS in run_load.py.
 -- {{STORE_DIR}} is available for substitution but marts read the star, not the
--- stores.
+-- stores. {{RECENT_WINDOW_DAYS}} is substituted by build_marts with the trailing-window
+-- length (days) for recent_activity_mart (issue 120).
 
 -- severity_trends_mart: severity/volume over time. One row per
 -- (publication year, month, headline severity), so volume and severity mix can be
@@ -244,3 +245,133 @@ LEFT JOIN cwe_dim cw ON pc.primary_cwe_id = cw.cwe_id
 LEFT JOIN vendor_agg va USING (cve_id)
 LEFT JOIN kev_dim k USING (cve_id)
 ORDER BY f.cve_id;
+
+-- product_lookup_mart (issue 118): the "is my version of product X affected?" serving
+-- table. One row per (vendor, product, cve_id, version window) over cve_cpe_bridge ->
+-- cpe_dim -> cve_fact, so a lookup by product needs no star join at request time. The four
+-- version-window bounds are carried VERBATIM from the bridge (NULL when the match pins a
+-- single version — null-not-sentinel); "is version X affected" is evaluated at query time,
+-- not baked into the mart. The exact pinned CPE `version` token is carried too, so a
+-- product affected at two pinned versions (both with all-NULL range bounds) stays two
+-- distinct grain rows rather than colliding. Each row also carries the dictionary title and
+-- the folded-in headline severity/score + KEV/EPSS signals + patch flag off cve_fact. A
+-- product row whose CVE has no headline CVSS / KEV / EPSS keeps NULL/FALSE signals (never
+-- dropped). CVEs with no CPE (e.g. the ~58% with no affected-product data) are inherently
+-- absent — the grain is product-scoped by construction.
+--
+-- This is a GOLD-tier mart: is_kev/epss_score are folded onto cve_fact only on the
+-- silver-reading star.
+CREATE OR REPLACE TABLE product_lookup_mart AS
+SELECT
+    d.vendor,
+    d.product,
+    d.version,
+    b.cve_id,
+    d.cpe_title,
+    b.version_start_including,
+    b.version_start_excluding,
+    b.version_end_including,
+    b.version_end_excluding,
+    f.base_score,
+    f.base_severity,
+    f.is_kev,
+    f.epss_score,
+    f.has_patch_ref,
+    pub.year AS published_year
+FROM cve_cpe_bridge b
+JOIN cpe_dim d USING (cpe_key)
+JOIN cve_fact f USING (cve_id)
+JOIN date_dim pub ON f.published_date_key = pub.date_key
+ORDER BY d.vendor, d.product, b.cve_id;
+
+-- kev_deadline_mart (issue 119): the vulnerability manager's daily remediation worklist.
+-- One row per KEV CVE (the cve_fact rows with is_kev), carrying the CISA dates plus
+-- days_until_due and is_overdue computed against CURRENT_DATE AT REBUILD TIME (consistent
+-- with remediation_mart's kev_overdue measure; the manifest build timestamp tells consumers
+-- "as of when"). Also carries ransomware use, headline severity/score, EPSS, patch
+-- availability, and the KEV descriptive text (from kev_dim) for the worklist row. A KEV CVE
+-- with no due date keeps NULL days_until_due / is_overdue (null-not-sentinel); with the KEV
+-- catalog empty this mart is simply empty.
+--
+-- This is a GOLD-tier mart: is_kev / kev_due_date / kev_dim exist only on the silver star.
+CREATE OR REPLACE TABLE kev_deadline_mart AS
+SELECT
+    f.cve_id,
+    f.kev_date_added,
+    f.kev_due_date,
+    (f.kev_due_date - CURRENT_DATE)::INTEGER AS days_until_due,
+    f.kev_due_date < CURRENT_DATE            AS is_overdue,
+    f.known_ransomware_use,
+    f.base_severity,
+    f.base_score,
+    f.epss_score,
+    f.has_patch_ref,
+    k.vulnerability_name,
+    k.short_description,
+    k.required_action
+FROM cve_fact f
+LEFT JOIN kev_dim k USING (cve_id)
+WHERE f.is_kev
+ORDER BY f.kev_due_date NULLS LAST, f.cve_id;
+
+-- recent_activity_mart (issue 120): the homepage "what's new and dangerous" feed. One row
+-- per CVE whose published OR last-modified date falls in a trailing window (default 30 days),
+-- evaluated vs CURRENT_DATE AT REBUILD TIME, so the hot path never date-filters the full
+-- catalog. The window length is a SUBSTITUTABLE CONSTANT: {{RECENT_WINDOW_DAYS}} is rendered
+-- by build_marts (default RECENT_ACTIVITY_WINDOW_DAYS). activity_kind distinguishes a newly
+-- published CVE ('new', published inside the window) from a modified-only one ('modified',
+-- published before the window but re-modified inside it). Carries the headline severity /
+-- attack vector and the KEV/EPSS signals; a CVE with none keeps NULL/FALSE (coverage gap
+-- stays visible). DATE - INTEGER subtracts days in DuckDB, giving the window's lower bound.
+--
+-- This is a GOLD-tier mart: is_kev/epss are folded onto cve_fact only on the silver star.
+CREATE OR REPLACE TABLE recent_activity_mart AS
+SELECT
+    f.cve_id,
+    CASE WHEN pub.full_date >= CURRENT_DATE - {{RECENT_WINDOW_DAYS}}
+         THEN 'new' ELSE 'modified' END AS activity_kind,
+    pub.full_date AS published_date,
+    lm.full_date  AS last_modified_date,
+    f.base_severity,
+    f.attack_vector,
+    f.is_kev,
+    f.epss_score
+FROM cve_fact f
+-- LEFT JOINs (not inner) so the published-OR-modified window is honoured literally: a CVE
+-- is kept when EITHER date lands in the window, even if the other date key does not resolve.
+LEFT JOIN date_dim pub ON f.published_date_key = pub.date_key
+LEFT JOIN date_dim lm ON f.last_modified_date_key = lm.date_key
+WHERE pub.full_date >= CURRENT_DATE - {{RECENT_WINDOW_DAYS}}
+   OR lm.full_date  >= CURRENT_DATE - {{RECENT_WINDOW_DAYS}}
+ORDER BY greatest(pub.full_date, COALESCE(lm.full_date, pub.full_date)) DESC, f.cve_id;
+
+-- headline_stats_mart (issue 121): the landing-page KPI cards + a user-visible freshness
+-- indicator, as a SINGLE wide row (an ungrouped aggregate over cve_fact) so no request ever
+-- scans the catalog. Per-severity-bucket counts include an explicit unscored bucket (NULL
+-- base_severity — a CVE with no Primary CVSS) so coverage gaps stay visible; the named +
+-- unscored buckets reconcile with total_cves for the fixtures. Shares are computed
+-- null-safely: patch_reference_share over all CVEs, scored_coverage_share = scored / total.
+-- Freshness marks are the max published date and the EPSS snapshot's score date (NULL when
+-- no EPSS is loaded — null-not-sentinel). kev_overdue_count mirrors the KEV overdue notion
+-- (in KEV, past the CISA due date as of CURRENT_DATE).
+--
+-- This is a GOLD-tier mart: the KEV/EPSS signals it counts exist only on the silver star.
+CREATE OR REPLACE TABLE headline_stats_mart AS
+SELECT
+    count(*)                                                            AS total_cves,
+    count(*) FILTER (WHERE f.base_severity = 'CRITICAL')               AS critical_count,
+    count(*) FILTER (WHERE f.base_severity = 'HIGH')                   AS high_count,
+    count(*) FILTER (WHERE f.base_severity = 'MEDIUM')                 AS medium_count,
+    count(*) FILTER (WHERE f.base_severity = 'LOW')                    AS low_count,
+    count(*) FILTER (WHERE f.base_severity IS NULL)                    AS unscored_count,
+    count(*) FILTER (WHERE f.is_kev)                                   AS kev_count,
+    count(*) FILTER (WHERE f.is_kev AND f.kev_due_date < CURRENT_DATE) AS kev_overdue_count,
+    round(avg(CASE WHEN f.has_patch_ref THEN 1.0 ELSE 0.0 END), 4)     AS patch_reference_share,
+    round(count(f.base_score)::DOUBLE / count(*), 4)                   AS scored_coverage_share,
+    max(pub.full_date)                                                 AS max_published_date,
+    max(f.epss_score_date)                                             AS epss_score_date
+FROM cve_fact f
+-- LEFT JOIN (not inner) so total_cves and every count aggregate over ALL cve_fact rows —
+-- the join exists only to resolve the max_published_date freshness mark. A row whose
+-- published_date_key does not resolve still counts (reconciliation with cve_fact holds).
+LEFT JOIN date_dim pub ON f.published_date_key = pub.date_key;
