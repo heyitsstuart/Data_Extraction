@@ -91,6 +91,28 @@ python -m src.load --scratch    # gold ← silver, into the non-authoritative sc
 python -m src.load --legacy     # retired JSON-store build (stores archived in issue 008)
 ```
 
+### Publish — versioned serving snapshot (no network, anytime)
+
+```bash
+python -m src.publish                          # publish current warehouse -> data/serve/
+python -m src.publish --warehouse PATH --serve-root DIR --retain N
+```
+
+A **pure export**: opens the built warehouse **read-only** (never NVD, silver, or the live
+warehouse) and writes a versioned, immutable snapshot under
+`data/serve/snapshots/<snapshot_id>/` — one Parquet + one CSV per registered mart, a
+read-only `serve.duckdb` holding the marts, and a `manifest.json` (snapshot id, build
+timestamp, producing ledger run id, per-dataset row counts, and data high-water marks:
+max published date, EPSS score date, KEV catalog date). The `current` pointer file is then
+flipped **atomically**, so a reader never sees a half-written snapshot and a mid-publish
+failure leaves `current` on the prior snapshot. Serving layers read snapshots here, never
+the live warehouse — this is why the gold rebuild and serving never contend on DuckDB's
+single-writer file. Recorded to the runs ledger under the `publish` stage and guarded by
+the `publish` per-stage lock (a second concurrent run exits **3**, §3.8); re-publish is
+idempotent. Retention keeps the last **N** snapshots (`--retain`, default 5, env
+`SERVE_RETAIN`) and prunes older ones — **never** the one `current` points at, so a bad
+publish is always rollback-able. Being a read-only export, it is always safe to re-run.
+
 ### CPE dictionary titles — bulk download + local resolve (preferred)
 
 ```bash
@@ -362,8 +384,8 @@ python -c "import duckdb; print(duckdb.connect('data/runs_ledger.duckdb').sql(\"
 Recorded stages: `bronze_sweep` (per feed), `silver_from_bronze`, `gold_load`,
 `dictionary_bulk_download` / `dictionary_resolve` / `dictionary_refresh` (the bulk CPE
 dictionary path and its incremental refresh), `dictionary_harvest` (legacy per-name),
-the enrichment refreshes `kev_refresh` / `epss_refresh` / `cwe_refresh` (+ retired
-legacy stages). A **`failed`** row carries the window and partial
+the enrichment refreshes `kev_refresh` / `epss_refresh` / `cwe_refresh`, `publish` (the
+serving-snapshot export) (+ retired legacy stages). A **`failed`** row carries the window and partial
 progress, so it agrees with the durable cursor the stage left behind — recovery is informed,
 not blind. Use the `*_refresh` rows to audit when each external reference source was last
 updated (e.g. `r.last_run(stage="kev_refresh")`).
@@ -383,6 +405,8 @@ updated (e.g. `r.last_run(stage="kev_refresh")`).
 | `data/silver/…` | Typed Parquet | Rebuildable from bronze offline. |
 | `data/warehouse.duckdb` | Live gold warehouse | Rebuildable from silver in one transaction. |
 | `data/warehouse_scratch.duckdb` | Non-authoritative scratch gold | For validation/experiments. |
+| `data/serve/snapshots/<id>/` | Versioned, immutable serving snapshot (mart Parquet+CSV, `serve.duckdb`, `manifest.json`) | Written by `publish`; pruned to the last N; git-ignored, rebuildable. |
+| `data/serve/current` | Pointer to the snapshot serving layers read | Flipped atomically on publish; never mid-write. |
 | `data/archive/processed-<ts>/` | Archived legacy JSON stores | Retained (not deleted) through the grace period. |
 | `logs/pipeline.log` | Full DEBUG trail | Rotating, 5 MB × 5 backups. |
 
