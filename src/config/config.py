@@ -26,6 +26,17 @@ LEDGER_DB = os.path.join(
 LOG_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "logs"
 )
+# Serving tier: the root under which the publish step writes versioned, immutable
+# snapshots (one directory per snapshot) plus a `current` pointer file. Every serving
+# layer reads snapshots here, never the live warehouse, resolving DuckDB's single-writer
+# conflict. Rebuildable from the warehouse; kept out of version control like the other tiers.
+SERVE_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "serve"
+)
+# Snapshots the publish step retains; older ones are pruned on publish (never the one
+# `current` points at). Env-configurable so operators can widen the rollback window
+# without a code change, mirroring how API_URL/API_KEY read the environment below.
+SERVE_RETAIN = int(os.getenv("SERVE_RETAIN", "5"))
 # Stage locks: one lockfile per stage so a scheduled job never runs concurrently with a
 # still-running instance of itself (the pipeline's "never a second run of the same job"
 # rule). Ephemeral coordination state, kept out of version control like the ledger.
