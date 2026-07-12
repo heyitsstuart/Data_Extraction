@@ -49,9 +49,14 @@ LEDGER_STAGE = "publish"
 # Exit code when another instance of this stage already holds the lock (see stage_lock).
 EXIT_LOCKED = 3
 
-# Pointer file (holds the current snapshot id) and the subdirectory holding snapshots.
+# Pointer file (holds the current snapshot id), the subdirectory holding snapshots, and
+# the manifest filename inside each snapshot. These name the on-disk snapshot layout that
+# is the contract between this producer and every snapshot reader (e.g. the read API), so
+# they live here and readers import them rather than re-hardcoding the names.
 _CURRENT_FILE = "current"
 _SNAPSHOTS_SUBDIR = "snapshots"
+MANIFEST_NAME = "manifest.json"
+_SERVE_WAREHOUSE_NAME = "serve.duckdb"
 
 
 def read_current(serve_root=SERVE_DIR):
@@ -61,6 +66,11 @@ def read_current(serve_root=SERVE_DIR):
             return f.read().strip() or None
     except FileNotFoundError:
         return None
+
+
+def snapshot_dir(serve_root, snapshot_id):
+    """The directory holding a published snapshot's bundle (manifest, serve db, marts)."""
+    return os.path.join(serve_root, _SNAPSHOTS_SUBDIR, snapshot_id)
 
 
 def _snapshot_id(now, run_id):
@@ -150,9 +160,9 @@ def _high_water_marks(con, marts):
             "kev_catalog_date": _iso_date(kev_date)}
 
 
-def _write_manifest(snapshot_dir, manifest):
+def _write_manifest(snapshot_bundle_dir, manifest):
     """Write ``manifest.json`` into the snapshot directory (pretty, stable key order)."""
-    with open(os.path.join(snapshot_dir, "manifest.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(snapshot_bundle_dir, MANIFEST_NAME), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2, sort_keys=True)
 
 
@@ -188,7 +198,7 @@ def _do_publish(warehouse_path, serve_root, run_id, now, retain):
     snapshots_dir = os.path.join(serve_root, _SNAPSHOTS_SUBDIR)
     os.makedirs(snapshots_dir, exist_ok=True)
     tmp_dir = os.path.join(snapshots_dir, f".tmp-{snapshot_id}-{uuid.uuid4().hex}")
-    final_dir = os.path.join(snapshots_dir, snapshot_id)
+    final_dir = snapshot_dir(serve_root, snapshot_id)
 
     os.makedirs(tmp_dir)
     try:
@@ -197,15 +207,15 @@ def _do_publish(warehouse_path, serve_root, run_id, now, retain):
         con = duckdb.connect(warehouse_path, read_only=True)
         try:
             marts = _present_marts(con)
-            _build_serve_warehouse(warehouse_path, os.path.join(tmp_dir, "serve.duckdb"),
-                                   marts)
+            _build_serve_warehouse(warehouse_path,
+                                   os.path.join(tmp_dir, _SERVE_WAREHOUSE_NAME), marts)
             datasets, total = _export_marts(con, os.path.join(tmp_dir, "marts"), marts)
             manifest = {
                 "snapshot_id": snapshot_id,
                 "build_timestamp": now.astimezone(timezone.utc).strftime(
                     "%Y-%m-%dT%H:%M:%SZ"),
                 "ledger_run_id": run_id,
-                "serve_warehouse": "serve.duckdb",
+                "serve_warehouse": _SERVE_WAREHOUSE_NAME,
                 "datasets": datasets,
                 "high_water_marks": _high_water_marks(con, marts),
             }
