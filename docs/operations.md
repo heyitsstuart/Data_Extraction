@@ -113,6 +113,26 @@ idempotent. Retention keeps the last **N** snapshots (`--retain`, default 5, env
 `SERVE_RETAIN`) and prunes older ones — **never** the one `current` points at, so a bad
 publish is always rollback-able. Being a read-only export, it is always safe to re-run.
 
+### Read API — snapshot-backed HTTP server (long-running)
+
+```bash
+python -m src.serve                            # serve data/serve/ on 127.0.0.1:8000
+# host/port via SERVE_API_HOST / SERVE_API_PORT
+```
+
+A long-running **read-only** HTTP API (FastAPI/uvicorn) that serves from the current
+published snapshot — it opens the snapshot's `serve.duckdb` **read-only** and never touches
+the live warehouse, so it never contends with the gold rebuild. It **hot-swaps** when the
+`current` pointer advances (a new publish), with no restart. Every response carries
+`ETag` = snapshot id and `Cache-Control: public, no-cache`, so clients/CDNs cache and
+revalidate cheaply (a conditional GET returns `304` while the snapshot is unchanged). Only
+parameterized SQL is ever executed — users can never submit SQL. Unlike the batch stages it
+holds no run-lock and writes no ledger row (it is a reader, not a stage); it can be started,
+stopped, and re-started freely. `GET /health` returns the snapshot id, build time, and data
+high-water marks (`503` until the first publish). Endpoint surface beyond `/health` (CVE
+list/detail, search, aggregates, downloads) lands in later tickets. TLS, supervision, and
+scaling are deployment concerns (out of scope).
+
 ### CPE dictionary titles — bulk download + local resolve (preferred)
 
 ```bash

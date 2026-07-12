@@ -1,0 +1,168 @@
+"""Read-only HTTP API over published serving snapshots (issue 123).
+
+The API skeleton every later endpoint ticket builds on. It serves from the **immutable
+snapshots** the publish step produces — never the live warehouse — so the gold rebuild and
+serving never contend on DuckDB's single-writer file. A :class:`SnapshotHolder` reads the
+atomic ``current`` pointer, opens that snapshot's serve warehouse **read-only**, and
+**hot-swaps** to a newer snapshot when the pointer advances, with no restart.
+
+Every response carries ``ETag`` = the snapshot id and long-lived, immutable cache headers:
+the data changes at most once per pipeline cycle and the ETag advances only when ``current``
+flips, so a client or CDN that revalidates gets a cheap ``304`` and otherwise serves from
+cache (issue 116's "snapshot id is the cache key" contract). Endpoints only ever execute
+parameterized SQL against the read-only handle — users can never submit SQL.
+
+This ticket ships only the manifest/health endpoint; list/detail/search/aggregate endpoints
+arrive in later tickets, querying the same ``request.state.snapshot`` handle established here.
+
+    python -m src.serve            # run the API with uvicorn
+"""
+
+import json
+import os
+import threading
+from contextlib import asynccontextmanager
+
+import duckdb
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
+
+from ..config.config import SERVE_DIR
+from ..logging_config import get_logger
+from ..publish.snapshot import MANIFEST_NAME, read_current, snapshot_dir
+
+logger = get_logger(__name__)
+
+# Caching keyed by the snapshot id (issue 116): the ETag is the snapshot id and changes only
+# when `current` advances. These endpoints live at STABLE urls whose content changes each
+# publish, so — unlike the content-addressed, versioned bundle urls (Layer 3, a later
+# ticket) — they must NOT be `immutable`/far-future, or a compliant cache would never re-fetch
+# to see a new snapshot (defeating hot-swap + staleness detection). `no-cache` means "store,
+# but always revalidate": paired with the ETag, revalidation is a cheap conditional GET that
+# returns 304 while the snapshot is unchanged and 200 with fresh data the moment it advances.
+_CACHE_CONTROL = "public, no-cache"
+
+
+class _ActiveSnapshot:
+    """The snapshot the API is currently serving: its id, manifest, and read-only handle.
+
+    Later endpoint tickets read ``connection`` (via ``request.state.snapshot``) to run
+    parameterized queries against the serve warehouse; the skeleton only exposes the
+    manifest.
+    """
+
+    def __init__(self, snapshot_id, manifest, connection):
+        self.snapshot_id = snapshot_id
+        self.manifest = manifest
+        self.connection = connection
+
+
+class SnapshotHolder:
+    """Owns the currently-served snapshot and hot-swaps when ``current`` advances.
+
+    Reads the atomic ``current`` pointer the publish step maintains; on the first request and
+    whenever the pointer names a different snapshot, it opens the new snapshot's serve
+    warehouse READ-ONLY and drops the previous handle. Only ever touches
+    ``<serve_root>/snapshots/...`` — never the live warehouse.
+    """
+
+    def __init__(self, serve_root):
+        self.serve_root = serve_root
+        self._active = None
+        self._lock = threading.Lock()
+
+    def _load(self, snapshot_id):
+        d = snapshot_dir(self.serve_root, snapshot_id)
+        with open(os.path.join(d, MANIFEST_NAME), encoding="utf-8") as f:
+            manifest = json.load(f)
+        # The bundle names its own serve warehouse in the manifest — read it there rather
+        # than re-hardcoding the filename the publish step chose.
+        con = duckdb.connect(os.path.join(d, manifest["serve_warehouse"]), read_only=True)
+        logger.info("serve: opened snapshot %s (read-only)", snapshot_id)
+        return _ActiveSnapshot(snapshot_id, manifest, con)
+
+    def active(self):
+        """The snapshot to serve now, hot-swapping if ``current`` advanced (or ``None``).
+
+        ``None`` means nothing is published yet. The pointer read is a tiny file read done
+        per request — the cheap staleness check that makes publishing invisible.
+        """
+        snapshot_id = read_current(self.serve_root)
+        if snapshot_id is None:
+            return None
+        with self._lock:
+            if self._active is None or self._active.snapshot_id != snapshot_id:
+                # Open the new snapshot and drop the old handle (issue 116: "opens the new
+                # serve warehouse and drops the old connection"). Endpoints resolve the
+                # active snapshot once at the start of a request and use it only within that
+                # request, so the dropped handle is not one an in-flight response depends on.
+                previous, self._active = self._active, self._load(snapshot_id)
+                if previous is not None:
+                    previous.connection.close()
+            return self._active
+
+    def close(self):
+        """Drop the open read-only handle (called on app shutdown)."""
+        with self._lock:
+            if self._active is not None:
+                self._active.connection.close()
+                self._active = None
+
+
+def create_app(serve_root=SERVE_DIR):
+    """Build the read API serving from snapshots under ``serve_root``.
+
+    Takes only ``serve_root`` — the app has no path to the live warehouse by construction,
+    so it can only ever read published snapshots.
+    """
+    holder = SnapshotHolder(serve_root)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        yield
+        holder.close()
+
+    app = FastAPI(title="CVE warehouse read API", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def snapshot_cache_headers(request, call_next):
+        # Resolve (and hot-swap to) the current snapshot once per request, stamp its id as
+        # the ETag + cache headers on every response, and answer a matching conditional GET
+        # with a cheap 304 before doing any work. Resolving touches the filesystem (pointer
+        # read, and a DuckDB open on swap), so it runs in a threadpool to keep the event
+        # loop free.
+        active = await run_in_threadpool(holder.active)
+        if active is not None:
+            etag = f'"{active.snapshot_id}"'
+            if request.method in ("GET", "HEAD") and \
+                    request.headers.get("if-none-match") == etag:
+                return Response(status_code=304,
+                               headers={"ETag": etag, "Cache-Control": _CACHE_CONTROL})
+        request.state.snapshot = active
+        response = await call_next(request)
+        if active is not None:
+            response.headers["ETag"] = f'"{active.snapshot_id}"'
+            response.headers["Cache-Control"] = _CACHE_CONTROL
+        return response
+
+    @app.get("/health")
+    def health(request: Request):
+        """Manifest/health: snapshot id, build time, and data high-water marks.
+
+        Lets the UI show "data as of ..." and detect staleness. ``503`` until the first
+        snapshot is published.
+        """
+        active = request.state.snapshot
+        if active is None:
+            return JSONResponse({"status": "no_snapshot"}, status_code=503)
+        m = active.manifest
+        return {
+            "status": "ok",
+            "snapshot_id": m["snapshot_id"],
+            "build_timestamp": m["build_timestamp"],
+            "high_water_marks": m["high_water_marks"],
+            "datasets": m["datasets"],
+        }
+
+    return app
