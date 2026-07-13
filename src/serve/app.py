@@ -46,6 +46,22 @@ logger = get_logger(__name__)
 _CACHE_CONTROL = "public, no-cache"
 
 
+def _load_fts_extension(con):
+    """Load DuckDB's FTS extension so the search endpoint can query the snapshot's index.
+
+    The FTS *index* ships inside the serve warehouse (the publish step builds it), but the
+    extension *binary* does not — a reader still needs it loaded to evaluate ``match_bm25``.
+    Loading once here, when the snapshot handle is opened, means the search endpoint never
+    loads at request time and child cursors inherit it (extensions are instance-global).
+    Best-effort: on a host where the extension is unavailable this logs and continues so the
+    non-search endpoints still serve; the search endpoint then degrades to a clear 503.
+    """
+    try:
+        con.execute("INSTALL fts; LOAD fts;")
+    except duckdb.Error as exc:
+        logger.warning("serve: FTS extension unavailable, search disabled (%s)", exc)
+
+
 class _ActiveSnapshot:
     """The snapshot the API is currently serving: its id, manifest, and read-only handle.
 
@@ -81,6 +97,7 @@ class SnapshotHolder:
         # The bundle names its own serve warehouse in the manifest — read it there rather
         # than re-hardcoding the filename the publish step chose.
         con = duckdb.connect(os.path.join(d, manifest["serve_warehouse"]), read_only=True)
+        _load_fts_extension(con)
         logger.info("serve: opened snapshot %s (read-only)", snapshot_id)
         return _ActiveSnapshot(snapshot_id, manifest, con)
 

@@ -10,7 +10,9 @@ containing, driven generically off the mart registry so future marts flow throug
 untouched:
 
 * one Parquet and one CSV per registered mart (``marts/<mart>.{parquet,csv}``),
-* a read-only serve warehouse (``serve.duckdb``) holding the marts, and
+* a read-only serve warehouse (``serve.duckdb``) holding the marts plus a full-text-search
+  index over CVE descriptions (so the search endpoint never builds an index at request
+  time), and
 * a ``manifest.json`` — the contract every serving layer consumes: snapshot id, build
   timestamp, producing ledger run id, per-dataset (name, relative path, format, row
   count), and data high-water marks (max published date, EPSS score date, KEV catalog
@@ -57,6 +59,18 @@ _CURRENT_FILE = "current"
 _SNAPSHOTS_SUBDIR = "snapshots"
 MANIFEST_NAME = "manifest.json"
 _SERVE_WAREHOUSE_NAME = "serve.duckdb"
+
+# The mart the full-text-search index is built over, and its document-id / text columns
+# (issue 125). Like the high-water-mark seam below, this names a specific mart + columns —
+# the FTS index serves description search, which is inherently catalog-mart-specific.
+_FTS_MART = "cve_catalog_mart"
+_FTS_ID_COLUMN = "cve_id"
+_FTS_TEXT_COLUMN = "description"
+
+# DuckDB derives the FTS index's schema name as `fts_main_<table>`; the search endpoint must
+# know it to query `match_bm25`. Like MANIFEST_NAME / _SERVE_WAREHOUSE_NAME, this producer
+# owns the on-disk contract name and readers import it rather than re-deriving the rule.
+FTS_SCHEMA = f"fts_main_{_FTS_MART}"
 
 
 def read_current(serve_root=SERVE_DIR):
@@ -110,8 +124,25 @@ def _build_serve_warehouse(warehouse_path, serve_db_path, marts):
         for mart in marts:
             con.execute(f"CREATE TABLE {mart} AS SELECT * FROM live.{mart}")
         con.execute("DETACH live")
+        if _FTS_MART in marts:
+            _build_fts_index(con)
     finally:
         con.close()
+
+
+def _build_fts_index(con):
+    """Build the DuckDB full-text-search index over CVE descriptions into the serve db.
+
+    The index ships inside the snapshot so the search endpoint (issue 125) queries it
+    directly and never builds an index at request time. Default tokenizer settings (Porter
+    stemmer, English stopwords) suit natural-language descriptions; ``overwrite=1`` keeps a
+    re-publish of the same id idempotent. The catalog mart's grain is one row per CVE, so
+    ``cve_id`` is a valid unique document identifier.
+    """
+    con.execute("INSTALL fts; LOAD fts;")
+    con.execute(
+        f"PRAGMA create_fts_index('{_FTS_MART}', '{_FTS_ID_COLUMN}', "
+        f"'{_FTS_TEXT_COLUMN}', overwrite=1)")
 
 
 def _export_marts(con, marts_dir, marts):
