@@ -47,6 +47,7 @@ python -m src.silver.refresh_epss         # 3. EPSS  -> silver (filtered to CVEs
 python -m src.silver.refresh_cwe          # 4. CWE   -> silver
 python -m src.silver.refresh_dictionary   # 5. CPE title/deprecation deltas -> re-resolve touched criteria
 python -m src.load                        # 6. rebuild gold, folding in steps 2-5' enrichment
+python -m src.publish                     # 7. export the freshly-built gold as a new serving snapshot
 ```
 
 Why this order: step 1 brings silver current **before** enrichment, so `refresh_epss` (filtered
@@ -54,6 +55,10 @@ to CVE ids already in silver) and `refresh_dictionary` (resolves silver `criteri
 today's new CVEs *this* cycle instead of next. Steps 2–5 write disjoint datasets and are
 order-independent among themselves. The pipeline in step 1 already built gold, but steps 2–5
 land after it, so step 6 is a final gold rebuild that folds today's enrichment in immediately.
+Step 7 then publishes that rebuilt gold to `data/serve/` so the serving layer tracks the same
+day's data — it must run **last**, after the final gold rebuild, because it is a read-only
+export of the warehouse (see the publish section above). It never touches NVD or silver and is
+always safe to re-run.
 
 **Typical timing** (measured 2026-07-04, ~15 h ingest window, NVD API key set; all exit 0):
 
@@ -65,10 +70,11 @@ land after it, so step 6 is a final gold rebuild that folds today's enrichment i
 | 4 | `refresh_cwe` | ~20 s | ~970 definitions |
 | 5 | `refresh_dictionary` | seconds–minutes | seconds when nothing changed; a couple of minutes on a large delta |
 | 6 | `src.load` | ~1.5 min | full star + marts rebuild over ~345k CVEs |
+| 7 | `src.publish` | seconds–minute | read-only export of the built marts to a new `data/serve/` snapshot |
 
-End-to-end ≈ **6–7 minutes**. Cadence tuning: steps 1–3 genuinely change daily; `refresh_cwe`
+End-to-end ≈ **6–8 minutes**. Cadence tuning: steps 1–3 genuinely change daily; `refresh_cwe`
 can drop to weekly/monthly (MITRE publishes rarely); `refresh_dictionary` is cheap enough to
-keep daily. Because each job exits fast and holds a per-stage lock, wiring steps 1–6 as a single
+keep daily. Because each job exits fast and holds a per-stage lock, wiring steps 1–7 as a single
 scheduled script is safe — if a slow NVD day makes one run overrun into the next tick, the
 overlapping run exits **3** (§3.8) instead of double-hammering NVD.
 
