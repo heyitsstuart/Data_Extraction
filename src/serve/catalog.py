@@ -1,8 +1,8 @@
-"""CVE list & detail endpoints over ``cve_catalog_mart`` (issue 124).
+"""CVE list, detail & search endpoints over ``cve_catalog_mart`` (issues 124, 125).
 
-The frontend's search / list page and detail page each become a single HTTP call with no
-star join at request time — the catalog mart already folds every signal onto one row per
-CVE. Two endpoints:
+The frontend's list page, detail page, and free-text search each become a single HTTP call
+with no star join at request time — the catalog mart already folds every signal onto one row
+per CVE. Three endpoints, all serving catalog rows:
 
 * ``GET /cves`` — a filterable, **keyset-paginated** list. Filters mirror the mart's
   columns (severity, is_kev, EPSS threshold, vendor, CWE, publication year, patch
@@ -10,6 +10,9 @@ CVE. Two endpoints:
   so deep pages stay cheap and rows never repeat or skip. Unscored / unenriched CVEs stay in
   the results with NULL signals — coverage gaps stay visible, never silently truncated.
 * ``GET /cves/{cve_id}`` — one catalog row, or ``404``.
+* ``GET /search`` — free-text search over CVE descriptions, ranked best-match first, using
+  the FTS index the publish step ships inside the snapshot (issue 125). A query that matches
+  nothing returns an empty list, not an error.
 
 Every query is parameterized (the public surface never executes user SQL), and every
 response honours the warehouse serialization contracts: SQL NULL → JSON null
@@ -21,8 +24,14 @@ skeleton (issue 123) resolves and hot-swaps per request — so they inherit its 
 and "snapshots only, never the live warehouse" guarantees for free.
 """
 
+import duckdb
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
+
+from ..logging_config import get_logger
+from ..publish.snapshot import FTS_SCHEMA
+
+logger = get_logger(__name__)
 
 router = APIRouter()
 
@@ -38,10 +47,12 @@ def _no_snapshot():
 # `cve_id` equality is a unique lookup and `cve_id` is a stable, unique keyset key.
 _MART = "cve_catalog_mart"
 
-# Default and maximum page sizes for the list endpoint. Keyset pagination keeps deep pages
-# cheap, but a bound still caps any single response.
+# Default and maximum page sizes for the list endpoint, and the (smaller) default for
+# search. Keyset pagination keeps deep list pages cheap, but a bound still caps any single
+# response; search returns a ranked top-N, so a tighter default fits.
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
+_SEARCH_LIMIT = 20
 
 
 def _query(snapshot, sql, params):
@@ -153,3 +164,41 @@ def get_cve(request: Request, cve_id: str):
     if not rows:
         return JSONResponse({"detail": f"CVE {cve_id} not found"}, status_code=404)
     return rows[0]
+
+
+@router.get("/search")
+def search_cves(
+    request: Request,
+    q: str = Query(..., description="Free-text query over CVE descriptions."),
+    limit: int = Query(_SEARCH_LIMIT, ge=1, le=_MAX_LIMIT),
+):
+    """Free-text search over CVE descriptions, ranked best-match first (issue 125).
+
+    Queries the FTS index the publish step shipped inside the snapshot — no index is built
+    at request time. Returns ``{"items": [...]}`` of catalog rows in descending relevance,
+    serialized exactly like :func:`list_cves`. A blank query or one that matches nothing
+    returns an empty list, never an error.
+    """
+    snapshot = request.state.snapshot
+    if snapshot is None:
+        return _no_snapshot()
+    if not q.strip():
+        return {"items": []}
+
+    # Score every row against the query, keep the matches (non-NULL score), and order by
+    # relevance (cve_id breaks ties deterministically). The score is computed in a subquery
+    # and EXCLUDEd from the output so search rows carry exactly the mart's columns — the same
+    # shape and serialization as the list/detail endpoints.
+    sql = (
+        f"SELECT * EXCLUDE (__score) FROM ("
+        f"  SELECT *, {FTS_SCHEMA}.match_bm25({_MART}.cve_id, ?) AS __score FROM {_MART}"
+        f") WHERE __score IS NOT NULL ORDER BY __score DESC, cve_id LIMIT ?"
+    )
+    try:
+        return {"items": _query(snapshot, sql, [q, limit])}
+    except duckdb.Error as exc:
+        # match_bm25 needs the FTS extension loaded (done at snapshot open). If the serving
+        # host couldn't load it, degrade to a clear 503 rather than a 500 — a query miss
+        # returns [], but a missing capability is not a miss.
+        logger.warning("serve: search unavailable (%s)", exc)
+        return JSONResponse({"status": "search_unavailable"}, status_code=503)

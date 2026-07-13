@@ -104,6 +104,29 @@ def test_serve_warehouse_holds_every_mart_and_is_queryable(warehouse, serve_root
         con.close()
 
 
+def test_serve_warehouse_ships_a_queryable_fts_index(warehouse, serve_root):
+    # The publish step builds the FTS index INTO the snapshot's serve warehouse (issue 125),
+    # so it ships in the bundle and the API never builds indexes at request time. The shared
+    # fixture's descriptions are stopwords, so assert the index ships and is queryable
+    # read-only rather than a specific content hit: the fts_main_cve_catalog_mart schema
+    # exists and match_bm25 runs (a query miss yields no rows, never an error).
+    summary = publish_snapshot(warehouse_path=warehouse, serve_root=serve_root)
+    d = _snapshot_dir(serve_root, summary["snapshot_id"])
+    con = duckdb.connect(os.path.join(d, "serve.duckdb"), read_only=True)
+    try:
+        con.execute("LOAD fts")
+        schemas = {r[0] for r in con.execute(
+            "SELECT schema_name FROM information_schema.schemata").fetchall()}
+        assert "fts_main_cve_catalog_mart" in schemas
+        rows = con.execute(
+            "SELECT cve_id FROM (SELECT cve_id, "
+            "fts_main_cve_catalog_mart.match_bm25(cve_id, ?) AS s FROM cve_catalog_mart) "
+            "WHERE s IS NOT NULL", ["nonmatchingtoken"]).fetchall()
+        assert rows == []
+    finally:
+        con.close()
+
+
 # --- manifest correctness -------------------------------------------------------------
 
 def test_manifest_carries_identity_and_run_id(warehouse, serve_root):
