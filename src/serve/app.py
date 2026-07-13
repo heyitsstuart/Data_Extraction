@@ -12,8 +12,9 @@ flips, so a client or CDN that revalidates gets a cheap ``304`` and otherwise se
 cache (issue 116's "snapshot id is the cache key" contract). Endpoints only ever execute
 parameterized SQL against the read-only handle — users can never submit SQL.
 
-This ticket ships only the manifest/health endpoint; list/detail/search/aggregate endpoints
-arrive in later tickets, querying the same ``request.state.snapshot`` handle established here.
+The manifest/health endpoint lives here; the CVE list/detail endpoints (issue 124) are in
+:mod:`.catalog` and query the same ``request.state.snapshot`` handle established here.
+Search and aggregate endpoints arrive in later tickets the same way.
 
     python -m src.serve            # run the API with uvicorn
 """
@@ -31,6 +32,7 @@ from starlette.concurrency import run_in_threadpool
 from ..config.config import SERVE_DIR
 from ..logging_config import get_logger
 from ..publish.snapshot import MANIFEST_NAME, read_current, snapshot_dir
+from .catalog import router as catalog_router
 
 logger = get_logger(__name__)
 
@@ -164,5 +166,10 @@ def create_app(serve_root=SERVE_DIR):
             "high_water_marks": m["high_water_marks"],
             "datasets": m["datasets"],
         }
+
+    # CVE list & detail endpoints (issue 124). They read the same
+    # `request.state.snapshot` handle the middleware resolves, so they inherit the ETag,
+    # caching, and snapshots-only guarantees established here.
+    app.include_router(catalog_router)
 
     return app
