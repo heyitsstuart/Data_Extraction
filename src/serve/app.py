@@ -13,9 +13,9 @@ cache (issue 116's "snapshot id is the cache key" contract). Endpoints only ever
 parameterized SQL against the read-only handle — users can never submit SQL.
 
 The manifest/health endpoint lives here; the CVE list/detail/search endpoints (issues
-124/125) are in :mod:`.catalog` and the aggregate/signal endpoints (issue 126) in
-:mod:`.aggregates` — all query the same ``request.state.snapshot`` handle established
-here.
+124/125) are in :mod:`.catalog`, the aggregate/signal endpoints (issue 126) in
+:mod:`.aggregates`, and the product-version lookup (issue 127) in :mod:`.products` — all
+query the same ``request.state.snapshot`` handle established here.
 
     python -m src.serve            # run the API with uvicorn
 """
@@ -35,6 +35,7 @@ from ..logging_config import get_logger
 from ..publish.snapshot import MANIFEST_NAME, read_current, snapshot_dir
 from .aggregates import router as aggregates_router
 from .catalog import router as catalog_router
+from .products import router as products_router
 
 logger = get_logger(__name__)
 
@@ -186,11 +187,12 @@ def create_app(serve_root=SERVE_DIR):
             "datasets": m["datasets"],
         }
 
-    # CVE list & detail endpoints (issue 124) and the aggregate/signal endpoints
-    # (issue 126). They read the same `request.state.snapshot` handle the middleware
-    # resolves, so they inherit the ETag, caching, and snapshots-only guarantees
-    # established here.
+    # CVE list & detail endpoints (issue 124), the aggregate/signal endpoints
+    # (issue 126), and the product-version lookup (issue 127). They read the same
+    # `request.state.snapshot` handle the middleware resolves, so they inherit the ETag,
+    # caching, and snapshots-only guarantees established here.
     app.include_router(catalog_router)
     app.include_router(aggregates_router)
+    app.include_router(products_router)
 
     return app
