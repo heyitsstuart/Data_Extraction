@@ -30,18 +30,11 @@ from fastapi.responses import JSONResponse
 
 from ..logging_config import get_logger
 from ..publish.snapshot import FTS_SCHEMA
+from .common import no_snapshot, query
 
 logger = get_logger(__name__)
 
 router = APIRouter()
-
-def _no_snapshot():
-    """The 503 returned before the first snapshot is published (mirrors /health's 503).
-
-    Serving reads snapshots only, so with none published there is nothing to answer from.
-    A fresh response per call — Starlette responses carry per-request state.
-    """
-    return JSONResponse({"status": "no_snapshot"}, status_code=503)
 
 # The one table these endpoints read. The catalog mart's grain is one row per CVE, so a
 # `cve_id` equality is a unique lookup and `cve_id` is a stable, unique keyset key.
@@ -53,26 +46,6 @@ _MART = "cve_catalog_mart"
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
 _SEARCH_LIMIT = 20
-
-
-def _query(snapshot, sql, params):
-    """Run a parameterized read against the snapshot and return rows as plain dicts.
-
-    Uses a fresh cursor per call: endpoint functions run in FastAPI's threadpool, so each
-    request gets its own execution context on the shared read-only connection rather than
-    interleaving on one cursor. Column names come from the cursor description, so the row
-    dicts mirror the mart's columns verbatim. Native Python values (``None``, ``list``,
-    ``date``, ``float``) pass straight to FastAPI's encoder, which maps them to JSON
-    null / array / ISO-string / number — preserving the null-not-sentinel and
-    LIST-as-array contracts.
-    """
-    cur = snapshot.connection.cursor()
-    try:
-        cur.execute(sql, params)
-        columns = [d[0] for d in cur.description]
-        return [dict(zip(columns, row)) for row in cur.fetchall()]
-    finally:
-        cur.close()
 
 
 def _filters(*, severity, is_kev, epss_min, vendor, cwe, year, has_patch):
@@ -134,7 +107,7 @@ def list_cves(
     """
     snapshot = request.state.snapshot
     if snapshot is None:
-        return _no_snapshot()
+        return no_snapshot()
 
     clauses, params = _filters(severity=severity, is_kev=is_kev, epss_min=epss_min,
                                vendor=vendor, cwe=cwe, year=year, has_patch=has_patch)
@@ -144,7 +117,7 @@ def list_cves(
 
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     sql = f"SELECT * FROM {_MART} {where} ORDER BY cve_id LIMIT ?"
-    items = _query(snapshot, sql, [*params, limit])
+    items = query(snapshot, sql, [*params, limit])
 
     # A full page means there may be more; a short page is the last. Keying the cursor off
     # the last returned id (not an offset) is what keeps pages gap-free under a moving
@@ -158,9 +131,9 @@ def get_cve(request: Request, cve_id: str):
     """One catalog row for ``cve_id``; ``404`` if no such CVE, ``503`` before first publish."""
     snapshot = request.state.snapshot
     if snapshot is None:
-        return _no_snapshot()
+        return no_snapshot()
 
-    rows = _query(snapshot, f"SELECT * FROM {_MART} WHERE cve_id = ?", [cve_id])
+    rows = query(snapshot, f"SELECT * FROM {_MART} WHERE cve_id = ?", [cve_id])
     if not rows:
         return JSONResponse({"detail": f"CVE {cve_id} not found"}, status_code=404)
     return rows[0]
@@ -181,7 +154,7 @@ def search_cves(
     """
     snapshot = request.state.snapshot
     if snapshot is None:
-        return _no_snapshot()
+        return no_snapshot()
     if not q.strip():
         return {"items": []}
 
@@ -195,7 +168,7 @@ def search_cves(
         f") WHERE __score IS NOT NULL ORDER BY __score DESC, cve_id LIMIT ?"
     )
     try:
-        return {"items": _query(snapshot, sql, [q, limit])}
+        return {"items": query(snapshot, sql, [q, limit])}
     except duckdb.Error as exc:
         # match_bm25 needs the FTS extension loaded (done at snapshot open). If the serving
         # host couldn't load it, degrade to a clear 503 rather than a 500 — a query miss

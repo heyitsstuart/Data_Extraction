@@ -135,8 +135,13 @@ revalidate cheaply (a conditional GET returns `304` while the snapshot is unchan
 parameterized SQL is ever executed — users can never submit SQL. Unlike the batch stages it
 holds no run-lock and writes no ledger row (it is a reader, not a stage); it can be started,
 stopped, and re-started freely. `GET /health` returns the snapshot id, build time, and data
-high-water marks (`503` until the first publish). Endpoint surface beyond `/health` (CVE
-list/detail, search, aggregates, downloads) lands in later tickets. TLS, supervision, and
+high-water marks (`503` until the first publish). The endpoint surface: `/cves` (filterable,
+keyset-paginated list) and `/cves/{id}` off the catalog mart; `/search` (full-text over
+descriptions, via the snapshot's FTS index); one endpoint per aggregate mart under
+`/aggregates/{severity-trends|weaknesses|remediation|vendors|methodology|exploitability}`
+plus `/aggregates/cwe-top-25` (a ranking over `weakness_mart` for a requested year — no
+extra table); and the signal endpoints `/kev/deadlines`, `/activity/recent`, and
+`/stats/headline` off their marts. Downloads land in a later ticket. TLS, supervision, and
 scaling are deployment concerns (out of scope).
 
 ### CPE dictionary titles — bulk download + local resolve (preferred)
