@@ -93,6 +93,19 @@ def snapshot_dir(serve_root, snapshot_id):
     return os.path.join(serve_root, _SNAPSHOTS_SUBDIR, snapshot_id)
 
 
+def read_manifest(serve_root, snapshot_id):
+    """Load a snapshot's ``manifest.json`` — the discovery contract every reader consumes.
+
+    Keeps "where the manifest lives and how it's read" in the producer that writes it, so
+    the read API and the bundle server don't each re-encode the on-disk layout. Raises the
+    usual filesystem/JSON errors when the snapshot is absent or incomplete; callers that
+    serve arbitrary (possibly pruned) snapshot ids handle those.
+    """
+    with open(os.path.join(snapshot_dir(serve_root, snapshot_id), MANIFEST_NAME),
+              encoding="utf-8") as f:
+        return json.load(f)
+
+
 def _snapshot_id(now, run_id):
     """A monotonic, derivable id: build timestamp (UTC, sortable) + a run-id suffix.
 

@@ -22,7 +22,6 @@ own immutable cache headers (and so are exempted from the stable-URL ETag middle
     python -m src.serve            # run the API with uvicorn
 """
 
-import json
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -34,7 +33,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..config.config import SERVE_DIR
 from ..logging_config import get_logger
-from ..publish.snapshot import MANIFEST_NAME, read_current, snapshot_dir
+from ..publish.snapshot import read_current, read_manifest, snapshot_dir
 from .aggregates import router as aggregates_router
 from .bundle import BUNDLE_URL_PREFIX, router as bundle_router
 from .catalog import router as catalog_router
@@ -96,9 +95,8 @@ class SnapshotHolder:
         self._lock = threading.Lock()
 
     def _load(self, snapshot_id):
+        manifest = read_manifest(self.serve_root, snapshot_id)
         d = snapshot_dir(self.serve_root, snapshot_id)
-        with open(os.path.join(d, MANIFEST_NAME), encoding="utf-8") as f:
-            manifest = json.load(f)
         # The bundle names its own serve warehouse in the manifest — read it there rather
         # than re-hardcoding the filename the publish step chose.
         con = duckdb.connect(os.path.join(d, manifest["serve_warehouse"]), read_only=True)

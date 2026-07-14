@@ -29,7 +29,7 @@ import os
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
-from ..publish.snapshot import CATALOG_MART, MANIFEST_NAME, snapshot_dir
+from ..publish.snapshot import CATALOG_MART, read_manifest, snapshot_dir
 from .common import no_snapshot
 
 router = APIRouter()
@@ -114,16 +114,14 @@ def _served_file(serve_root, snapshot_id, filename):
     catalog mart, unknown datasets, and any traversal attempt (a crafted ``filename`` never
     matches a listed relative path) in one comparison — no separate path-sanitising needed.
     """
-    d = snapshot_dir(serve_root, snapshot_id)
     try:
-        with open(os.path.join(d, MANIFEST_NAME), encoding="utf-8") as f:
-            manifest = json.load(f)
+        manifest = read_manifest(serve_root, snapshot_id)
     except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError):
         return None
     rel = f"{_MARTS_SUBDIR}/{filename}"
     if rel not in {ds["path"] for ds in _bundle_datasets(manifest)}:
         return None
-    path = os.path.join(d, _MARTS_SUBDIR, filename)
+    path = os.path.join(snapshot_dir(serve_root, snapshot_id), _MARTS_SUBDIR, filename)
     return path if os.path.isfile(path) else None
 
 
