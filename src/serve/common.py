@@ -1,9 +1,9 @@
 """Request-time helpers shared by every serve endpoint module.
 
-The endpoint routers (:mod:`.catalog`, :mod:`.aggregates`) all answer from the same
-``request.state.snapshot`` handle the app skeleton resolves per request; these are the two
-things every one of them does with it — run a parameterized read, and refuse with a 503
-when nothing is published yet.
+The endpoint routers (:mod:`.catalog`, :mod:`.aggregates`, :mod:`.products`) all answer
+from the same ``request.state.snapshot`` handle the app skeleton resolves per request;
+these are the two things every one of them does with it — run a parameterized read, and
+refuse with a 503 when nothing is published yet.
 """
 
 from fastapi.responses import JSONResponse
