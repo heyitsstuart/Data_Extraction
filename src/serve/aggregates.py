@@ -27,7 +27,7 @@ publish.
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
-from .catalog import _no_snapshot, _query
+from .common import no_snapshot, query
 
 router = APIRouter()
 
@@ -52,21 +52,17 @@ _AGGREGATE_MARTS = {
 _TOP25_LIMIT = 25
 
 
-def _serve_mart(request, table, order_by, limit):
-    """Serve one mart near-verbatim: ``{"items": [...]}`` in its contract order.
+def _serve_mart(request, table, order_by):
+    """Serve one mart near-verbatim: ``{"items": [...]}``, whole, in its contract order.
 
-    ``limit`` is optional — the aggregate marts are small by construction (they are
-    grouped rollups, not per-CVE tables), so the default is the whole mart, which is what
-    a chart wants; a top-N consumer (e.g. a vendors leaderboard) can cap it.
+    Deliberately no paging or limit: the marts here are grouped rollups (small by
+    construction), the whole mart is what a chart wants, and a single parameterless URL is
+    what caches best — one response per snapshot, no query-string fragmentation.
     """
     snapshot = request.state.snapshot
     if snapshot is None:
-        return _no_snapshot()
-    sql, params = f"SELECT * FROM {table} ORDER BY {order_by}", []
-    if limit is not None:
-        sql += " LIMIT ?"
-        params.append(limit)
-    return {"items": _query(snapshot, sql, params)}
+        return no_snapshot()
+    return {"items": query(snapshot, f"SELECT * FROM {table} ORDER BY {order_by}", [])}
 
 
 # Declared before the dynamic /aggregates/{name} route so the literal path wins.
@@ -79,24 +75,24 @@ def cwe_top_25(
     """CWE-Top-25-style ranking: ``weakness_mart`` filtered to one year, most-seen first.
 
     Returns ``{"year": <resolved year>, "items": [...]}`` where each item is a
-    weakness_mart row plus a 1-based ``rank``. Ranked by distinct-CVE volume (avg headline
-    score, then cwe_id, break ties deterministically) — the mart's KEV/EPSS/exploit
-    measures ride along so the ranking can be re-cut client-side. A year with no rows
-    returns an empty list, never an error.
+    weakness_mart row plus a 1-based ``rank``. Ranked by distinct-CVE volume; average
+    headline score and then cwe_id break ties deterministically. The mart's
+    KEV/EPSS/exploit measures ride along so the ranking can be re-cut client-side. A year
+    with no rows returns an empty list, never an error.
     """
     snapshot = request.state.snapshot
     if snapshot is None:
-        return _no_snapshot()
+        return no_snapshot()
 
     if year is None:
         # "The current year" for a Top-25 cut is the newest year with data — the mart's
         # max year — not the wall-clock year, which may have no rows yet.
-        row = _query(snapshot, "SELECT max(year) AS y FROM weakness_mart", [])
+        row = query(snapshot, "SELECT max(year) AS y FROM weakness_mart", [])
         year = row[0]["y"]
         if year is None:                      # empty mart: nothing to rank
             return {"year": None, "items": []}
 
-    items = _query(
+    items = query(
         snapshot,
         "SELECT * FROM weakness_mart WHERE year = ? "
         "ORDER BY cve_count DESC, avg_base_score DESC NULLS LAST, cwe_id LIMIT ?",
@@ -108,8 +104,7 @@ def cwe_top_25(
 
 
 @router.get("/aggregates/{name}")
-def aggregate_mart(request: Request, name: str,
-                   limit: int | None = Query(None, ge=1)):
+def aggregate_mart(request: Request, name: str):
     """One aggregate mart, near-verbatim, by its registered slug; unknown slugs are 404."""
     entry = _AGGREGATE_MARTS.get(name)
     if entry is None:
@@ -117,11 +112,11 @@ def aggregate_mart(request: Request, name: str,
             {"detail": f"Unknown aggregate '{name}'. Known: {sorted(_AGGREGATE_MARTS)}"},
             status_code=404)
     table, order_by = entry
-    return _serve_mart(request, table, order_by, limit)
+    return _serve_mart(request, table, order_by)
 
 
 @router.get("/kev/deadlines")
-def kev_deadlines(request: Request, limit: int | None = Query(None, ge=1)):
+def kev_deadlines(request: Request):
     """The KEV remediation worklist: one row per KEV CVE, most urgent deadline first.
 
     Rows carry the CISA dates, days_until_due / is_overdue (as of the snapshot's rebuild —
@@ -129,12 +124,11 @@ def kev_deadlines(request: Request, limit: int | None = Query(None, ge=1)):
     EPSS, patch availability, and the KEV prose. A KEV CVE with no due date sorts last and
     keeps NULL deadline maths.
     """
-    return _serve_mart(request, "kev_deadline_mart",
-                       "kev_due_date NULLS LAST, cve_id", limit)
+    return _serve_mart(request, "kev_deadline_mart", "kev_due_date NULLS LAST, cve_id")
 
 
 @router.get("/activity/recent")
-def recent_activity(request: Request, limit: int | None = Query(None, ge=1)):
+def recent_activity(request: Request):
     """The homepage "what's new and dangerous" feed, most recent activity first.
 
     Serves ``recent_activity_mart`` — CVEs published or modified inside the trailing
@@ -143,8 +137,7 @@ def recent_activity(request: Request, limit: int | None = Query(None, ge=1)):
     """
     return _serve_mart(
         request, "recent_activity_mart",
-        "greatest(published_date, COALESCE(last_modified_date, published_date)) DESC, cve_id",
-        limit)
+        "greatest(published_date, COALESCE(last_modified_date, published_date)) DESC, cve_id")
 
 
 @router.get("/stats/headline")
@@ -157,6 +150,6 @@ def headline_stats(request: Request):
     """
     snapshot = request.state.snapshot
     if snapshot is None:
-        return _no_snapshot()
-    rows = _query(snapshot, "SELECT * FROM headline_stats_mart", [])
+        return no_snapshot()
+    rows = query(snapshot, "SELECT * FROM headline_stats_mart", [])
     return rows[0]

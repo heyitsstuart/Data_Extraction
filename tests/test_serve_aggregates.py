@@ -200,11 +200,6 @@ def test_remediation_serves_backlog_cohorts_with_overdue_measure(client):
     assert rows[(2024, 1, "CRITICAL", True)]["kev_overdue_no_patch"] == 0
 
 
-def test_aggregate_limit_caps_the_rows(client):
-    items = _items(client, "/aggregates/severity-trends", limit=1)
-    assert [(i["year"], i["month"], i["base_severity"]) for i in items] == [(2024, 1, "CRITICAL")]
-
-
 def test_unknown_aggregate_is_404(client):
     assert client.get("/aggregates/no-such-mart").status_code == 404
 
