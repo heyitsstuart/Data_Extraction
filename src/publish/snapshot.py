@@ -60,10 +60,16 @@ _SNAPSHOTS_SUBDIR = "snapshots"
 MANIFEST_NAME = "manifest.json"
 _SERVE_WAREHOUSE_NAME = "serve.duckdb"
 
+# The per-CVE catalog mart. Named here (not just in the loader's registry) because it is a
+# serving contract: the FTS index is built over it, and — being one row per CVE — it is the
+# one mart too large to ship to a browser, so it is excluded from the Layer-3 static bundle
+# (issue 128) while every serving layer still identifies it by this single name.
+CATALOG_MART = "cve_catalog_mart"
+
 # The mart the full-text-search index is built over, and its document-id / text columns
 # (issue 125). Like the high-water-mark seam below, this names a specific mart + columns —
 # the FTS index serves description search, which is inherently catalog-mart-specific.
-_FTS_MART = "cve_catalog_mart"
+_FTS_MART = CATALOG_MART
 _FTS_ID_COLUMN = "cve_id"
 _FTS_TEXT_COLUMN = "description"
 
