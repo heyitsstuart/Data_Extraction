@@ -60,10 +60,16 @@ _SNAPSHOTS_SUBDIR = "snapshots"
 MANIFEST_NAME = "manifest.json"
 _SERVE_WAREHOUSE_NAME = "serve.duckdb"
 
+# The per-CVE catalog mart. Named here (not just in the loader's registry) because it is a
+# serving contract: the FTS index is built over it, and — being one row per CVE — it is the
+# one mart too large to ship to a browser, so it is excluded from the Layer-3 static bundle
+# (issue 128) while every serving layer still identifies it by this single name.
+CATALOG_MART = "cve_catalog_mart"
+
 # The mart the full-text-search index is built over, and its document-id / text columns
 # (issue 125). Like the high-water-mark seam below, this names a specific mart + columns —
 # the FTS index serves description search, which is inherently catalog-mart-specific.
-_FTS_MART = "cve_catalog_mart"
+_FTS_MART = CATALOG_MART
 _FTS_ID_COLUMN = "cve_id"
 _FTS_TEXT_COLUMN = "description"
 
@@ -85,6 +91,19 @@ def read_current(serve_root=SERVE_DIR):
 def snapshot_dir(serve_root, snapshot_id):
     """The directory holding a published snapshot's bundle (manifest, serve db, marts)."""
     return os.path.join(serve_root, _SNAPSHOTS_SUBDIR, snapshot_id)
+
+
+def read_manifest(serve_root, snapshot_id):
+    """Load a snapshot's ``manifest.json`` — the discovery contract every reader consumes.
+
+    Keeps "where the manifest lives and how it's read" in the producer that writes it, so
+    the read API and the bundle server don't each re-encode the on-disk layout. Raises the
+    usual filesystem/JSON errors when the snapshot is absent or incomplete; callers that
+    serve arbitrary (possibly pruned) snapshot ids handle those.
+    """
+    with open(os.path.join(snapshot_dir(serve_root, snapshot_id), MANIFEST_NAME),
+              encoding="utf-8") as f:
+        return json.load(f)
 
 
 def _snapshot_id(now, run_id):

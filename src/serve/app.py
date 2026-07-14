@@ -14,13 +14,15 @@ parameterized SQL against the read-only handle — users can never submit SQL.
 
 The manifest/health endpoint lives here; the CVE list/detail/search endpoints (issues
 124/125) are in :mod:`.catalog`, the aggregate/signal endpoints (issue 126) in
-:mod:`.aggregates`, and the product-version lookup (issue 127) in :mod:`.products` — all
-query the same ``request.state.snapshot`` handle established here.
+:mod:`.aggregates`, the product-version lookup (issue 127) in :mod:`.products`, and the
+downloads index + versioned static bundle files (issue 128) in :mod:`.bundle` — all query
+the same ``request.state.snapshot`` handle established here, except the versioned bundle
+URLs, which serve snapshot files straight off disk under their own immutable cache headers
+(and so are exempted from the stable-URL ETag middleware below).
 
     python -m src.serve            # run the API with uvicorn
 """
 
-import json
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -32,8 +34,9 @@ from starlette.concurrency import run_in_threadpool
 
 from ..config.config import SERVE_DIR
 from ..logging_config import get_logger
-from ..publish.snapshot import MANIFEST_NAME, read_current, snapshot_dir
+from ..publish.snapshot import read_current, read_manifest, snapshot_dir
 from .aggregates import router as aggregates_router
+from .bundle import BUNDLE_URL_PREFIX, router as bundle_router
 from .catalog import router as catalog_router
 from .products import router as products_router
 
@@ -94,9 +97,8 @@ class SnapshotHolder:
         self._lock = threading.Lock()
 
     def _load(self, snapshot_id):
+        manifest = read_manifest(self.serve_root, snapshot_id)
         d = snapshot_dir(self.serve_root, snapshot_id)
-        with open(os.path.join(d, MANIFEST_NAME), encoding="utf-8") as f:
-            manifest = json.load(f)
         # The bundle names its own serve warehouse in the manifest — read it there rather
         # than re-hardcoding the filename the publish step chose.
         con = duckdb.connect(os.path.join(d, manifest["serve_warehouse"]), read_only=True)
@@ -146,6 +148,9 @@ def create_app(serve_root=SERVE_DIR):
         holder.close()
 
     app = FastAPI(title="CVE warehouse read API", lifespan=lifespan)
+    # The bundle route reads snapshot files straight off disk (never the hot-swapped handle),
+    # so it needs the serving root; hang it on app state where the route can reach it.
+    app.state.serve_root = serve_root
 
     @app.middleware("http")
     async def snapshot_cache_headers(request, call_next):
@@ -155,15 +160,21 @@ def create_app(serve_root=SERVE_DIR):
         # read, and a DuckDB open on swap), so it runs in a threadpool to keep the event
         # loop free.
         active = await run_in_threadpool(holder.active)
-        if active is not None:
+        request.state.snapshot = active
+        # The versioned bundle URLs (Layer 3) are content-addressed by the snapshot id in
+        # their path and carry their own far-future `immutable` cache + snapshot-id ETag,
+        # which may name an OLDER snapshot than `current`. So skip the stable-URL ETag work
+        # for them entirely — never short-circuit a 304 against the current id, never
+        # overwrite their headers with the current snapshot's.
+        versioned_bundle = request.url.path.startswith(BUNDLE_URL_PREFIX + "/")
+        if active is not None and not versioned_bundle:
             etag = f'"{active.snapshot_id}"'
             if request.method in ("GET", "HEAD") and \
                     request.headers.get("if-none-match") == etag:
                 return Response(status_code=304,
                                headers={"ETag": etag, "Cache-Control": _CACHE_CONTROL})
-        request.state.snapshot = active
         response = await call_next(request)
-        if active is not None:
+        if active is not None and not versioned_bundle:
             response.headers["ETag"] = f'"{active.snapshot_id}"'
             response.headers["Cache-Control"] = _CACHE_CONTROL
         return response
@@ -194,5 +205,7 @@ def create_app(serve_root=SERVE_DIR):
     app.include_router(catalog_router)
     app.include_router(aggregates_router)
     app.include_router(products_router)
+    # Layer 2 (downloads index) + Layer 3 (versioned static bundle files) — issue 128.
+    app.include_router(bundle_router)
 
     return app
