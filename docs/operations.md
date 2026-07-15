@@ -21,7 +21,7 @@ will **not** run concurrently with a second copy of *itself*, though: a per-stag
 the second invocation exit **3** immediately without doing work (see §2 and §3.8):
 
 ```bash
-python -m src.pipeline                    # per cycle (e.g. daily): CVEs, bronze -> silver -> gold
+python -m src.pipeline                    # per cycle (e.g. daily): CVEs, bronze -> silver -> gold -> publish
 python -m src.silver.refresh_dictionary   # daily/weekly: CPE title/deprecation deltas
 python -m src.silver.refresh_kev          # daily: CISA KEV catalog (exploited-in-the-wild)
 python -m src.silver.refresh_epss         # daily: EPSS scores (they change every day)
@@ -41,7 +41,7 @@ the enrichment jobs see the CVEs this cycle just ingested, and a final gold rebu
 everything in at once:
 
 ```bash
-python -m src.pipeline                    # 1. ingest today's CVEs (bronze->silver->gold), advance last_run
+python -m src.pipeline                    # 1. ingest today's CVEs (bronze->silver->gold->publish), advance last_run
 python -m src.silver.refresh_kev          # 2. KEV   -> silver
 python -m src.silver.refresh_epss         # 3. EPSS  -> silver (filtered to CVEs now in silver)
 python -m src.silver.refresh_cwe          # 4. CWE   -> silver
@@ -53,8 +53,9 @@ python -m src.publish                     # 7. export the freshly-built gold as 
 Why this order: step 1 brings silver current **before** enrichment, so `refresh_epss` (filtered
 to CVE ids already in silver) and `refresh_dictionary` (resolves silver `criteria`) enrich
 today's new CVEs *this* cycle instead of next. Steps 2–5 write disjoint datasets and are
-order-independent among themselves. The pipeline in step 1 already built gold, but steps 2–5
-land after it, so step 6 is a final gold rebuild that folds today's enrichment in immediately.
+order-independent among themselves. The pipeline in step 1 already built gold (and published a
+snapshot of it — the cycle ends with a publish since issue 129), but steps 2–5 land after it,
+so step 6 is a final gold rebuild that folds today's enrichment in immediately.
 Step 7 then publishes that rebuilt gold to `data/serve/` so the serving layer tracks the same
 day's data — it must run **last**, after the final gold rebuild, because it is a read-only
 export of the warehouse (see the publish section above). It never touches NVD or silver and is
@@ -86,8 +87,12 @@ python -m src.pipeline          # run (or resume) ONE incremental medallion cycl
 
 One cycle: sweep each feed's `[last_run, now]` window into **bronze** → derive **silver** from
 just the touched bronze partitions → rebuild **gold** (DuckDB star + marts) into the live
-warehouse — in sequence, each stage recorded to the runs ledger. `last_run.txt` advances only
-after gold rebuilds.
+warehouse → **publish** a fresh serving snapshot from the rebuilt marts (issue 129) — in
+sequence, each stage recorded to the runs ledger. `last_run.txt` advances only after gold
+rebuilds (before publish, so a failed publish never forces a re-sweep). A publish failure is
+contained: the cycle still exits 0 with a `WARNING` line, the prior snapshot stays served (the
+atomic `current` pointer never advanced), and the next cycle simply publishes again from the
+live warehouse.
 
 ### Warehouse rebuild (no network, anytime)
 

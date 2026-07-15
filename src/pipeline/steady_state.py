@@ -11,11 +11,17 @@ JSON-store path. It is the medallion flow, end to end, in sequence:
    or after the window start), rewriting only the affected month partitions.
 3. **Gold** — a full, idempotent rebuild of the DuckDB star + marts from silver, into the
    **live** warehouse (:func:`src.load.run_load.run_from_silver`).
+4. **Publish** — export the just-rebuilt marts into a fresh, versioned serving snapshot
+   (:func:`src.publish.snapshot.publish_snapshot`, issue 129), so every incremental cycle
+   automatically advances what the serving layers read — hands-off, with retention keeping
+   disk use bounded.
 
 Each stage records one row to the runs ledger, and ``last_run`` advances only after gold
-is rebuilt — so an interruption resumes rather than skipping data. The CPE dictionary
-title harvest is intentionally *not* in this critical path: it is a separate, rate-limited,
-resumable job (:mod:`src.silver.harvest_dictionary`) run on its own schedule.
+is rebuilt — so an interruption resumes rather than skipping data. Publish is the one
+stage whose failure does not fail the cycle: its atomic pointer means the prior snapshot
+stays served, and the next cycle simply publishes again from the live warehouse. The CPE
+dictionary title harvest is intentionally *not* in this critical path: it is a separate,
+rate-limited, resumable job (:mod:`src.silver.harvest_dictionary`) run on its own schedule.
 
     python -m src.pipeline            # run (or resume) one incremental cycle
 """
@@ -29,6 +35,8 @@ from ..ledger.runs_ledger import RunsLedger
 from ..ledger.stage_lock import StageAlreadyRunning, StageLock
 from ..load.run_load import DEFAULT_DB_PATH, run_from_silver
 from ..logging_config import configure_logging, get_logger
+from ..publish.snapshot import LEDGER_STAGE as PUBLISH_STAGE
+from ..publish.snapshot import publish_snapshot
 from ..silver.from_bronze import build_silver_from_bronze
 from .run_pipeline import _read_last_run, _write_last_run
 
@@ -52,18 +60,31 @@ EXIT_RESUMABLE = 2
 EXIT_LOCKED = 3
 
 
+def _run_publish(*, db_path, ledger):
+    """Default publish collaborator: a stage-locked snapshot export of ``db_path``.
+
+    Held under the publish stage lock (the same one ``python -m src.publish`` takes) so a
+    cycle's publish and a standalone re-publish never overlap; the export itself records
+    its own ``publish`` ledger row via :func:`publish_snapshot`.
+    """
+    with StageLock(PUBLISH_STAGE):
+        return publish_snapshot(warehouse_path=db_path, ledger=ledger)
+
+
 def run_steady_state(*, feeds=FEEDS, bronze_root=BRONZE_DIR, silver_root=SILVER_DIR,
                      db_path=DEFAULT_DB_PATH, ledger=None, now=None,
                      sweep=run_sweep, build_silver=build_silver_from_bronze,
-                     build_gold=run_from_silver):
-    """Run one incremental medallion cycle: bronze → silver → gold, in sequence.
+                     build_gold=run_from_silver, publish=_run_publish):
+    """Run one incremental medallion cycle: bronze → silver → gold → publish, in sequence.
 
     The window is ``[last_run, now]``. Each feed is swept to bronze, silver is derived from
-    the bronze landed in that window (bounded per-partition writes), and gold is rebuilt
-    from silver into the live warehouse — each stage recorded to the runs ledger.
-    ``last_run`` advances to ``now`` only after gold is rebuilt, so an abort mid-cycle
-    resumes (the bronze sweep's own cursor + dedup absorb any overlap). Collaborators are
-    injected so the cycle is testable with no network. Returns a summary dict.
+    the bronze landed in that window (bounded per-partition writes), gold is rebuilt from
+    silver into the live warehouse, and the rebuilt marts are published as a fresh serving
+    snapshot — each stage recorded to the runs ledger. ``last_run`` advances to ``now``
+    only after gold is rebuilt, so an abort mid-cycle resumes (the bronze sweep's own
+    cursor + dedup absorb any overlap); a publish failure is contained (the prior snapshot
+    stays served, the error lands in the summary, and the next cycle retries). Collaborators
+    are injected so the cycle is testable with no network. Returns a summary dict.
     """
     ledger = ledger or RunsLedger()
     start = _read_last_run()
@@ -84,12 +105,34 @@ def run_steady_state(*, feeds=FEEDS, bronze_root=BRONZE_DIR, silver_root=SILVER_
         counts = build_gold(silver_dir=silver_root, db_path=db_path)
         handle.rows_written = counts.get("cve_fact", 0)
 
-    # Advance the high-water mark only after the whole cycle succeeded.
+    # Advance the high-water mark once the data cycle (bronze → gold) succeeded. This
+    # happens *before* publish: an interrupted or failed publish must never force the
+    # next cycle to re-sweep an already-landed window.
     _write_last_run(end)
-    logger.info("steady-state cycle complete: %d silver row(s), cve_fact=%d",
-                silver_summary.get("rows_out", 0), counts.get("cve_fact", 0))
-    return {"window_start": start, "window_end": end,
-            "silver": silver_summary, "gold": counts}
+
+    # 4. Publish — the cycle's final stage: export a fresh serving snapshot from the
+    #    just-rebuilt warehouse (stage-locked, recorded to the ledger inside the export).
+    #    A failure is contained rather than raised: the atomic pointer means the prior
+    #    snapshot stays served, and the next cycle publishes again from the live warehouse.
+    publish_summary = publish_error = None
+    try:
+        publish_summary = publish(db_path=db_path, ledger=ledger)
+    except StageAlreadyRunning as exc:
+        # Not a failure: a standalone `python -m src.publish` holds the stage lock. That
+        # run is publishing this same warehouse; skip rather than contend, no ledger row
+        # (mirroring the standalone CLI's exit-3 path).
+        publish_error = str(exc)
+        logger.warning("steady-state publish skipped - %s; the next cycle will publish", exc)
+    except Exception as exc:
+        publish_error = str(exc)
+        logger.exception("steady-state publish failed; prior snapshot remains served; "
+                         "the next cycle will retry")
+
+    logger.info("steady-state cycle complete: %d silver row(s), cve_fact=%d, snapshot=%s",
+                silver_summary.get("rows_out", 0), counts.get("cve_fact", 0),
+                publish_summary["snapshot_id"] if publish_summary else "publish-failed")
+    return {"window_start": start, "window_end": end, "silver": silver_summary,
+            "gold": counts, "publish": publish_summary, "publish_error": publish_error}
 
 
 def main(argv=None, *, run=run_steady_state, ledger_factory=RunsLedger, lock=None):
@@ -101,8 +144,9 @@ def main(argv=None, *, run=run_steady_state, ledger_factory=RunsLedger, lock=Non
     """
     parser = argparse.ArgumentParser(
         prog="python -m src.pipeline",
-        description="Run one incremental medallion cycle (bronze -> silver -> gold), the "
-                    "default operating mode (issue 009). Resumable; each stage recorded.",
+        description="Run one incremental medallion cycle (bronze -> silver -> gold -> "
+                    "publish), the default operating mode (issues 009, 129). Resumable; "
+                    "each stage recorded.",
     )
     parser.parse_args(argv)
     configure_logging()
@@ -124,6 +168,12 @@ def main(argv=None, *, run=run_steady_state, ledger_factory=RunsLedger, lock=Non
           f"{summary['window_end'].isoformat()}.")
     print(f"  silver rows this cycle: {summary['silver'].get('rows_out', 0)}")
     print(f"  gold cve_fact: {counts.get('cve_fact', 0)}. Each stage recorded to the runs ledger.")
+    if summary.get("publish"):
+        print(f"  published snapshot {summary['publish']['snapshot_id']}; "
+              "serving pointer advanced.")
+    else:
+        print(f"  WARNING: publish did not complete ({summary.get('publish_error')}); "
+              "prior snapshot remains served; the next cycle will retry.")
     return EXIT_OK
 
 
