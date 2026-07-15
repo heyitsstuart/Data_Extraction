@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="datasets" content="severity_trends_mart">
 <title>Severity trends — CVE warehouse</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 </head>
@@ -29,10 +30,10 @@
     <p class="sub">Severity is an ordered scale: darker means more severe (light mode) —
       the unscored cohort is the gray dashed line, kept visible rather than dropped.</p>
     <div class="filters" id="range" role="group" aria-label="Time range">
-      <button data-years="0" aria-pressed="false">All</button>
-      <button data-years="10" aria-pressed="false">Last 10y</button>
-      <button data-years="5" aria-pressed="true">Last 5y</button>
-      <button data-years="1" aria-pressed="false">Last 1y</button>
+      <button type="button" data-years="0" aria-pressed="false">All</button>
+      <button type="button" data-years="10" aria-pressed="false">Last 10y</button>
+      <button type="button" data-years="5" aria-pressed="true">Last 5y</button>
+      <button type="button" data-years="1" aria-pressed="false">Last 1y</button>
     </div>
     <div class="chart" id="trend-chart"></div>
     <div id="trend-table"></div>
@@ -47,9 +48,11 @@
 import { boot, baseOption, makeChart, renderTable, palette, SEVERITIES } from "./common.js";
 
 boot(async ({ query }) => {
+  // sums are cast to BIGINT: DuckDB's SUM(BIGINT) yields HUGEINT (int128), which
+  // duckdb-wasm surfaces as a value JS arithmetic can't mix with numbers.
   const rows = await query(
     "SELECT year, month, COALESCE(base_severity, 'Unscored') AS severity, " +
-    "sum(cve_count) AS cve_count FROM severity_trends_mart " +
+    "sum(cve_count)::BIGINT AS cve_count FROM severity_trends_mart " +
     "GROUP BY year, month, severity ORDER BY year, month");
   const maxYear = Math.max(...rows.map((r) => r.year));
   const p = palette();

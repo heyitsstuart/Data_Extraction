@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="datasets" content="remediation_mart,kev_deadline_mart">
 <title>Remediation &amp; KEV — CVE warehouse</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 </head>
@@ -58,9 +59,11 @@ import { boot, baseOption, makeChart, renderTable, palette, severityChip, cveLin
 boot(async ({ query }) => {
   const p = palette();
 
+  // sums are cast to BIGINT: DuckDB's SUM(BIGINT) yields HUGEINT (int128), which
+  // duckdb-wasm surfaces as a value JS arithmetic can't mix with numbers.
   const patch = await query(
-    "SELECT year, sum(cve_count) FILTER (WHERE has_patch_ref) AS with_patch_ref, " +
-    "sum(cve_count) FILTER (WHERE NOT has_patch_ref) AS without_patch_ref " +
+    "SELECT year, sum(cve_count) FILTER (WHERE has_patch_ref)::BIGINT AS with_patch_ref, " +
+    "sum(cve_count) FILTER (WHERE NOT has_patch_ref)::BIGINT AS without_patch_ref " +
     "FROM remediation_mart GROUP BY year ORDER BY year");
   makeChart(document.getElementById("patch-chart"), {
     ...baseOption(),
@@ -79,7 +82,8 @@ boot(async ({ query }) => {
     ["year", "with_patch_ref", "without_patch_ref"], patch);
 
   const overdue = await query(
-    "SELECT year, sum(kev_overdue_no_patch) AS overdue_no_patch FROM remediation_mart " +
+    "SELECT year, sum(kev_overdue_no_patch)::BIGINT AS overdue_no_patch " +
+    "FROM remediation_mart " +
     "GROUP BY year HAVING sum(kev_overdue_no_patch) > 0 ORDER BY year");
   makeChart(document.getElementById("overdue-chart"), {
     ...baseOption(),
@@ -96,8 +100,10 @@ boot(async ({ query }) => {
   renderTable(document.getElementById("overdue-table"),
     ["year", "overdue_no_patch"], overdue);
 
+  // kev_due_date cast to VARCHAR: Arrow hands DATEs to JS as raw epoch millis.
   const worklist = await query(
-    "SELECT cve_id, vulnerability_name, kev_due_date, days_until_due, is_overdue, " +
+    "SELECT cve_id, vulnerability_name, kev_due_date::VARCHAR AS kev_due_date, " +
+    "days_until_due, is_overdue, " +
     "known_ransomware_use, base_severity, epss_score, has_patch_ref " +
     "FROM kev_deadline_mart ORDER BY is_overdue DESC NULLS LAST, " +
     "kev_due_date NULLS LAST, cve_id LIMIT 30");

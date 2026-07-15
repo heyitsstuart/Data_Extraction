@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="datasets" content="cvss_methodology_mart,exploitability_mart">
 <title>Methodology — CVE warehouse</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 </head>
@@ -78,9 +79,11 @@ boot(async ({ query }) => {
   renderTable(document.getElementById("methodology-table"),
     ["cvss_version", "source_type", "avg_base_score", "score_count", "cve_count"], method);
 
+  // sum cast to BIGINT: DuckDB's SUM(BIGINT) yields HUGEINT (int128), which
+  // duckdb-wasm surfaces as a value JS arithmetic can't mix with numbers.
   const vectors = await query(
     "SELECT COALESCE(attack_vector, 'No headline CVSS') AS attack_vector, " +
-    "sum(cve_count) AS cve_count, " +
+    "sum(cve_count)::BIGINT AS cve_count, " +
     "round(sum(cve_count) FILTER (WHERE has_patch_ref)::DOUBLE / sum(cve_count), 4) " +
     "AS patch_share FROM exploitability_mart GROUP BY 1 ORDER BY cve_count DESC");
   const ranked = [...vectors].reverse();

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="datasets" content="headline_stats_mart,recent_activity_mart">
 <title>Overview — CVE warehouse</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 </head>
@@ -68,10 +69,11 @@ boot(async ({ query }) => {
     (hint ? `<div class="hint">${hint}</div>` : "") + `</div>`).join("");
 
   // A CVE's activity day is the date of the activity itself: publication for 'new',
-  // last modification for 'modified' — not the greater of the two.
+  // last modification for 'modified' — not the greater of the two. DATE columns are
+  // cast to VARCHAR: Arrow hands DATEs to JS as raw epoch millis, not date strings.
   const daily = await query(
-    "SELECT CASE WHEN activity_kind = 'new' THEN published_date " +
-    "ELSE COALESCE(last_modified_date, published_date) END AS day, " +
+    "SELECT (CASE WHEN activity_kind = 'new' THEN published_date " +
+    "ELSE COALESCE(last_modified_date, published_date) END)::VARCHAR AS day, " +
     "count(*) FILTER (WHERE activity_kind = 'new') AS new_count, " +
     "count(*) FILTER (WHERE activity_kind = 'modified') AS modified_count " +
     "FROM recent_activity_mart GROUP BY day ORDER BY day");
@@ -93,7 +95,8 @@ boot(async ({ query }) => {
     ["day", "new_count", "modified_count"], daily);
 
   const latest = await query(
-    "SELECT cve_id, activity_kind, published_date, last_modified_date, base_severity, " +
+    "SELECT cve_id, activity_kind, published_date::VARCHAR AS published_date, " +
+    "last_modified_date::VARCHAR AS last_modified_date, base_severity, " +
     "is_kev, epss_score FROM recent_activity_mart " +
     "ORDER BY greatest(published_date, COALESCE(last_modified_date, published_date)) DESC, " +
     "cve_id LIMIT 50");
