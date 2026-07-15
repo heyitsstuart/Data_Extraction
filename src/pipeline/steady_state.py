@@ -117,6 +117,12 @@ def run_steady_state(*, feeds=FEEDS, bronze_root=BRONZE_DIR, silver_root=SILVER_
     publish_summary = publish_error = None
     try:
         publish_summary = publish(db_path=db_path, ledger=ledger)
+    except StageAlreadyRunning as exc:
+        # Not a failure: a standalone `python -m src.publish` holds the stage lock. That
+        # run is publishing this same warehouse; skip rather than contend, no ledger row
+        # (mirroring the standalone CLI's exit-3 path).
+        publish_error = str(exc)
+        logger.warning("steady-state publish skipped - %s; the next cycle will publish", exc)
     except Exception as exc:
         publish_error = str(exc)
         logger.exception("steady-state publish failed; prior snapshot remains served; "
@@ -166,7 +172,7 @@ def main(argv=None, *, run=run_steady_state, ledger_factory=RunsLedger, lock=Non
         print(f"  published snapshot {summary['publish']['snapshot_id']}; "
               "serving pointer advanced.")
     else:
-        print(f"  WARNING: publish failed ({summary.get('publish_error')}); "
+        print(f"  WARNING: publish did not complete ({summary.get('publish_error')}); "
               "prior snapshot remains served; the next cycle will retry.")
     return EXIT_OK
 

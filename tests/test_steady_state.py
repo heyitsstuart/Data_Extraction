@@ -2,11 +2,13 @@
 
 A normal incremental run is the medallion flow — bronze → silver → gold → publish, in
 sequence, each stage recorded to the runs ledger, with ``last_run`` advancing only after
-gold is rebuilt. These tests inject fakes for the stages (no network, no DuckDB) and
+gold is rebuilt. Most tests inject fakes for the stages (no network, no DuckDB) and
 assert the sequencing, the shared ledger, the bounded silver ``since`` window, the
 live-warehouse gold target, the high-water-mark advance, the resumable exit on a tripped
 breaker, and the publish stage's failure isolation (a failed publish leaves the prior
-snapshot served and never blocks the next cycle from retrying).
+snapshot served and never blocks the next cycle from retrying). The two
+``test_cycle_records_publish_ledger_row*`` tests run the real gold load + publish over
+tiny fixtures to prove the ledger rows land end to end.
 """
 
 from datetime import datetime, timezone
@@ -181,6 +183,25 @@ def test_failed_publish_completes_cycle_and_advances_last_run(last_run, tmp_path
     assert "disk full" in summary["publish_error"]
 
 
+def test_publish_skipped_when_another_publish_holds_the_stage_lock(last_run, tmp_path):
+    # A standalone `python -m src.publish` in flight holds the publish stage lock. The
+    # cycle skips its publish (that run is already exporting this warehouse) rather than
+    # contending — same containment as a failure, but it is a skip, not an error.
+    calls, sweep, build_silver, build_gold, _ = _fakes()
+
+    def locked_publish(*, db_path, ledger):
+        raise StageAlreadyRunning("publish", {"pid": 999, "host": "other",
+                                              "started_at": "now"})
+
+    end = datetime(2026, 6, 26, tzinfo=timezone.utc)
+    summary = run_steady_state(ledger=RunsLedger(db_path=str(tmp_path / "l.duckdb")),
+                               now=end, sweep=sweep, build_silver=build_silver,
+                               build_gold=build_gold, publish=locked_publish)
+    assert last_run.read_text().strip() == end.isoformat()
+    assert summary["publish"] is None
+    assert "already running" in summary["publish_error"]
+
+
 def test_next_cycle_retries_publish_after_a_failure(last_run, tmp_path):
     calls, sweep, build_silver, build_gold, publish = _fakes()
     ledger = RunsLedger(db_path=str(tmp_path / "l.duckdb"))
@@ -245,6 +266,31 @@ def test_cycle_records_publish_ledger_row_and_flips_pointer(last_run, tmp_path):
     assert read_current(serve_root) == summary["publish"]["snapshot_id"]
 
 
+def test_cycle_records_publish_ledger_row_on_failure(last_run, tmp_path):
+    # A publish whose real export blows up still lands its `failed` ledger row —
+    # "recorded like the other stages" holds on the failure path too — while the cycle
+    # itself completes and surfaces the error in the summary.
+    from src.publish.snapshot import LEDGER_STAGE as PUBLISH_STAGE
+    from src.publish.snapshot import publish_snapshot
+
+    calls, sweep, build_silver, build_gold, _ = _fakes()
+    ledger = RunsLedger(db_path=str(tmp_path / "l.duckdb"))
+
+    def publish(*, db_path, ledger):
+        return publish_snapshot(warehouse_path=str(tmp_path / "missing.duckdb"),
+                                serve_root=str(tmp_path / "serve"), ledger=ledger)
+
+    summary = run_steady_state(ledger=ledger,
+                               now=datetime(2026, 6, 26, tzinfo=timezone.utc),
+                               sweep=sweep, build_silver=build_silver,
+                               build_gold=build_gold, publish=publish)
+    assert summary["publish"] is None
+    assert summary["publish_error"]
+    publish_runs = [r for r in ledger.all_runs() if r["stage"] == PUBLISH_STAGE]
+    assert len(publish_runs) == 1
+    assert publish_runs[0]["status"] == "failed"
+
+
 def test_cli_resumable_exit_on_breaker(last_run, tmp_path):
     def run(**kwargs):
         raise CircuitOpen("NVD persistently down")
@@ -286,7 +332,7 @@ def test_cli_ok_exit_and_warning_when_publish_fails(last_run, tmp_path, capsys):
                 ledger_factory=lambda: RunsLedger(db_path=str(tmp_path / "l.duckdb")))
     assert code == 0
     out = capsys.readouterr().out
-    assert "publish failed" in out.lower()
+    assert "publish did not complete" in out.lower()
     assert "disk full" in out
 
 
