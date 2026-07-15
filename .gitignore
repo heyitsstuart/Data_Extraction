@@ -45,6 +45,11 @@ data/bronze/
 # from bronze with zero API calls; kept on disk, out of version control.
 data/silver/
 
+# Serve tier — versioned, immutable publish snapshots + the `current` pointer
+# (issue 122). Hundreds of MB per snapshot, rebuildable from the warehouse via
+# `python -m src.publish`; kept on disk, out of version control like the other tiers.
+data/serve/
+
 # Archived legacy JSON stores — moved here (retained, not deleted) on the strangler
 # cutover (issue 008) for a grace period. Large and rebuildable; out of version control.
 data/archive/

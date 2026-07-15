@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datasets" content="headline_stats_mart,recent_activity_mart">
+<title>Overview — CVE warehouse</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+<header class="site">
+  <h1>CVE warehouse dashboards</h1>
+  <div class="freshness">Loading snapshot…</div>
+  <nav class="pages">
+    <a href="index.html" aria-current="page">Overview</a>
+    <a href="severity-trends.html">Severity trends</a>
+    <a href="weaknesses.html">Weaknesses</a>
+    <a href="remediation.html">Remediation &amp; KEV</a>
+    <a href="vendors.html">Vendors</a>
+    <a href="methodology.html">Methodology</a>
+  </nav>
+</header>
+<main>
+  <div class="banner"></div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section class="card">
+    <h2>Recent activity</h2>
+    <p class="sub">CVEs published or modified in the trailing window, per day.</p>
+    <div class="chart" id="activity-chart"></div>
+    <div id="activity-table"></div>
+  </section>
+
+  <section class="card">
+    <h2>Latest CVEs</h2>
+    <p class="sub">The newest activity, most recent first. Full search and detail live on the read API.</p>
+    <div class="scroll" id="latest"></div>
+  </section>
+</main>
+<footer class="site">
+  Static pages over the published snapshot bundle ·
+  <a href="/downloads">downloads index</a> · <a href="/health">health</a>
+</footer>
+
+<script type="module">
+import { boot, baseOption, makeChart, renderTable, palette, severityChip } from "./common.js";
+
+const pct = (share) => share === null ? "—" : (share * 100).toFixed(1) + "%";
+
+boot(async ({ query }) => {
+  const [stats] = await query("SELECT * FROM headline_stats_mart");
+  const tiles = [
+    ["Total CVEs", stats.total_cves.toLocaleString(), ""],
+    ["Critical", stats.critical_count.toLocaleString(), "headline severity"],
+    ["High", stats.high_count.toLocaleString(), "headline severity"],
+    ["Unscored", stats.unscored_count.toLocaleString(), "no headline CVSS"],
+    ["Known exploited (KEV)", stats.kev_count.toLocaleString(), ""],
+    ["KEV overdue", stats.kev_overdue_count.toLocaleString(), "past CISA due date"],
+    ["Patch-reference share", pct(stats.patch_reference_share), "of all CVEs"],
+    ["Scored coverage", pct(stats.scored_coverage_share), "have a headline score"],
+  ];
+  document.getElementById("tiles").innerHTML = tiles.map(([label, value, hint]) =>
+    `<div class="tile"><div class="label">${label}</div>` +
+    `<div class="value">${value}</div>` +
+    (hint ? `<div class="hint">${hint}</div>` : "") + `</div>`).join("");
+
+  const daily = await query(
+    "SELECT greatest(published_date, COALESCE(last_modified_date, published_date)) AS day, " +
+    "count(*) FILTER (WHERE activity_kind = 'new') AS new_count, " +
+    "count(*) FILTER (WHERE activity_kind = 'modified') AS modified_count " +
+    "FROM recent_activity_mart GROUP BY day ORDER BY day");
+  const p = palette();
+  makeChart(document.getElementById("activity-chart"), {
+    ...baseOption(),
+    color: [p.series1, p.series2],
+    xAxis: { ...baseOption().xAxis, type: "category", data: daily.map((r) => r.day) },
+    series: [
+      { name: "New", type: "bar", stack: "activity",
+        data: daily.map((r) => r.new_count),
+        itemStyle: { borderColor: p.ink.surface, borderWidth: 1 } },
+      { name: "Modified", type: "bar", stack: "activity",
+        data: daily.map((r) => r.modified_count),
+        itemStyle: { borderRadius: [4, 4, 0, 0], borderColor: p.ink.surface, borderWidth: 1 } },
+    ],
+  });
+  renderTable(document.getElementById("activity-table"),
+    ["day", "new_count", "modified_count"], daily);
+
+  const latest = await query(
+    "SELECT cve_id, activity_kind, published_date, last_modified_date, base_severity, " +
+    "is_kev, epss_score FROM recent_activity_mart " +
+    "ORDER BY greatest(published_date, COALESCE(last_modified_date, published_date)) DESC, " +
+    "cve_id LIMIT 50");
+  document.getElementById("latest").innerHTML =
+    `<table class="data"><thead><tr><th>CVE</th><th>Kind</th><th>Published</th>` +
+    `<th>Modified</th><th>Severity</th><th>KEV</th><th>EPSS</th></tr></thead><tbody>` +
+    latest.map((r) =>
+      `<tr><td>${r.cve_id}</td><td>${r.activity_kind}</td>` +
+      `<td>${r.published_date ?? "—"}</td><td>${r.last_modified_date ?? "—"}</td>` +
+      `<td>${severityChip(r.base_severity)}</td>` +
+      `<td>${r.is_kev ? "KEV" : ""}</td>` +
+      `<td>${r.epss_score === null ? "—" : r.epss_score.toFixed(3)}</td></tr>`).join("") +
+    `</tbody></table>`;
+});
+</script>
+</body>
+</html>

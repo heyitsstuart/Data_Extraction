@@ -1,0 +1,218 @@
+/* Dashboard chrome + palette (issue 138).
+ *
+ * All color lives here as custom properties — the reference dataviz palette, validated
+ * for both modes (categorical pair, ordinal severity ramps, status chips). Pages and
+ * common.js read these roles; no raw hex anywhere else. Dark mode is its own validated
+ * steps from the same ramps, applied via prefers-color-scheme.
+ */
+
+:root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface-1: #fcfcfb;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.10);
+  /* categorical (validated pair, both modes) */
+  --series-1: #2a78d6;
+  --series-2: #008300;
+  /* patched / unpatched pair (validated) */
+  --patched: #2a78d6;
+  --unpatched: #eb6834;
+  /* ordinal severity ramp, LOW -> CRITICAL (validated --ordinal, light) */
+  --sev-low: #86b6ef;
+  --sev-medium: #3987e5;
+  --sev-high: #1c5cab;
+  --sev-critical: #0d366b;
+  --sev-unscored: #898781; /* neutral "absence", always labeled — never a series hue */
+  /* status (fixed; chips/tiles only, always with a text label) */
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface-1: #1a1a19;
+    --text-primary: #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --border: rgba(255, 255, 255, 0.10);
+    --series-1: #3987e5;
+    --series-2: #008300;
+    --patched: #3987e5;
+    --unpatched: #d95926;
+    /* dark ordinal ramp: lighter = more severe (more prominent on a dark surface) */
+    --sev-low: #184f95;
+    --sev-medium: #2a78d6;
+    --sev-high: #6da7ec;
+    --sev-critical: #b7d3f6;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+header.site {
+  padding: 20px 24px 8px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+header.site h1 { margin: 0 0 2px; font-size: 22px; }
+
+header.site .freshness {
+  color: var(--text-muted);
+  font-size: 13px;
+  min-height: 1.2em;
+}
+
+nav.pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+
+nav.pages a { color: var(--text-secondary); text-decoration: none; padding: 2px 0; }
+nav.pages a:hover { color: var(--text-primary); }
+nav.pages a[aria-current="page"] {
+  color: var(--text-primary);
+  font-weight: 600;
+  border-bottom: 2px solid var(--series-1);
+}
+
+main {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 8px 24px 48px;
+}
+
+.banner {
+  display: none;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 16px 0;
+  color: var(--text-secondary);
+}
+
+.banner.visible { display: block; }
+
+section.card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px 18px;
+  margin: 16px 0;
+}
+
+section.card h2 { margin: 0 0 2px; font-size: 16px; }
+section.card p.sub { margin: 0 0 10px; color: var(--text-muted); font-size: 13px; }
+
+.chart { width: 100%; height: 360px; }
+.chart.tall { height: 560px; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+
+.filters button, .filters select {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.filters button[aria-pressed="true"] {
+  color: var(--text-primary);
+  border-color: var(--series-1);
+  font-weight: 600;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.tile {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.tile .label { color: var(--text-muted); font-size: 12.5px; }
+.tile .value { font-size: 26px; font-weight: 650; margin-top: 2px; }
+.tile .hint { color: var(--text-secondary); font-size: 12px; margin-top: 2px; }
+
+.chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  background: var(--surface-1);
+}
+
+/* Status chips: color + text label together, never color alone. */
+.chip.critical { border-color: var(--status-critical); color: var(--status-critical); }
+.chip.high     { border-color: var(--status-serious);  color: var(--status-serious); }
+.chip.medium   { border-color: var(--status-warning);  color: var(--status-warning); }
+.chip.low      { border-color: var(--status-good);     color: var(--status-good); }
+.chip.none     { border-color: var(--border);          color: var(--text-muted); }
+
+details.data-table { margin-top: 8px; font-size: 13px; }
+details.data-table summary { color: var(--text-muted); cursor: pointer; }
+
+details.data-table .scroll { overflow-x: auto; }
+
+table.data {
+  border-collapse: collapse;
+  margin-top: 8px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+table.data th, table.data td {
+  text-align: left;
+  padding: 4px 10px 4px 0;
+  border-bottom: 1px solid var(--grid);
+  white-space: nowrap;
+}
+
+table.data th { color: var(--text-muted); font-weight: 600; font-size: 12.5px; }
+
+footer.site {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 24px 32px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+footer.site a { color: var(--text-secondary); }

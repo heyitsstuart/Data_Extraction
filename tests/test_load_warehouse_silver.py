@@ -720,6 +720,72 @@ def test_product_lookup_mart_folds_kev_and_epss_signals(weakness_con):
     assert rows == [(True, 0.97531), (True, 0.97531)]
 
 
+# --- product_index_mart (issue 138) ---------------------------------------------------
+# The product-suggestions index: one row per distinct (vendor, product) in
+# product_lookup_mart, with cve_count / kev_cve_count for autocomplete ranking. Kept tiny
+# so keystroke-cadence suggest queries never scan the big lookup mart.
+
+def test_product_index_mart_registered_in_mart_views():
+    assert "product_index_mart" in MART_VIEWS
+
+
+def test_product_index_mart_shape(con):
+    cols = [r[1] for r in con.execute(
+        "PRAGMA table_info('product_index_mart')").fetchall()]
+    assert cols == ["vendor", "product", "cve_count", "kev_cve_count"]
+
+
+def test_product_index_mart_grain_is_one_row_per_vendor_product(con):
+    # The fixtures hold two distinct products: apache/syncope (affected by 0001 and 0002)
+    # and linux/ubuntu (affected by 0001). One row each, regardless of how many CVE/window
+    # rows the lookup mart carries for them.
+    rows = con.execute(
+        "SELECT vendor, product, cve_count FROM product_index_mart "
+        "ORDER BY vendor, product").fetchall()
+    assert rows == [("apache", "syncope", 2), ("linux", "ubuntu", 1)]
+
+
+def test_product_index_mart_counts_distinct_cves_not_window_rows(tmp_path):
+    # Two pinned-version rows of the same (product, CVE) in the lookup mart must count as
+    # ONE CVE in the index — the count is of distinct CVEs, not grain rows.
+    cves = [{"cve_id": "CVE-VER-0001", "descriptions": "v", "published": "2024-06-01T00:00:00",
+             "vuln_status": "Analyzed", "source_identifier": "nvd@nist.gov",
+             "references": [], "cwe": []}]
+    base = {"part": "APPLICATION", "vendor": "acme", "product": "widget", "update": "ANY",
+            "edition": "ANY", "target_software": "ANY", "target_hardware": "ANY",
+            "version_start_including": None, "version_start_excluding": None,
+            "version_end_including": None, "version_end_excluding": None, "is_vulnerable": True}
+    cpes = [{"cve_id": "CVE-VER-0001", "version": "1.0", **base},
+            {"cve_id": "CVE-VER-0001", "version": "2.0", **base}]
+    root = tmp_path / "idx_silver"
+    write_silver(transform_legacy_records(cves, cpes, []), silver_root=str(root))
+    write_cpe_dictionary([], silver_root=str(root))
+    write_kev([], silver_root=str(root))
+    write_epss([], silver_root=str(root))
+    write_cwe_catalog([], silver_root=str(root))
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, str(root))
+    assert connection.execute(
+        "SELECT vendor, product, cve_count FROM product_index_mart").fetchall() == [
+        ("acme", "widget", 1)]
+
+
+def test_product_index_mart_kev_count_zero_without_catalog(con):
+    # Empty KEV catalog: every product's kev_cve_count is 0 (a real count of an empty
+    # cohort, not NULL — nothing is missing here, there simply are no KEV CVEs).
+    rows = con.execute("SELECT kev_cve_count FROM product_index_mart").fetchall()
+    assert rows == [(0,), (0,)]
+
+
+def test_product_index_mart_counts_kev_cves(weakness_con):
+    # CVE-2024-0001 is KEV and affects both products; 0002 (syncope-only) is not. So both
+    # products count exactly one KEV CVE.
+    rows = weakness_con.execute(
+        "SELECT vendor, product, kev_cve_count FROM product_index_mart "
+        "ORDER BY vendor, product").fetchall()
+    assert rows == [("apache", "syncope", 1), ("linux", "ubuntu", 1)]
+
+
 # --- kev_deadline_mart (issue 119) ----------------------------------------------------
 # The vulnerability manager's daily worklist: one row per KEV CVE with the remediation
 # deadline maths. Reuses the _KEV_OVERDUE fixture (0001/0002 past due, 0003 due 2999) so the

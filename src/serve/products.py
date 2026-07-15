@@ -1,9 +1,12 @@
-"""Product-version lookup endpoint over ``product_lookup_mart`` (issue 127).
+"""Product lookup + suggestions endpoints over the product marts (issues 127, 138).
 
 The site's single most common question — *"is my version of product X affected?"* — as
 one cacheable HTTP call. ``GET /products/lookup?vendor=&product=&version=`` reads the
 mart (one row per affected ``(vendor, product, cve_id, version window)``) and, when a
 version is supplied, keeps only the rows whose window *covers* it.
+``GET /products/suggest?q=`` (issue 138) is the discoverability companion: a ranked
+autocomplete over ``product_index_mart`` so users find canonical names instead of
+guessing them.
 
 Unlike the aggregate endpoints, which serve their mart verbatim, this one evaluates
 version-window semantics **at query time** — because the mart deliberately carries the
@@ -44,6 +47,18 @@ router = APIRouter()
 # CPE's wildcard version token (a ``*`` in the CPE string, normalized upstream): the CPE
 # names the product without pinning a version, so the whole product is affected.
 _ANY_VERSION = "ANY"
+
+# Name-matching fold (issue 138): silver stores the display form of CPE names (underscores
+# rewritten to spaces — "http server"), but real CPE tokens write "http_server". Both
+# endpoints fold case and '_'<->' ' on BOTH sides of every comparison, so either form
+# matches; deliberately nothing more (no hyphen/punctuation folding, no fuzziness) — a
+# similarly-named but different product must still miss.
+_FOLDED = "replace(lower({}), '_', ' ')"
+
+
+def _fold(name):
+    """The Python side of the SQL fold above, applied to user-supplied name text."""
+    return name.lower().replace("_", " ")
 
 # Split a version into maximal runs of digits / letters. "1.10a" -> ["1", "10", "a"].
 _SEGMENT = re.compile(r"\d+|[A-Za-z]+")
@@ -119,17 +134,17 @@ def product_lookup(
     if version is not None and not version.strip():
         version = None
 
-    # The mart is product-scoped by construction, so a case-insensitive equality on
-    # (vendor, product) is the whole SQL filter; the version test happens in Python below
-    # because it must be numeric-aware, which SQL string order is not. Ordered here so the
+    # The mart is product-scoped by construction, so a folded equality on (vendor,
+    # product) is the whole SQL filter; the version test happens in Python below because
+    # it must be numeric-aware, which SQL string order is not. Ordered here so the
     # response order is deterministic regardless of scan order.
     rows = query(
         snapshot,
-        "SELECT * FROM product_lookup_mart "
-        "WHERE lower(vendor) = lower(?) AND lower(product) = lower(?) "
-        "ORDER BY cve_id, version_start_including NULLS FIRST, "
-        "version_end_excluding NULLS FIRST, version",
-        [vendor, product],
+        f"SELECT * FROM product_lookup_mart "
+        f"WHERE {_FOLDED.format('vendor')} = ? AND {_FOLDED.format('product')} = ? "
+        f"ORDER BY cve_id, version_start_including NULLS FIRST, "
+        f"version_end_excluding NULLS FIRST, version",
+        [_fold(vendor), _fold(product)],
     )
 
     if version is not None:
@@ -137,3 +152,46 @@ def product_lookup(
         rows = [r for r in rows if _covers(r, version, version_key)]
 
     return {"vendor": vendor, "product": product, "version": version, "items": rows}
+
+
+def _like_literal(text):
+    """Escape LIKE wildcards so user text matches literally (with ``ESCAPE '\\'``).
+
+    ``_`` needs no escaping here: the fold has already rewritten it to a space before
+    this runs, so only ``%`` (and the escape character itself) can act as a wildcard.
+    """
+    return text.replace("\\", "\\\\").replace("%", "\\%")
+
+
+@router.get("/products/suggest")
+def product_suggest(
+    request: Request,
+    q: str = Query(..., min_length=1,
+                   description="Name text to complete; matched case-insensitively and "
+                               "underscore-folded as a substring of vendor or product."),
+    limit: int = Query(10, ge=1, le=50,
+                       description="Maximum suggestions returned (default 10, max 50)."),
+):
+    """Ranked product-name suggestions off ``product_index_mart`` (issue 138).
+
+    Returns ``{"q", "items": [...]}`` where each item is an index row — vendor, product,
+    ``cve_count``, ``kev_cve_count`` — for every product whose folded vendor or product
+    name contains the folded ``q``, ordered by ``cve_count`` descending (the product the
+    user probably means first) then name. The index mart holds one small row per distinct
+    (vendor, product), so keystroke-cadence traffic never scans the big lookup mart. No
+    match is an empty list, never an error.
+    """
+    snapshot = request.state.snapshot
+    if snapshot is None:
+        return no_snapshot()
+
+    pattern = f"%{_like_literal(_fold(q))}%"
+    rows = query(
+        snapshot,
+        f"SELECT vendor, product, cve_count, kev_cve_count FROM product_index_mart "
+        f"WHERE {_FOLDED.format('vendor')} LIKE ? ESCAPE '\\' "
+        f"OR {_FOLDED.format('product')} LIKE ? ESCAPE '\\' "
+        f"ORDER BY cve_count DESC, vendor, product LIMIT ?",
+        [pattern, pattern, limit],
+    )
+    return {"q": q, "items": rows}

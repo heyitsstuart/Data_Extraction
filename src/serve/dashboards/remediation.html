@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datasets" content="remediation_mart">
+<title>Remediation &amp; KEV — CVE warehouse</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+<header class="site">
+  <h1>CVE warehouse dashboards</h1>
+  <div class="freshness">Loading snapshot…</div>
+  <nav class="pages">
+    <a href="index.html">Overview</a>
+    <a href="severity-trends.html">Severity trends</a>
+    <a href="weaknesses.html">Weaknesses</a>
+    <a href="remediation.html" aria-current="page">Remediation &amp; KEV</a>
+    <a href="vendors.html">Vendors</a>
+    <a href="methodology.html">Methodology</a>
+  </nav>
+</header>
+<main>
+  <div class="banner"></div>
+
+  <section class="card">
+    <h2>Patch-reference availability by publication year</h2>
+    <p class="sub">CVEs whose references include a patch versus those without one.</p>
+    <div class="chart" id="patch-chart"></div>
+    <div id="patch-table"></div>
+  </section>
+
+  <section class="card">
+    <h2>KEV overdue without a patch reference</h2>
+    <p class="sub">Known-exploited CVEs past their CISA due date and still lacking a
+      patch reference (evaluated at snapshot build time), by publication year.</p>
+    <div class="chart" id="overdue-chart"></div>
+    <div id="overdue-table"></div>
+  </section>
+</main>
+<footer class="site">
+  Static pages over the published snapshot bundle ·
+  <a href="/downloads">downloads index</a> · <a href="/health">health</a>
+</footer>
+
+<script type="module">
+import { boot, baseOption, makeChart, renderTable, palette } from "./common.js";
+
+boot(async ({ query }) => {
+  const p = palette();
+
+  const patch = await query(
+    "SELECT year, sum(cve_count) FILTER (WHERE has_patch_ref) AS with_patch_ref, " +
+    "sum(cve_count) FILTER (WHERE NOT has_patch_ref) AS without_patch_ref " +
+    "FROM remediation_mart GROUP BY year ORDER BY year");
+  makeChart(document.getElementById("patch-chart"), {
+    ...baseOption(),
+    color: [p.patched, p.unpatched],
+    xAxis: { ...baseOption().xAxis, type: "category", data: patch.map((r) => r.year) },
+    series: [
+      { name: "With patch reference", type: "bar", stack: "patch",
+        data: patch.map((r) => r.with_patch_ref ?? 0),
+        itemStyle: { borderColor: p.ink.surface, borderWidth: 1 } },
+      { name: "No patch reference", type: "bar", stack: "patch",
+        data: patch.map((r) => r.without_patch_ref ?? 0),
+        itemStyle: { borderRadius: [4, 4, 0, 0], borderColor: p.ink.surface, borderWidth: 1 } },
+    ],
+  });
+  renderTable(document.getElementById("patch-table"),
+    ["year", "with_patch_ref", "without_patch_ref"], patch);
+
+  const overdue = await query(
+    "SELECT year, sum(kev_overdue_no_patch) AS overdue_no_patch FROM remediation_mart " +
+    "GROUP BY year HAVING sum(kev_overdue_no_patch) > 0 ORDER BY year");
+  makeChart(document.getElementById("overdue-chart"), {
+    ...baseOption(),
+    color: [p.statusCritical],
+    legend: { show: false },
+    xAxis: { ...baseOption().xAxis, type: "category", data: overdue.map((r) => r.year) },
+    series: [{
+      name: "KEV overdue, no patch reference", type: "bar", barMaxWidth: 18,
+      data: overdue.map((r) => r.overdue_no_patch),
+      itemStyle: { borderRadius: [4, 4, 0, 0] },
+      label: { show: true, position: "top", color: p.ink.muted, fontSize: 11.5 },
+    }],
+  });
+  renderTable(document.getElementById("overdue-table"),
+    ["year", "overdue_no_patch"], overdue);
+});
+</script>
+</body>
+</html>
