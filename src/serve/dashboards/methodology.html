@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datasets" content="cvss_methodology_mart,exploitability_mart">
+<title>Methodology — CVE warehouse</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+<header class="site">
+  <h1>CVE warehouse dashboards</h1>
+  <div class="freshness">Loading snapshot…</div>
+  <nav class="pages">
+    <a href="index.html">Overview</a>
+    <a href="severity-trends.html">Severity trends</a>
+    <a href="weaknesses.html">Weaknesses</a>
+    <a href="remediation.html">Remediation &amp; KEV</a>
+    <a href="vendors.html">Vendors</a>
+    <a href="methodology.html" aria-current="page">Methodology</a>
+  </nav>
+</header>
+<main>
+  <div class="banner"></div>
+
+  <section class="card">
+    <h2>Average base score by CVSS version and scorer</h2>
+    <p class="sub">How NVD (Primary) and vendor (Secondary) scoring compare across CVSS
+      versions; score volumes ride in the tooltip and table.</p>
+    <div class="chart" id="methodology-chart"></div>
+    <div id="methodology-table"></div>
+  </section>
+
+  <section class="card">
+    <h2>CVEs by headline attack vector</h2>
+    <p class="sub">The "No headline CVSS" cohort is kept visible — it is a coverage gap,
+      not an absence of risk. Patch-reference share per vector in the tooltip.</p>
+    <div class="chart" id="vector-chart"></div>
+    <div id="vector-table"></div>
+  </section>
+</main>
+<footer class="site">
+  Static pages over the published snapshot bundle ·
+  <a href="/downloads">downloads index</a> · <a href="/health">health</a>
+</footer>
+
+<script type="module">
+import { boot, baseOption, makeChart, renderTable, palette, esc } from "./common.js";
+
+boot(async ({ query }) => {
+  const p = palette();
+
+  const method = await query(
+    "SELECT cvss_version, source_type, avg_base_score, score_count, cve_count " +
+    "FROM cvss_methodology_mart ORDER BY cvss_version, source_type");
+  const versions = [...new Set(method.map((r) => r.cvss_version))];
+  const byKey = new Map(method.map((r) => [`${r.cvss_version}|${r.source_type}`, r]));
+  makeChart(document.getElementById("methodology-chart"), {
+    ...baseOption(),
+    color: [p.series1, p.series2],
+    tooltip: {
+      ...baseOption().tooltip,
+      formatter: (items) => items.map((item) => {
+        const r = byKey.get(`${item.name}|${item.seriesName}`);
+        return r ? `<b>CVSS ${esc(r.cvss_version)} · ${esc(r.source_type)}</b>: avg ` +
+          `${r.avg_base_score} over ${r.score_count.toLocaleString()} scores` : "";
+      }).join("<br>"),
+    },
+    xAxis: { ...baseOption().xAxis, type: "category", data: versions },
+    yAxis: { ...baseOption().yAxis, max: 10 },
+    series: ["Primary", "Secondary"].map((source) => ({
+      name: source, type: "bar", barMaxWidth: 26, barGap: "20%",
+      itemStyle: { borderRadius: [4, 4, 0, 0] },
+      data: versions.map((v) => byKey.get(`${v}|${source}`)?.avg_base_score ?? null),
+    })),
+  });
+  renderTable(document.getElementById("methodology-table"),
+    ["cvss_version", "source_type", "avg_base_score", "score_count", "cve_count"], method);
+
+  const vectors = await query(
+    "SELECT COALESCE(attack_vector, 'No headline CVSS') AS attack_vector, " +
+    "sum(cve_count) AS cve_count, " +
+    "round(sum(cve_count) FILTER (WHERE has_patch_ref)::DOUBLE / sum(cve_count), 4) " +
+    "AS patch_share FROM exploitability_mart GROUP BY 1 ORDER BY cve_count DESC");
+  const ranked = [...vectors].reverse();
+  makeChart(document.getElementById("vector-chart"), {
+    ...baseOption(),
+    color: [p.series1],
+    legend: { show: false },
+    tooltip: {
+      ...baseOption().tooltip, trigger: "item",
+      formatter: (item) => {
+        const r = ranked[item.dataIndex];
+        return `<b>${esc(r.attack_vector)}</b>: ${r.cve_count.toLocaleString()} CVEs · ` +
+          `patch-reference share ${(r.patch_share * 100).toFixed(1)}%`;
+      },
+    },
+    xAxis: { ...baseOption().xAxis, type: "value",
+             splitLine: { lineStyle: { color: p.ink.grid } } },
+    yAxis: { ...baseOption().yAxis, type: "category", splitLine: { show: false },
+             data: ranked.map((r) => r.attack_vector),
+             axisLabel: { color: p.ink.secondary } },
+    series: [{
+      type: "bar", data: ranked.map((r) => r.cve_count), barMaxWidth: 14,
+      itemStyle: { borderRadius: [0, 4, 4, 0] },
+      label: { show: true, position: "right", color: p.ink.muted, fontSize: 11.5,
+               formatter: (item) => item.value.toLocaleString() },
+    }],
+  });
+  renderTable(document.getElementById("vector-table"),
+    ["attack_vector", "cve_count", "patch_share"], vectors);
+});
+</script>
+</body>
+</html>

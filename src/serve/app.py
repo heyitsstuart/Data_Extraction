@@ -30,6 +30,7 @@ from contextlib import asynccontextmanager
 import duckdb
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from ..config.config import SERVE_DIR
@@ -207,5 +208,14 @@ def create_app(serve_root=SERVE_DIR):
     app.include_router(products_router)
     # Layer 2 (downloads index) + Layer 3 (versioned static bundle files) — issue 128.
     app.include_router(bundle_router)
+    # The static dashboard pages (issue 138): plain files that discover datasets through
+    # /downloads at runtime and query the bundle's Parquet in-browser — the first real
+    # consumer of the Layer-3 contract. Served here for local use; the directory is
+    # host-agnostic and can be dropped onto any static host in deployment. Mounted at a
+    # stable URL, so responses ride the same snapshot-ETag/no-cache middleware as the API.
+    app.mount("/dashboards",
+              StaticFiles(directory=os.path.join(os.path.dirname(__file__), "dashboards"),
+                          html=True),
+              name="dashboards")
 
     return app

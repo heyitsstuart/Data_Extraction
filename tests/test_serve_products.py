@@ -68,12 +68,22 @@ def _cvss(cve_id):
 
 # One CVE per product, each with a distinctly-shaped window. ALPHA carries a Patch
 # reference (has_patch_ref) and gets folded CVSS/KEV/EPSS; the rest stay unenriched.
+# THETA/IOTA both affect "acme corp"/"big server" — a vendor AND product stored with
+# spaces (the display form the silver normalizer derives from CPE underscores), giving
+# the underscore-fold tests their target and the suggest tests a two-CVE product to rank.
 _CVE = [
     _cve("CVE-2024-0ALPHA", references=[
         {"url": "http://x/p", "source": "nvd@nist.gov", "tags": ["Patch"]}]),
     _cve("CVE-2024-00BETA"), _cve("CVE-2024-GAMMA"), _cve("CVE-2024-DELTA"),
     _cve("CVE-2024-EPSIL"), _cve("CVE-2024-00ZETA"), _cve("CVE-2024-000ETA"),
+    _cve("CVE-2024-THETA"), _cve("CVE-2024-0IOTA"),
 ]
+
+
+def _spaced_cpe(cve_id, *, si=None):
+    row = _cpe(cve_id, "big server", si=si)
+    return {**row, "vendor": "acme corp"}
+
 
 _CPE = [
     _cpe("CVE-2024-0ALPHA", "alpha", si="1.0", ee="2.0"),
@@ -83,6 +93,8 @@ _CPE = [
     _cpe("CVE-2024-EPSIL", "epsilon", ee="10.0"),
     _cpe("CVE-2024-00ZETA", "zeta"),                       # version ANY, no range
     _cpe("CVE-2024-000ETA", "eta", si="1.9", ei="1.10"),
+    _spaced_cpe("CVE-2024-THETA", si="1.0"),
+    _spaced_cpe("CVE-2024-0IOTA"),                         # version ANY, no range
 ]
 
 _CPE_DICT = [
@@ -245,6 +257,24 @@ def test_lookup_is_case_insensitive_on_vendor_and_product(client):
     assert _cve_ids(client, "ALPHA", "1.5", vendor="ACME") == ["CVE-2024-0ALPHA"]
 
 
+def test_lookup_treats_underscores_and_spaces_as_equal(client):
+    # The mart stores the display form ("big server"); real CPE tokens write underscores
+    # ("big_server"). Both forms — on vendor AND product — must return identical results,
+    # so a pasted CPE-style name never reads as "not affected" (issue 138).
+    expected = ["CVE-2024-0IOTA", "CVE-2024-THETA"]
+    assert _cve_ids(client, "big server", vendor="acme corp") == expected
+    assert _cve_ids(client, "big_server", vendor="acme_corp") == expected
+    assert _cve_ids(client, "BIG_SERVER", vendor="ACME_CORP") == expected  # fold + case
+    # The echoed identifiers stay exactly as the caller sent them.
+    assert _lookup(client, "big_server", vendor="acme_corp")["product"] == "big_server"
+
+
+def test_lookup_fold_does_not_extend_to_other_punctuation(client):
+    # Only '_' <-> ' ' are equal; a hyphenated form is a different name and must miss
+    # rather than fuzzily match.
+    assert _cve_ids(client, "big-server", vendor="acme corp") == []
+
+
 def test_unknown_product_is_an_empty_result_not_an_error(client):
     body = _lookup(client, "nonesuch")
     assert body["items"] == []
@@ -274,3 +304,74 @@ def test_endpoint_503s_until_a_snapshot_is_published(tmp_path):
     with TestClient(create_app(str(tmp_path / "empty"))) as c:
         assert c.get("/products/lookup",
                      params={"vendor": "acme", "product": "alpha"}).status_code == 503
+
+
+# --- /products/suggest (issue 138) ------------------------------------------------------
+# Autocomplete over product_index_mart: case-insensitive, underscore-folded substring on
+# vendor or product, ranked by cve_count descending. Asserted through HTTP only.
+
+def _suggest(client, q, **params):
+    r = client.get("/products/suggest", params={"q": q, **params})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_suggest_matches_product_substring_with_counts(client):
+    body = _suggest(client, "alph")
+    assert body["q"] == "alph"
+    assert body["items"] == [
+        {"vendor": "acme", "product": "alpha", "cve_count": 1, "kev_cve_count": 1}]
+
+
+def test_suggest_matches_vendor_substring_too(client):
+    # "corp" appears only in the vendor; the product rides along.
+    items = _suggest(client, "corp")["items"]
+    assert items == [{"vendor": "acme corp", "product": "big server",
+                      "cve_count": 2, "kev_cve_count": 0}]
+
+
+def test_suggest_query_is_case_insensitive_and_underscore_folded(client):
+    # A CPE-style query token finds the space-stored name.
+    for q in ("big_serv", "BIG SERV", "Big_Serv"):
+        assert [i["product"] for i in _suggest(client, q)["items"]] == ["big server"], q
+
+
+def test_suggest_ranks_by_cve_count_descending(client):
+    # "e" hits many products; "big server" (2 CVEs) must come before the 1-CVE ones.
+    items = _suggest(client, "e")["items"]
+    assert items[0]["product"] == "big server"
+    assert items[0]["cve_count"] == 2
+    counts = [i["cve_count"] for i in items]
+    assert counts == sorted(counts, reverse=True)
+
+
+def test_suggest_limit_caps_results_and_rejects_oversize(client):
+    assert len(_suggest(client, "e", limit=2)["items"]) == 2
+    assert client.get("/products/suggest",
+                      params={"q": "e", "limit": 500}).status_code == 422
+
+
+def test_suggest_like_wildcards_are_matched_literally(client):
+    # '%' in the query is a literal character, not a wildcard: it matches nothing here
+    # rather than everything.
+    assert _suggest(client, "%")["items"] == []
+
+
+def test_suggest_requires_q(client):
+    assert client.get("/products/suggest").status_code == 422
+
+
+def test_suggest_unknown_text_is_an_empty_result_not_an_error(client):
+    assert _suggest(client, "nonesuch")["items"] == []
+
+
+def test_suggest_carries_the_snapshot_etag(client):
+    snapshot_id = client.get("/health").json()["snapshot_id"]
+    r = client.get("/products/suggest", params={"q": "alph"})
+    assert r.headers["ETag"] == f'"{snapshot_id}"'
+    assert r.headers["Cache-Control"] == "public, no-cache"
+
+
+def test_suggest_503s_until_a_snapshot_is_published(tmp_path):
+    with TestClient(create_app(str(tmp_path / "empty2"))) as c:
+        assert c.get("/products/suggest", params={"q": "a"}).status_code == 503

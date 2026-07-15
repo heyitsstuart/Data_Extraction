@@ -1,0 +1,212 @@
+/* Shared dashboard runtime (issue 138).
+ *
+ * The Layer-3 contract, exercised as designed: discover datasets through the downloads
+ * index (never a hardcoded snapshot id), query the snapshot's Parquet in-browser with
+ * DuckDB-WASM over HTTP range reads, render with ECharts. Pages import { boot } and
+ * receive a ready context: a query() over registered mart views, the freshness marks,
+ * and theme-aware chart helpers reading the palette custom properties from style.css.
+ */
+
+const DUCKDB_CDN = "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm";
+
+// Severity display order + palette roles (ordinal ramp; unscored = labeled neutral).
+export const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
+
+/* Where the read API lives. Default: same origin (the API serves these pages). To drop
+ * this directory onto a separate static host, set <meta name="api-base"> to the API's
+ * origin — discovery and dataset URLs then resolve against it. */
+export function apiBase() {
+  return document.querySelector('meta[name="api-base"]')?.content || location.origin;
+}
+
+/* Escape data-derived text before it lands in HTML (tables, tooltips). Mart values
+ * originate in third-party feeds (NVD, MITRE, CISA), so they are untrusted in the
+ * browser even though the pipeline stores them verbatim. */
+export function esc(value) {
+  return String(value)
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+export function palette() {
+  return {
+    series1: cssVar("--series-1"),
+    series2: cssVar("--series-2"),
+    patched: cssVar("--patched"),
+    unpatched: cssVar("--unpatched"),
+    statusCritical: cssVar("--status-critical"),
+    severity: {
+      CRITICAL: cssVar("--sev-critical"),
+      HIGH: cssVar("--sev-high"),
+      MEDIUM: cssVar("--sev-medium"),
+      LOW: cssVar("--sev-low"),
+      Unscored: cssVar("--sev-unscored"),
+    },
+    ink: {
+      primary: cssVar("--text-primary"),
+      secondary: cssVar("--text-secondary"),
+      muted: cssVar("--text-muted"),
+      grid: cssVar("--grid"),
+      axis: cssVar("--axis"),
+      surface: cssVar("--surface-1"),
+    },
+  };
+}
+
+/* Base ECharts option fragments: recessive grid/axes, ink from the palette roles,
+ * tooltip on by default (the hover layer ships with every chart). */
+export function baseOption() {
+  const ink = palette().ink;
+  return {
+    textStyle: { color: ink.secondary, fontFamily: "system-ui, sans-serif" },
+    grid: { left: 8, right: 16, top: 32, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      backgroundColor: ink.surface,
+      borderColor: ink.grid,
+      textStyle: { color: ink.primary, fontSize: 12.5 },
+    },
+    legend: { top: 0, textStyle: { color: ink.secondary }, icon: "roundRect" },
+    xAxis: {
+      axisLine: { lineStyle: { color: ink.axis } },
+      axisTick: { show: false },
+      axisLabel: { color: ink.muted },
+      splitLine: { show: false },
+    },
+    yAxis: {
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: ink.muted },
+      splitLine: { lineStyle: { color: ink.grid } },
+    },
+  };
+}
+
+export function makeChart(el, option) {
+  const chart = echarts.init(el, null, { renderer: "canvas" });
+  chart.setOption(option);
+  new ResizeObserver(() => chart.resize()).observe(el);
+  return chart;
+}
+
+/* One <details> table view per chart — the always-available non-color reading. */
+export function renderTable(container, columns, rows, { summary = "View data" } = {}) {
+  const details = document.createElement("details");
+  details.className = "data-table";
+  const head = columns.map((c) => `<th>${esc(c)}</th>`).join("");
+  const body = rows
+    .map((r) => `<tr>${columns.map((c) =>
+      `<td>${r[c] === null || r[c] === undefined ? "—" : esc(r[c])}</td>`).join("")}</tr>`)
+    .join("");
+  details.innerHTML = `<summary>${summary} (${rows.length} rows)</summary>` +
+    `<div class="scroll"><table class="data"><thead><tr>${head}</tr></thead>` +
+    `<tbody>${body}</tbody></table></div>`;
+  container.appendChild(details);
+}
+
+export function severityChip(severity) {
+  const known = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
+  const cls = known.includes(severity) ? severity.toLowerCase() : "none";
+  return `<span class="chip ${cls}">${severity ? esc(severity) : "Unscored"}</span>`;
+}
+
+/* A per-CVE drill-down link into the read API (detail endpoint). */
+export function cveLink(cveId) {
+  const href = `${apiBase()}/cves/${encodeURIComponent(cveId)}`;
+  return `<a href="${esc(href)}">${esc(cveId)}</a>`;
+}
+
+function toPlain(value) {
+  if (typeof value === "bigint") return Number(value);
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (value === null || value === undefined) return null;
+  return value;
+}
+
+async function initDuckDB() {
+  const duckdb = await import(DUCKDB_CDN);
+  const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
+  const workerUrl = URL.createObjectURL(new Blob(
+    [`importScripts("${bundle.mainWorker}");`], { type: "text/javascript" }));
+  const worker = new Worker(workerUrl);
+  const db = new duckdb.AsyncDuckDB(
+    new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), worker);
+  await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
+  URL.revokeObjectURL(workerUrl);
+  return db.connect();
+}
+
+function showBanner(text) {
+  const banner = document.querySelector(".banner");
+  if (banner) {
+    banner.textContent = text;
+    banner.classList.add("visible");
+  }
+}
+
+function setFreshness(index) {
+  const el = document.querySelector(".freshness");
+  if (!el) return;
+  const f = index.freshness || {};
+  const marks = [
+    f.max_published_date && `CVEs to ${f.max_published_date}`,
+    f.epss_score_date && `EPSS ${f.epss_score_date}`,
+    f.kev_catalog_date && `KEV ${f.kev_catalog_date}`,
+  ].filter(Boolean).join(" · ");
+  el.textContent =
+    `Data as of ${index.build_timestamp} · ${marks} · snapshot ${index.snapshot_id}`;
+}
+
+/* Discover the current snapshot's datasets, register the page's declared marts as
+ * DuckDB views over their versioned Parquet URLs, and hand the page a query(). */
+export async function boot(render) {
+  // Re-resolve palette-derived chart ink when the OS theme flips.
+  matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener("change", () => location.reload());
+
+  const response = await fetch(new URL("/downloads", apiBase()));
+  if (!response.ok) {
+    showBanner("No data snapshot is published yet — charts will appear after the " +
+      "first pipeline publish (python -m src.publish).");
+    return;
+  }
+  const index = await response.json();
+  setFreshness(index);
+
+  const declared = (document.querySelector('meta[name="datasets"]')?.content || "")
+    .split(",").map((s) => s.trim()).filter(Boolean);
+  const urls = Object.fromEntries(index.datasets
+    .filter((d) => d.format === "parquet")
+    .map((d) => [d.name, new URL(d.url, apiBase()).href]));
+  const missing = declared.filter((name) => !urls[name]);
+  if (missing.length) {
+    showBanner(`This page's datasets are missing from the snapshot: ${missing.join(", ")}`);
+    return;
+  }
+
+  const conn = await initDuckDB();
+  for (const name of declared) {
+    await conn.query(
+      `CREATE VIEW ${name} AS SELECT * FROM read_parquet('${urls[name]}')`);
+  }
+
+  const query = async (sql) => {
+    const table = await conn.query(sql);
+    return table.toArray().map((row) => {
+      const obj = {};
+      for (const [key, value] of Object.entries(row.toJSON())) obj[key] = toPlain(value);
+      return obj;
+    });
+  };
+
+  try {
+    await render({ query, index });
+  } catch (err) {
+    showBanner(`Failed to render: ${err.message}`);
+    throw err;
+  }
+}

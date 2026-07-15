@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datasets" content="vendor_risk_mart">
+<title>Vendors — CVE warehouse</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+<header class="site">
+  <h1>CVE warehouse dashboards</h1>
+  <div class="freshness">Loading snapshot…</div>
+  <nav class="pages">
+    <a href="index.html">Overview</a>
+    <a href="severity-trends.html">Severity trends</a>
+    <a href="weaknesses.html">Weaknesses</a>
+    <a href="remediation.html">Remediation &amp; KEV</a>
+    <a href="vendors.html" aria-current="page">Vendors</a>
+    <a href="methodology.html">Methodology</a>
+  </nav>
+</header>
+<main>
+  <div class="banner"></div>
+
+  <section class="card">
+    <h2>Top 20 products by affected-CVE count</h2>
+    <p class="sub">Distinct CVEs per (vendor, product); average and maximum headline
+      score in the tooltip and table.</p>
+    <div class="chart tall" id="vendor-chart"></div>
+    <div id="vendor-table"></div>
+  </section>
+</main>
+<footer class="site">
+  Static pages over the published snapshot bundle ·
+  <a href="/downloads">downloads index</a> · <a href="/health">health</a>
+</footer>
+
+<script type="module">
+import { boot, baseOption, makeChart, renderTable, palette, esc } from "./common.js";
+
+boot(async ({ query }) => {
+  const rows = await query(
+    "SELECT vendor, product, cve_count, avg_base_score, max_base_score, ranged_cve_count " +
+    "FROM vendor_risk_mart ORDER BY cve_count DESC, vendor, product LIMIT 20");
+  const ranked = [...rows].reverse();
+  const p = palette();
+  makeChart(document.getElementById("vendor-chart"), {
+    ...baseOption(),
+    color: [p.series1],
+    legend: { show: false },
+    tooltip: {
+      ...baseOption().tooltip, trigger: "item",
+      formatter: (item) => {
+        const r = ranked[item.dataIndex];
+        return `<b>${esc(r.vendor)} / ${esc(r.product)}</b><br>` +
+          `${r.cve_count.toLocaleString()} CVEs · avg score ${r.avg_base_score ?? "—"} · ` +
+          `max ${r.max_base_score ?? "—"} · ${r.ranged_cve_count} with version windows`;
+      },
+    },
+    xAxis: { ...baseOption().xAxis, type: "value",
+             splitLine: { lineStyle: { color: p.ink.grid } } },
+    yAxis: { ...baseOption().yAxis, type: "category", splitLine: { show: false },
+             data: ranked.map((r) => `${r.vendor} / ${r.product}`),
+             axisLabel: { color: p.ink.secondary, width: 260, overflow: "truncate" } },
+    series: [{
+      type: "bar", data: ranked.map((r) => r.cve_count), barMaxWidth: 14,
+      itemStyle: { borderRadius: [0, 4, 4, 0] },
+      label: { show: true, position: "right", color: p.ink.muted, fontSize: 11.5,
+               formatter: (item) => item.value.toLocaleString() },
+    }],
+  });
+  renderTable(document.getElementById("vendor-table"),
+    ["vendor", "product", "cve_count", "avg_base_score", "max_base_score",
+     "ranged_cve_count"], rows);
+});
+</script>
+</body>
+</html>

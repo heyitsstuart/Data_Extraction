@@ -145,9 +145,17 @@ keyset-paginated list) and `/cves/{id}` off the catalog mart; `/search` (full-te
 descriptions, via the snapshot's FTS index); one endpoint per aggregate mart under
 `/aggregates/{severity-trends|weaknesses|remediation|vendors|methodology|exploitability}`
 plus `/aggregates/cwe-top-25` (a ranking over `weakness_mart` for a requested year — no
-extra table); and the signal endpoints `/kev/deadlines`, `/activity/recent`, and
-`/stats/headline` off their marts. Downloads land in a later ticket. TLS, supervision, and
-scaling are deployment concerns (out of scope).
+extra table); the signal endpoints `/kev/deadlines`, `/activity/recent`, and
+`/stats/headline` off their marts; `/products/lookup` (the "is my version affected?"
+check off `product_lookup_mart` — vendor/product names fold case and `_`↔space, so the
+CPE-token and display forms both match) and `/products/suggest` (ranked autocomplete off
+`product_index_mart`); `/downloads` (the per-mart file index) with the versioned,
+immutable `/bundle/<snapshot_id>/marts/<file>` URLs behind it (CORS + range reads +
+one-year `immutable` caching, for DuckDB-WASM and bulk retrieval); and the static
+**dashboard pages** under `/dashboards/` (issue 138) — plain HTML/JS that discovers
+datasets through `/downloads` and queries the bundle's Parquet in-browser, so public
+chart pages need no other backend. TLS, supervision, and scaling are deployment concerns
+(out of scope).
 
 ### CPE dictionary titles — bulk download + local resolve (preferred)
 

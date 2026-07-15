@@ -284,6 +284,26 @@ JOIN cve_fact f USING (cve_id)
 JOIN date_dim pub ON f.published_date_key = pub.date_key
 ORDER BY d.vendor, d.product, b.cve_id;
 
+-- product_index_mart (issue 138): the product-suggestions index. One row per distinct
+-- (vendor, product) appearing in product_lookup_mart, with cve_count / kev_cve_count for
+-- autocomplete ranking. Deliberately a mart (not request-time SQL): the suggest endpoint
+-- fires at keystroke cadence, and scanning + DISTINCT-ing the multi-million-row lookup
+-- mart per keystroke would queue behind every other endpoint on the shared read-only
+-- handle. Counts are of DISTINCT CVEs (a product affected at two pinned versions of the
+-- same CVE counts once); kev_cve_count is 0 for a product with no KEV CVEs — a real count
+-- of an empty cohort, not missing data.
+--
+-- This is a GOLD-tier mart: it projects product_lookup_mart, which is silver-star-only.
+CREATE OR REPLACE TABLE product_index_mart AS
+SELECT
+    vendor,
+    product,
+    count(DISTINCT cve_id)                              AS cve_count,
+    count(DISTINCT cve_id) FILTER (WHERE is_kev)        AS kev_cve_count
+FROM product_lookup_mart
+GROUP BY vendor, product
+ORDER BY vendor, product;
+
 -- kev_deadline_mart (issue 119): the vulnerability manager's daily remediation worklist.
 -- One row per KEV CVE (the cve_fact rows with is_kev), carrying the CISA dates plus
 -- days_until_due and is_overdue computed against CURRENT_DATE AT REBUILD TIME (consistent

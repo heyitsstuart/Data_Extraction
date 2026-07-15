@@ -45,6 +45,7 @@ MART_VIEWS = [
     "remediation_mart",
     "cve_catalog_mart",
     "product_lookup_mart",
+    "product_index_mart",
     "kev_deadline_mart",
     "recent_activity_mart",
     "headline_stats_mart",

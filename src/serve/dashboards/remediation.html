@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datasets" content="remediation_mart,kev_deadline_mart">
+<title>Remediation &amp; KEV — CVE warehouse</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+<header class="site">
+  <h1>CVE warehouse dashboards</h1>
+  <div class="freshness">Loading snapshot…</div>
+  <nav class="pages">
+    <a href="index.html">Overview</a>
+    <a href="severity-trends.html">Severity trends</a>
+    <a href="weaknesses.html">Weaknesses</a>
+    <a href="remediation.html" aria-current="page">Remediation &amp; KEV</a>
+    <a href="vendors.html">Vendors</a>
+    <a href="methodology.html">Methodology</a>
+  </nav>
+</header>
+<main>
+  <div class="banner"></div>
+
+  <section class="card">
+    <h2>Patch-reference availability by publication year</h2>
+    <p class="sub">CVEs whose references include a patch versus those without one.</p>
+    <div class="chart" id="patch-chart"></div>
+    <div id="patch-table"></div>
+  </section>
+
+  <section class="card">
+    <h2>KEV overdue without a patch reference</h2>
+    <p class="sub">Known-exploited CVEs past their CISA due date and still lacking a
+      patch reference (evaluated at snapshot build time), by publication year.</p>
+    <div class="chart" id="overdue-chart"></div>
+    <div id="overdue-table"></div>
+  </section>
+
+  <section class="card">
+    <h2>KEV deadline worklist</h2>
+    <p class="sub">The per-CVE detail behind the backlog: the 30 most urgent KEV entries
+      by CISA due date — overdue first — with drill-down into the read API.</p>
+    <div class="scroll" id="worklist"></div>
+  </section>
+</main>
+<footer class="site">
+  Static pages over the published snapshot bundle ·
+  <a href="/downloads">downloads index</a> · <a href="/health">health</a>
+</footer>
+
+<script type="module">
+import { boot, baseOption, makeChart, renderTable, palette, severityChip, cveLink, esc }
+  from "./common.js";
+
+boot(async ({ query }) => {
+  const p = palette();
+
+  const patch = await query(
+    "SELECT year, sum(cve_count) FILTER (WHERE has_patch_ref) AS with_patch_ref, " +
+    "sum(cve_count) FILTER (WHERE NOT has_patch_ref) AS without_patch_ref " +
+    "FROM remediation_mart GROUP BY year ORDER BY year");
+  makeChart(document.getElementById("patch-chart"), {
+    ...baseOption(),
+    color: [p.patched, p.unpatched],
+    xAxis: { ...baseOption().xAxis, type: "category", data: patch.map((r) => r.year) },
+    series: [
+      { name: "With patch reference", type: "bar", stack: "patch",
+        data: patch.map((r) => r.with_patch_ref ?? 0),
+        itemStyle: { borderColor: p.ink.surface, borderWidth: 1 } },
+      { name: "No patch reference", type: "bar", stack: "patch",
+        data: patch.map((r) => r.without_patch_ref ?? 0),
+        itemStyle: { borderRadius: [4, 4, 0, 0], borderColor: p.ink.surface, borderWidth: 1 } },
+    ],
+  });
+  renderTable(document.getElementById("patch-table"),
+    ["year", "with_patch_ref", "without_patch_ref"], patch);
+
+  const overdue = await query(
+    "SELECT year, sum(kev_overdue_no_patch) AS overdue_no_patch FROM remediation_mart " +
+    "GROUP BY year HAVING sum(kev_overdue_no_patch) > 0 ORDER BY year");
+  makeChart(document.getElementById("overdue-chart"), {
+    ...baseOption(),
+    color: [p.statusCritical],
+    legend: { show: false },
+    xAxis: { ...baseOption().xAxis, type: "category", data: overdue.map((r) => r.year) },
+    series: [{
+      name: "KEV overdue, no patch reference", type: "bar", barMaxWidth: 18,
+      data: overdue.map((r) => r.overdue_no_patch),
+      itemStyle: { borderRadius: [4, 4, 0, 0] },
+      label: { show: true, position: "top", color: p.ink.muted, fontSize: 11.5 },
+    }],
+  });
+  renderTable(document.getElementById("overdue-table"),
+    ["year", "overdue_no_patch"], overdue);
+
+  const worklist = await query(
+    "SELECT cve_id, vulnerability_name, kev_due_date, days_until_due, is_overdue, " +
+    "known_ransomware_use, base_severity, epss_score, has_patch_ref " +
+    "FROM kev_deadline_mart ORDER BY is_overdue DESC NULLS LAST, " +
+    "kev_due_date NULLS LAST, cve_id LIMIT 30");
+  document.getElementById("worklist").innerHTML =
+    `<table class="data"><thead><tr><th>CVE</th><th>Name</th><th>Due</th>` +
+    `<th>Days</th><th>Ransomware</th><th>Severity</th><th>EPSS</th><th>Patch ref</th>` +
+    `</tr></thead><tbody>` +
+    worklist.map((r) =>
+      `<tr><td>${cveLink(r.cve_id)}</td>` +
+      `<td>${r.vulnerability_name ? esc(r.vulnerability_name) : "—"}</td>` +
+      `<td>${r.kev_due_date ?? "—"}${r.is_overdue ? " (overdue)" : ""}</td>` +
+      `<td>${r.days_until_due ?? "—"}</td>` +
+      `<td>${r.known_ransomware_use ? "yes" : ""}</td>` +
+      `<td>${severityChip(r.base_severity)}</td>` +
+      `<td>${r.epss_score === null ? "—" : r.epss_score.toFixed(3)}</td>` +
+      `<td>${r.has_patch_ref ? "yes" : "no"}</td></tr>`).join("") +
+    `</tbody></table>`;
+});
+</script>
+</body>
+</html>
