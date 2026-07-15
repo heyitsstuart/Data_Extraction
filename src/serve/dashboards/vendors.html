@@ -38,7 +38,7 @@
 </footer>
 
 <script type="module">
-import { boot, baseOption, makeChart, renderTable, palette } from "./common.js";
+import { boot, baseOption, makeChart, renderTable, palette, esc } from "./common.js";
 
 boot(async ({ query }) => {
   const rows = await query(
@@ -54,7 +54,7 @@ boot(async ({ query }) => {
       ...baseOption().tooltip, trigger: "item",
       formatter: (item) => {
         const r = ranked[item.dataIndex];
-        return `<b>${r.vendor} / ${r.product}</b><br>` +
+        return `<b>${esc(r.vendor)} / ${esc(r.product)}</b><br>` +
           `${r.cve_count.toLocaleString()} CVEs · avg score ${r.avg_base_score ?? "—"} · ` +
           `max ${r.max_base_score ?? "—"} · ${r.ranged_cve_count} with version windows`;
       },

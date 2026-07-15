@@ -46,7 +46,7 @@
 </footer>
 
 <script type="module">
-import { boot, baseOption, makeChart, renderTable, palette } from "./common.js";
+import { boot, baseOption, makeChart, renderTable, palette, esc } from "./common.js";
 
 boot(async ({ query }) => {
   const p = palette();
@@ -63,7 +63,7 @@ boot(async ({ query }) => {
       ...baseOption().tooltip,
       formatter: (items) => items.map((item) => {
         const r = byKey.get(`${item.name}|${item.seriesName}`);
-        return r ? `<b>CVSS ${r.cvss_version} · ${r.source_type}</b>: avg ` +
+        return r ? `<b>CVSS ${esc(r.cvss_version)} · ${esc(r.source_type)}</b>: avg ` +
           `${r.avg_base_score} over ${r.score_count.toLocaleString()} scores` : "";
       }).join("<br>"),
     },
@@ -92,7 +92,7 @@ boot(async ({ query }) => {
       ...baseOption().tooltip, trigger: "item",
       formatter: (item) => {
         const r = ranked[item.dataIndex];
-        return `<b>${r.attack_vector}</b>: ${r.cve_count.toLocaleString()} CVEs · ` +
+        return `<b>${esc(r.attack_vector)}</b>: ${r.cve_count.toLocaleString()} CVEs · ` +
           `patch-reference share ${(r.patch_share * 100).toFixed(1)}%`;
       },
     },

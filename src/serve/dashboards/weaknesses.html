@@ -41,7 +41,7 @@
 </footer>
 
 <script type="module">
-import { boot, baseOption, makeChart, renderTable, palette } from "./common.js";
+import { boot, baseOption, makeChart, renderTable, palette, esc } from "./common.js";
 
 boot(async ({ query }) => {
   const years = (await query(
@@ -65,7 +65,7 @@ boot(async ({ query }) => {
         ...baseOption().tooltip, trigger: "item",
         formatter: (item) => {
           const r = ranked[item.dataIndex];
-          return `<b>${r.cwe_id}</b> ${r.cwe_name ?? ""}<br>` +
+          return `<b>${esc(r.cwe_id)}</b> ${r.cwe_name ? esc(r.cwe_name) : ""}<br>` +
             `${r.cve_count.toLocaleString()} CVEs · KEV share ` +
             `${r.kev_share === null ? "—" : (r.kev_share * 100).toFixed(2) + "%"} · ` +
             `avg EPSS ${r.avg_epss_score ?? "—"} · avg score ${r.avg_base_score ?? "—"}`;
@@ -75,7 +75,8 @@ boot(async ({ query }) => {
       xAxis: { ...baseOption().xAxis, type: "value",
                splitLine: { lineStyle: { color: p.ink.grid } } },
       yAxis: { ...baseOption().yAxis, type: "category", splitLine: { show: false },
-               data: ranked.map((r) => r.cwe_name ? `${r.cwe_id} · ${r.cwe_name}` : r.cwe_id),
+               data: ranked.map((r) =>
+                 r.cwe_name ? `${r.cwe_id} · ${r.cwe_name}` : r.cwe_id),  // text, not HTML
                axisLabel: { color: p.ink.secondary, width: 320, overflow: "truncate" } },
       series: [{
         type: "bar", data: ranked.map((r) => r.cve_count), barMaxWidth: 14,

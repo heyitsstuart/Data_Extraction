@@ -45,7 +45,8 @@
 </footer>
 
 <script type="module">
-import { boot, baseOption, makeChart, renderTable, palette, severityChip } from "./common.js";
+import { boot, baseOption, makeChart, renderTable, palette, severityChip, cveLink }
+  from "./common.js";
 
 const pct = (share) => share === null ? "—" : (share * 100).toFixed(1) + "%";
 
@@ -66,8 +67,11 @@ boot(async ({ query }) => {
     `<div class="value">${value}</div>` +
     (hint ? `<div class="hint">${hint}</div>` : "") + `</div>`).join("");
 
+  // A CVE's activity day is the date of the activity itself: publication for 'new',
+  // last modification for 'modified' — not the greater of the two.
   const daily = await query(
-    "SELECT greatest(published_date, COALESCE(last_modified_date, published_date)) AS day, " +
+    "SELECT CASE WHEN activity_kind = 'new' THEN published_date " +
+    "ELSE COALESCE(last_modified_date, published_date) END AS day, " +
     "count(*) FILTER (WHERE activity_kind = 'new') AS new_count, " +
     "count(*) FILTER (WHERE activity_kind = 'modified') AS modified_count " +
     "FROM recent_activity_mart GROUP BY day ORDER BY day");
@@ -97,7 +101,7 @@ boot(async ({ query }) => {
     `<table class="data"><thead><tr><th>CVE</th><th>Kind</th><th>Published</th>` +
     `<th>Modified</th><th>Severity</th><th>KEV</th><th>EPSS</th></tr></thead><tbody>` +
     latest.map((r) =>
-      `<tr><td>${r.cve_id}</td><td>${r.activity_kind}</td>` +
+      `<tr><td>${cveLink(r.cve_id)}</td><td>${r.activity_kind}</td>` +
       `<td>${r.published_date ?? "—"}</td><td>${r.last_modified_date ?? "—"}</td>` +
       `<td>${severityChip(r.base_severity)}</td>` +
       `<td>${r.is_kev ? "KEV" : ""}</td>` +

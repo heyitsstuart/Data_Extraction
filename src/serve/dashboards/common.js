@@ -12,6 +12,22 @@ const DUCKDB_CDN = "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm
 // Severity display order + palette roles (ordinal ramp; unscored = labeled neutral).
 export const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 
+/* Where the read API lives. Default: same origin (the API serves these pages). To drop
+ * this directory onto a separate static host, set <meta name="api-base"> to the API's
+ * origin — discovery and dataset URLs then resolve against it. */
+export function apiBase() {
+  return document.querySelector('meta[name="api-base"]')?.content || location.origin;
+}
+
+/* Escape data-derived text before it lands in HTML (tables, tooltips). Mart values
+ * originate in third-party feeds (NVD, MITRE, CISA), so they are untrusted in the
+ * browser even though the pipeline stores them verbatim. */
+export function esc(value) {
+  return String(value)
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
@@ -81,9 +97,10 @@ export function makeChart(el, option) {
 export function renderTable(container, columns, rows, { summary = "View data" } = {}) {
   const details = document.createElement("details");
   details.className = "data-table";
-  const head = columns.map((c) => `<th>${c}</th>`).join("");
+  const head = columns.map((c) => `<th>${esc(c)}</th>`).join("");
   const body = rows
-    .map((r) => `<tr>${columns.map((c) => `<td>${r[c] ?? "—"}</td>`).join("")}</tr>`)
+    .map((r) => `<tr>${columns.map((c) =>
+      `<td>${r[c] === null || r[c] === undefined ? "—" : esc(r[c])}</td>`).join("")}</tr>`)
     .join("");
   details.innerHTML = `<summary>${summary} (${rows.length} rows)</summary>` +
     `<div class="scroll"><table class="data"><thead><tr>${head}</tr></thead>` +
@@ -92,8 +109,15 @@ export function renderTable(container, columns, rows, { summary = "View data" } 
 }
 
 export function severityChip(severity) {
-  const cls = severity ? severity.toLowerCase() : "none";
-  return `<span class="chip ${cls}">${severity ?? "Unscored"}</span>`;
+  const known = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
+  const cls = known.includes(severity) ? severity.toLowerCase() : "none";
+  return `<span class="chip ${cls}">${severity ? esc(severity) : "Unscored"}</span>`;
+}
+
+/* A per-CVE drill-down link into the read API (detail endpoint). */
+export function cveLink(cveId) {
+  const href = `${apiBase()}/cves/${encodeURIComponent(cveId)}`;
+  return `<a href="${esc(href)}">${esc(cveId)}</a>`;
 }
 
 function toPlain(value) {
@@ -144,7 +168,7 @@ export async function boot(render) {
   matchMedia("(prefers-color-scheme: dark)")
     .addEventListener("change", () => location.reload());
 
-  const response = await fetch("/downloads");
+  const response = await fetch(new URL("/downloads", apiBase()));
   if (!response.ok) {
     showBanner("No data snapshot is published yet — charts will appear after the " +
       "first pipeline publish (python -m src.publish).");
@@ -157,7 +181,7 @@ export async function boot(render) {
     .split(",").map((s) => s.trim()).filter(Boolean);
   const urls = Object.fromEntries(index.datasets
     .filter((d) => d.format === "parquet")
-    .map((d) => [d.name, new URL(d.url, location.origin).href]));
+    .map((d) => [d.name, new URL(d.url, apiBase()).href]));
   const missing = declared.filter((name) => !urls[name]);
   if (missing.length) {
     showBanner(`This page's datasets are missing from the snapshot: ${missing.join(", ")}`);

@@ -98,12 +98,16 @@ def downloads_index(request: Request):
         }
         for d in _bundle_datasets(m)
     ]
-    return {
+    # CORS like the bundle files: the downloads index is the dashboards' discovery
+    # entrypoint, and a dashboard hosted on another origin (issue 138's host-agnostic
+    # static directory) must be able to fetch it before it can reach the CORS-enabled
+    # bundle URLs it lists. Same public-data rationale as _CORS_HEADERS.
+    return JSONResponse({
         "snapshot_id": sid,
         "build_timestamp": m["build_timestamp"],
         "freshness": m["high_water_marks"],
         "datasets": datasets,
-    }
+    }, headers={"Access-Control-Allow-Origin": "*"})
 
 
 def _served_file(serve_root, snapshot_id, filename):

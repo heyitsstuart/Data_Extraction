@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="datasets" content="remediation_mart">
+<meta name="datasets" content="remediation_mart,kev_deadline_mart">
 <title>Remediation &amp; KEV — CVE warehouse</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
@@ -38,6 +38,13 @@
     <div class="chart" id="overdue-chart"></div>
     <div id="overdue-table"></div>
   </section>
+
+  <section class="card">
+    <h2>KEV deadline worklist</h2>
+    <p class="sub">The per-CVE detail behind the backlog: the 30 most urgent KEV entries
+      by CISA due date — overdue first — with drill-down into the read API.</p>
+    <div class="scroll" id="worklist"></div>
+  </section>
 </main>
 <footer class="site">
   Static pages over the published snapshot bundle ·
@@ -45,7 +52,8 @@
 </footer>
 
 <script type="module">
-import { boot, baseOption, makeChart, renderTable, palette } from "./common.js";
+import { boot, baseOption, makeChart, renderTable, palette, severityChip, cveLink, esc }
+  from "./common.js";
 
 boot(async ({ query }) => {
   const p = palette();
@@ -87,6 +95,26 @@ boot(async ({ query }) => {
   });
   renderTable(document.getElementById("overdue-table"),
     ["year", "overdue_no_patch"], overdue);
+
+  const worklist = await query(
+    "SELECT cve_id, vulnerability_name, kev_due_date, days_until_due, is_overdue, " +
+    "known_ransomware_use, base_severity, epss_score, has_patch_ref " +
+    "FROM kev_deadline_mart ORDER BY is_overdue DESC NULLS LAST, " +
+    "kev_due_date NULLS LAST, cve_id LIMIT 30");
+  document.getElementById("worklist").innerHTML =
+    `<table class="data"><thead><tr><th>CVE</th><th>Name</th><th>Due</th>` +
+    `<th>Days</th><th>Ransomware</th><th>Severity</th><th>EPSS</th><th>Patch ref</th>` +
+    `</tr></thead><tbody>` +
+    worklist.map((r) =>
+      `<tr><td>${cveLink(r.cve_id)}</td>` +
+      `<td>${r.vulnerability_name ? esc(r.vulnerability_name) : "—"}</td>` +
+      `<td>${r.kev_due_date ?? "—"}${r.is_overdue ? " (overdue)" : ""}</td>` +
+      `<td>${r.days_until_due ?? "—"}</td>` +
+      `<td>${r.known_ransomware_use ? "yes" : ""}</td>` +
+      `<td>${severityChip(r.base_severity)}</td>` +
+      `<td>${r.epss_score === null ? "—" : r.epss_score.toFixed(3)}</td>` +
+      `<td>${r.has_patch_ref ? "yes" : "no"}</td></tr>`).join("") +
+    `</tbody></table>`;
 });
 </script>
 </body>

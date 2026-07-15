@@ -35,7 +35,7 @@ PAGES = {
     "index.html": {"headline_stats_mart", "recent_activity_mart"},
     "severity-trends.html": {"severity_trends_mart"},
     "weaknesses.html": {"weakness_mart"},
-    "remediation.html": {"remediation_mart"},
+    "remediation.html": {"remediation_mart", "kev_deadline_mart"},
     "vendors.html": {"vendor_risk_mart"},
     "methodology.html": {"cvss_methodology_mart", "exploitability_mart"},
 }
@@ -87,6 +87,29 @@ def test_pages_declare_their_datasets_and_the_downloads_index_serves_them(client
         assert declared <= published, (
             f"{name} depends on datasets missing from the downloads index: "
             f"{declared - published}")
+
+
+def test_declared_dataset_files_honor_the_bundle_contract(client):
+    # The pages' in-browser DuckDB-WASM reads depend on the bundle files behind the
+    # downloads index honoring CORS + range reads + immutable caching. Pin that contract
+    # for every dataset a page declares, not just an arbitrary sample.
+    downloads = client.get("/downloads").json()
+    by_name = {d["name"]: d["url"] for d in downloads["datasets"]
+               if d["format"] == "parquet"}
+    for name in sorted(set().union(*PAGES.values())):
+        r = client.get(by_name[name], headers={"Range": "bytes=0-63"})
+        assert r.status_code == 206, name
+        assert r.headers["Access-Control-Allow-Origin"] == "*", name
+        assert "immutable" in r.headers["Cache-Control"], name
+        assert r.headers["Accept-Ranges"] == "bytes", name
+
+
+def test_downloads_index_is_cors_readable(client):
+    # Discovery itself must be fetchable from a dashboard hosted on another origin —
+    # the bundle files were already CORS-open, but the index they're discovered through
+    # is the first request a cross-origin page makes.
+    r = client.get("/downloads")
+    assert r.headers["Access-Control-Allow-Origin"] == "*"
 
 
 def test_pages_never_hardcode_bundle_urls_or_snapshot_ids(client):

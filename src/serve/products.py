@@ -53,12 +53,15 @@ _ANY_VERSION = "ANY"
 # endpoints fold case and '_'<->' ' on BOTH sides of every comparison, so either form
 # matches; deliberately nothing more (no hyphen/punctuation folding, no fuzziness) — a
 # similarly-named but different product must still miss.
-_FOLDED = "replace(lower({}), '_', ' ')"
+# A SQL-fragment template applied to trusted column names only; user values are always
+# bound parameters, pre-folded by :func:`_fold` (the same rule, Python side).
+_FOLDED_SQL = "replace(lower({}), '_', ' ')"
 
 
 def _fold(name):
     """The Python side of the SQL fold above, applied to user-supplied name text."""
     return name.lower().replace("_", " ")
+
 
 # Split a version into maximal runs of digits / letters. "1.10a" -> ["1", "10", "a"].
 _SEGMENT = re.compile(r"\d+|[A-Za-z]+")
@@ -141,7 +144,7 @@ def product_lookup(
     rows = query(
         snapshot,
         f"SELECT * FROM product_lookup_mart "
-        f"WHERE {_FOLDED.format('vendor')} = ? AND {_FOLDED.format('product')} = ? "
+        f"WHERE {_FOLDED_SQL.format('vendor')} = ? AND {_FOLDED_SQL.format('product')} = ? "
         f"ORDER BY cve_id, version_start_including NULLS FIRST, "
         f"version_end_excluding NULLS FIRST, version",
         [_fold(vendor), _fold(product)],
@@ -189,8 +192,8 @@ def product_suggest(
     rows = query(
         snapshot,
         f"SELECT vendor, product, cve_count, kev_cve_count FROM product_index_mart "
-        f"WHERE {_FOLDED.format('vendor')} LIKE ? ESCAPE '\\' "
-        f"OR {_FOLDED.format('product')} LIKE ? ESCAPE '\\' "
+        f"WHERE {_FOLDED_SQL.format('vendor')} LIKE ? ESCAPE '\\' "
+        f"OR {_FOLDED_SQL.format('product')} LIKE ? ESCAPE '\\' "
         f"ORDER BY cve_count DESC, vendor, product LIMIT ?",
         [pattern, pattern, limit],
     )
