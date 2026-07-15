@@ -233,6 +233,18 @@ def test_retention_prunes_oldest_but_never_current(warehouse, serve_root):
     assert ids[-1] in kept
 
 
+def test_retention_never_removes_current_even_at_retain_one(warehouse, serve_root):
+    # The tightest window (N=1): after each publish only the just-flipped current snapshot
+    # survives — pruning can never leave `current` dangling, regardless of N.
+    from datetime import datetime, timezone, timedelta
+    base = datetime(2026, 7, 12, 12, 0, 0, tzinfo=timezone.utc)
+    for i in range(3):
+        s = publish_snapshot(warehouse_path=warehouse, serve_root=serve_root, retain=1,
+                             now=base + timedelta(minutes=i), run_id=f"one{i:04d}")
+        assert os.listdir(os.path.join(serve_root, "snapshots")) == [s["snapshot_id"]]
+        assert read_current(serve_root) == s["snapshot_id"]
+
+
 # --- CLI: ledger + stage lock ---------------------------------------------------------
 
 def test_cli_records_one_ledger_row(warehouse, serve_root, tmp_path):

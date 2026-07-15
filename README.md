@@ -28,7 +28,7 @@ Requires **Python 3.14+** and [**uv**](https://docs.astral.sh/uv/). Full instruc
 ```bash
 uv sync                                   # create venv + install locked deps
 echo "NVD_API_KEY=your-key-here" > .env   # get a free key at nvd.nist.gov/developers
-python -m src.pipeline                     # run one incremental medallion cycle (bronze→silver→gold)
+python -m src.pipeline                     # run one incremental medallion cycle (bronze→silver→gold→publish)
 ```
 
 Then query the warehouse:

@@ -364,7 +364,8 @@ failure**, instead of leaving operational state scattered across loose files.
 - **It is the source of truth for "what actually ran"** — more trustworthy than `last_run.txt`
   alone, which is only a coarse high-water mark.
 
-Stages recorded: `bronze_sweep` (per feed), `silver_from_bronze`, `gold_load`,
+Stages recorded: `bronze_sweep` (per feed), `silver_from_bronze`, `gold_load`, `publish`
+(the serving-snapshot export — one row per cycle-ending or standalone publish),
 `dictionary_bulk_download` / `dictionary_resolve` / `dictionary_refresh`,
 `dictionary_harvest` (legacy per-name), `kev_refresh` / `epss_refresh` / `cwe_refresh`
 (+ the retired legacy stages). The ledger database is opened briefly by each of these
