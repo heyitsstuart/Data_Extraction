@@ -16,10 +16,14 @@ http://127.0.0.1:8000/dashboards/_prototype-console.html?variant=A
 ```
 
 | Variant | Shell | Primary affordance | Detail opens as |
-|---|---|---|---|
+| --- | --- | --- | --- |
+| **D — Workbench + stream queue** ★ | C's shell, 470px list, B's queue rows | List selection | Right pane (overview when nothing selected) |
 | **A — Command deck** | Left rail nav, KPI strip, panel grid | Navigation | Right slide-over drawer |
 | **B — Triage stream** | No nav, full-width, ticker strip | Search (the hero) | Inline accordion in the row |
 | **C — Analyst workbench** | Top tabs, persistent split-pane | List selection | Right pane (overview when nothing selected) |
+
+**D is the accepted design** and the file's default variant; A/B/C remain only as the
+comparison record behind the switcher.
 
 All three read the **real** JSON API on this origin (`/health`, `/stats/headline`,
 `/aggregates/severity-trends`, `/kev/deadlines`, `/search`, `/cves/{id}`) over the published
@@ -61,16 +65,36 @@ snapshot. Read-only.
 6. **`/aggregates/vendors` returns all 120,763 rows** in one response. Fine for the
    prototype's charts; not fine for a hosted vendors page (feeds the heavy-mart fog).
 
-## Verdict
+## Verdict — decided 2026-07-16
 
-<!-- FILL IN: which variant won, and which pieces get stolen from the others.
-     The interesting answer is usually "the header from B with the split-pane from C". -->
+**Chosen: D — "Workbench + stream queue"** (the default variant), built as the merge the
+user asked for: *"I like C most. I think it should adapt how informative variant B is —
+B's known-exploit queue is displayed well with very good organisation and information. I
+also think the severity score of those critical vulnerabilities should be shown somehow."*
 
-- **Chosen:** _pending user review_
-- **Layout:**
-- **Palette:**
-- **Density:**
+- **Layout — C's shell.** Top tabs + persistent split-pane: filters/list left, detail right,
+  overview in the right pane when nothing is selected. Selecting a CVE never loses your place
+  in the list. A/B/C are kept in the file only as the comparison record.
+- **Queue — B's organisation.** B's row information set (rank · CVE id · description ·
+  signal chips · EPSS meter · severity) is adopted in two places: the overview's
+  known-exploited queue uses B's **full-width** row verbatim; the left navigator folds the
+  same information into **two lines** so nothing is truncated to uselessness. This forced the
+  left pane from C's 380px to **470px** — the one real tension in the merge, resolved in
+  favour of B's informativeness.
+- **Severity — colour + label + number.** Every place severity appears now carries the CVSS
+  base score beside the chip as a tabular number in text ink (`CRITICAL 9.8`), never a
+  coloured numeral. Scores are always one decimal — a column mixing `10` and `9.8` breaks
+  tabular alignment.
+- **Palette — accepted unchanged.** The repo's existing validated roles, re-validated against
+  the console surface `#141414`.
+- **Density — accepted.** D is the densest of the four; no pushback.
 
-Once decided: record on issue #143, fold the winner into the real pages, and **delete this
-file plus `_prototype-console.html`** — do not promote the prototype code as-is (written
-under prototype constraints: no tests, minimal error handling).
+### Carried into the redesign as requirements
+
+1. Deep-linkable detail (`?cve=…`) — a hosted console needs shareable links.
+2. Every failure mode shows a visible banner; no silent blank page, ever.
+3. Charts must not depend on a CDN at render time.
+
+Next: fold D into the real pages (rewrite properly — this was written under prototype
+constraints: no tests, minimal error handling), then **delete this file plus
+`_prototype-console.html`**.

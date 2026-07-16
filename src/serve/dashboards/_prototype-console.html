@@ -350,7 +350,102 @@ details.tableview .scroll { overflow-x: auto; max-height: 240px; }
 .C .cpanel .sub { margin: 0 0 10px; font-size: 11.5px; color: var(--text-muted); }
 .C .empty { color: var(--text-muted); padding: 40px 0; text-align: center; font-size: 13px; }
 
-/* ---------- detail body (shared by all three variants) ---------- */
+/* ---------- variant D: workbench + stream queue (the accepted merge) ----------
+   C's shell (top tabs, persistent split-pane) carrying B's queue organisation, plus the
+   CVSS base score everywhere severity is shown. The left pane is widened from C's 380px
+   to 470px to hold B's information set without truncating it to uselessness. */
+.D { display: flex; flex-direction: column; height: 100vh; }
+.D .chead {
+  display: flex; align-items: center; gap: 16px; padding: 0 14px;
+  border-bottom: 1px solid var(--border); background: var(--surface-1); flex: none;
+}
+.D .chead .brand {
+  font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-secondary); padding: 10px 4px;
+}
+.D .tabs { display: flex; gap: 2px; }
+.D .tabs button {
+  background: none; border: none; border-bottom: 2px solid transparent;
+  color: var(--text-muted); padding: 10px 12px; font-size: 13px;
+}
+.D .tabs button[aria-selected="true"] {
+  color: var(--text-primary); border-bottom-color: var(--series-1); font-weight: 600;
+}
+.D .chead .fresh { margin-left: auto; font-size: 11px; color: var(--text-muted); font-family: var(--mono); }
+.D .split { display: grid; grid-template-columns: 470px 1fr; flex: 1; min-height: 0; }
+.D .left {
+  border-right: 1px solid var(--border); display: flex; flex-direction: column;
+  min-height: 0; background: var(--surface-1);
+}
+.D .lsearch { padding: 8px; border-bottom: 1px solid var(--border); flex: none; }
+.D .lsearch input {
+  width: 100%; background: var(--page); border: 1px solid var(--border-strong);
+  border-radius: 5px; padding: 6px 10px; color: var(--text-primary); font: inherit; font-size: 13px;
+}
+.D .lsearch input:focus { outline: 2px solid var(--series-1); outline-offset: -1px; }
+.D .lfilters { display: flex; gap: 4px; margin-top: 6px; }
+.D .lfilters button {
+  flex: 1; background: var(--page); border: 1px solid var(--border); color: var(--text-muted);
+  border-radius: 4px; padding: 3px 0; font-size: 11.5px;
+}
+.D .lfilters button[aria-pressed="true"] {
+  border-color: var(--series-1); color: var(--text-primary); font-weight: 600;
+  background: color-mix(in srgb, var(--series-1) 16%, var(--page));
+}
+.D .lcount {
+  padding: 5px 9px; font-size: 11px; color: var(--text-muted); font-family: var(--mono);
+  border-bottom: 1px solid var(--border); flex: none;
+  display: flex; justify-content: space-between;
+}
+.D .list { overflow-y: auto; flex: 1; min-height: 0; }
+/* B's row organisation, folded to two lines to live in a side pane */
+.D .ditem {
+  display: grid; grid-template-columns: 22px auto 1fr auto; gap: 2px 7px;
+  align-items: center; padding: 7px 9px; border-bottom: 1px solid var(--grid); cursor: pointer;
+}
+.D .ditem:hover { background: var(--surface-2); }
+.D .ditem[aria-selected="true"] {
+  background: color-mix(in srgb, var(--series-1) 22%, var(--surface-1));
+  box-shadow: inset 2px 0 0 var(--series-1);
+}
+.D .ditem .rank { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
+.D .ditem .sigs { display: flex; gap: 4px; justify-self: end; }
+.D .ditem .sev { justify-self: end; display: flex; align-items: center; gap: 5px; }
+.D .ditem .l2 {
+  grid-column: 2 / -1; display: flex; align-items: center; gap: 7px;
+  font-size: 11.5px; color: var(--text-muted); min-width: 0;
+}
+.D .ditem .l2 .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.D .right { overflow-y: auto; min-width: 0; padding: 14px 18px 40px; }
+.D .ovgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+.D .ovkpi { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; background: var(--surface-1); }
+.D .ovkpi .label { font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.D .ovkpi .value { font-size: 19px; font-weight: 650; }
+.D .ovkpi.alert .value { color: var(--status-critical); }
+.D .cpanel {
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1);
+  padding: 12px 14px; margin-bottom: 12px;
+}
+.D .cpanel h2 { margin: 0 0 2px; font-size: 13px; font-weight: 650; }
+.D .cpanel .sub { margin: 0 0 10px; font-size: 11.5px; color: var(--text-muted); }
+/* B's full-width stream row, reused for the overview's KEV queue */
+.D .qrow {
+  display: grid; grid-template-columns: 150px 1fr auto; gap: 12px; align-items: center;
+  padding: 7px 2px; border-bottom: 1px solid var(--grid); cursor: pointer;
+}
+.D .qrow:hover { background: var(--surface-2); }
+.D .qrow .desc {
+  color: var(--text-secondary); font-size: 12.5px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.D .qrow .sigs { display: flex; gap: 7px; align-items: center; }
+.D .score { font-variant-numeric: tabular-nums; font-weight: 650; min-width: 30px;
+  text-align: right; font-size: 12.5px; }
+.D .empty { color: var(--text-muted); padding: 30px 0; text-align: center; font-size: 13px; }
+/* the detail prose gets a reading measure instead of spanning a wide pane */
+.D .detail .desc { max-width: 78ch; }
+
+/* ---------- detail body (shared by all variants) ---------- */
 .detail { padding: 14px 16px; }
 .detail .dtitle { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .detail .dtitle .cve-id { font-size: 17px; font-weight: 600; }
@@ -410,6 +505,7 @@ details.tableview .scroll { overflow-x: auto; max-height: 240px; }
 /* ============================ shared plumbing ============================ */
 const API = location.origin;
 const VARIANTS = [
+  ["D", "Workbench + stream queue ★ accepted"],
   ["A", "Command deck"],
   ["B", "Triage stream"],
   ["C", "Analyst workbench"],
@@ -430,6 +526,8 @@ const sevClass = (s) => ["CRITICAL", "HIGH", "MEDIUM", "LOW"].includes(s) ? s.to
 const sevChip = (s) => `<span class="chip ${sevClass(s)}">${s ? esc(s) : "Unscored"}</span>`;
 /* The API exposes published_date_key (YYYYMMDD int), not a date string. */
 const keyToDate = (k) => k ? `${String(k).slice(0,4)}-${String(k).slice(4,6)}-${String(k).slice(6,8)}` : "—";
+/* One decimal always: a column mixing "10" and "9.8" breaks the tabular alignment. */
+const scoreText = (v) => v === null || v === undefined ? "—" : Number(v).toFixed(1);
 const epssMeter = (v) => v === null || v === undefined ? '<span class="muted">—</span>' :
   `<span class="meter" title="EPSS ${v.toFixed(5)}"><span class="track">` +
   `<span class="fill" style="width:${Math.max(2, v * 100)}%"></span></span>` +
@@ -640,7 +738,7 @@ function detailHTML(c) {
       <span class="muted" style="font-size:12px;margin-left:auto">${esc(c.vuln_status ?? "")}</span>
     </div>
     <div class="scorebar">
-      <div class="scorecell"><div class="k">CVSS base</div><div class="v">${c.base_score ?? "—"}</div></div>
+      <div class="scorecell"><div class="k">CVSS base</div><div class="v">${scoreText(c.base_score)}</div></div>
       <div class="scorecell"><div class="k">EPSS</div><div class="v">${c.epss_score !== null && c.epss_score !== undefined ? c.epss_score.toFixed(3) : "—"}</div></div>
       <div class="scorecell"><div class="k">EPSS pctl</div><div class="v">${c.epss_percentile !== null && c.epss_percentile !== undefined ? (c.epss_percentile * 100).toFixed(1) + "%" : "—"}</div></div>
       <div class="scorecell"><div class="k">Products</div><div class="v">${n(c.product_count)}</div></div>
@@ -1002,10 +1100,139 @@ function renderC(app) {
     }));
 }
 
+/* ============================ variant D — workbench + stream queue ============================
+   The accepted merge (user verdict on #143): C's shell + B's queue organisation + the CVSS
+   base score shown wherever severity is. Severity keeps colour+label (status chip); the score
+   rides beside it as a tabular number in text ink — never a coloured numeral. */
+function renderD(app) {
+  const s = state.stats;
+  app.className = "D";
+  const rows = state.q ? state.results : defaultRows();
+  const filtered = rows.filter((r) => {
+    if (state.filter === "kev") return r.is_kev;
+    if (state.filter === "ransom") return r.known_ransomware_use;
+    if (state.filter === "nopatch") return !r.has_patch_ref;
+    if (state.filter === "critical") return r.base_severity === "CRITICAL";
+    return true;
+  });
+
+  app.innerHTML = `
+    <div class="chead">
+      <span class="brand">CVE Console</span>
+      <div class="tabs">
+        <button aria-selected="true">Overview</button>
+        <button aria-selected="false">KEV worklist</button>
+        <button aria-selected="false">Products</button>
+        <button aria-selected="false">Weaknesses</button>
+      </div>
+      <span class="fresh">${esc(freshText())}</span>
+    </div>
+    <div class="split">
+      <div class="left">
+        <div class="lsearch">
+          <input id="qD" value="${esc(state.q)}" placeholder="⌕ search 349,051 CVE descriptions…" autocomplete="off">
+          <div class="lfilters">
+            <button data-f="kev" aria-pressed="${state.filter === "kev"}">◆ KEV</button>
+            <button data-f="ransom" aria-pressed="${state.filter === "ransom"}">Ransomware</button>
+            <button data-f="nopatch" aria-pressed="${state.filter === "nopatch"}">No patch</button>
+            <button data-f="critical" aria-pressed="${state.filter === "critical"}">Critical</button>
+          </div>
+        </div>
+        <div class="lcount">
+          <span>${filtered.length} rows</span>
+          <span>${state.q ? "relevance" : "epss · ransomware · no-patch"}</span>
+        </div>
+        <div class="list" id="listD"></div>
+      </div>
+      <div class="right" id="rightD"></div>
+    </div>`;
+
+  app.querySelector("#listD").innerHTML = filtered.map((r, i) => `
+    <div class="ditem" data-id="${esc(r.cve_id)}" aria-selected="false">
+      <span class="rank">${String(i + 1).padStart(2, "0")}</span>
+      <span class="cve-id">${esc(r.cve_id)}</span>
+      <span class="sigs">
+        ${r.known_ransomware_use ? '<span class="chip ransom">RANSOM</span>' : ""}
+        ${r.is_kev ? '<span class="chip kev">KEV</span>' : ""}
+      </span>
+      <span class="sev">${sevChip(r.base_severity)}<b class="score">${scoreText(r.base_score)}</b></span>
+      <span class="l2">
+        ${epssMeter(r.epss_score)}
+        ${!r.has_patch_ref ? '<span class="chip none">no patch</span>' : ""}
+        <span class="txt">${esc(r.description || "")}</span>
+      </span>
+    </div>`).join("") || `<div class="empty">No rows match.</div>`;
+
+  const right = app.querySelector("#rightD");
+  const overview = () => {
+    right.innerHTML = `
+      <div class="ovgrid">
+        ${[["Total CVEs", n(s.total_cves)], ["Critical", n(s.critical_count)],
+           ["High", n(s.high_count)], ["Unscored", n(s.unscored_count)],
+           ["KEV", n(s.kev_count)], ["KEV overdue", n(s.kev_overdue_count), true],
+           ["Patch refs", pct(s.patch_reference_share)], ["Scored", pct(s.scored_coverage_share)]]
+          .map(([l, v, alert]) => `<div class="ovkpi ${alert ? "alert" : ""}"><div class="label">${l}</div><div class="value num">${v}</div></div>`).join("")}
+      </div>
+      <div class="cpanel">
+        <h2>Known-exploited queue</h2>
+        <p class="sub">CISA KEV, ranked by EPSS then ransomware use then missing patch. Click a row to inspect.</p>
+        <div id="queueD">${state.kev.slice(0, 12).map((k, i) => `
+          <div class="qrow" data-id="${esc(k.cve_id)}">
+            <span><span class="rank mono" style="color:var(--text-muted);font-size:10.5px">${String(i + 1).padStart(2, "0")}</span>
+              <span class="cve-id" style="margin-left:6px">${esc(k.cve_id)}</span></span>
+            <span class="desc">${esc(k.short_description || "")}</span>
+            <span class="sigs">
+              ${k.known_ransomware_use ? '<span class="chip ransom">RANSOM</span>' : ""}
+              ${!k.has_patch_ref ? '<span class="chip none">no patch</span>' : ""}
+              ${epssMeter(k.epss_score)}
+              ${sevChip(k.base_severity)}<b class="score">${scoreText(k.base_score)}</b>
+            </span>
+          </div>`).join("")}</div>
+      </div>
+      <div class="cpanel">
+        <h2>CVEs published per month, by headline severity</h2>
+        <p class="sub">Last ${state.months.length} months · unscored kept as its own band</p>
+        ${stackedBars(state.months, { height: 220 })}
+      </div>
+      <div class="empty" style="padding:8px 0">Select a CVE on the left to inspect it here.</div>`;
+    bindTips(right);
+    right.querySelectorAll(".qrow[data-id]").forEach((el) =>
+      el.addEventListener("click", () => state.openHook(el.dataset.id)));
+  };
+  overview();
+
+  state.openHook = async (id) => {
+    app.querySelectorAll(".ditem").forEach((x) =>
+      x.setAttribute("aria-selected", String(x.dataset.id === id)));
+    right.innerHTML = `<div class="spinner">Loading ${esc(id)}…</div>`;
+    try { await loadDetail(id); right.innerHTML = detailHTML(state.selected); }
+    catch (err) { right.innerHTML = ""; right.append(fail("Could not load detail", err.message)); }
+  };
+  app.querySelector("#listD").addEventListener("click", (e) => {
+    const item = e.target.closest(".ditem[data-id]");
+    if (item) state.openHook(item.dataset.id);
+  });
+
+  const input = app.querySelector("#qD");
+  let t;
+  input.addEventListener("input", () => {
+    clearTimeout(t);
+    t = setTimeout(async () => {
+      try { await runSearch(input.value); render(); app.querySelector("#qD").focus(); }
+      catch (err) { app.prepend(fail("Search failed", err.message)); }
+    }, 280);
+  });
+  app.querySelectorAll(".lfilters button").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.filter = state.filter === b.dataset.f ? null : b.dataset.f;
+      render();
+    }));
+}
+
 /* ============================ switcher + boot ============================ */
 const currentVariant = () => {
-  const v = (new URLSearchParams(location.search).get("variant") || "A").toUpperCase();
-  return VARIANTS.some(([k]) => k === v) ? v : "A";
+  const v = (new URLSearchParams(location.search).get("variant") || "D").toUpperCase();
+  return VARIANTS.some(([k]) => k === v) ? v : "D";
 };
 function setVariant(v) {
   const url = new URL(location.href);
@@ -1039,7 +1266,7 @@ function render() {
   app.innerHTML = "";
   app.className = "";
   try {
-    ({ A: renderA, B: renderB, C: renderC })[currentVariant()](app);
+    ({ A: renderA, B: renderB, C: renderC, D: renderD })[currentVariant()](app);
   } catch (e) {
     app.append(fail("Render failed", e.stack || e.message));
   }
