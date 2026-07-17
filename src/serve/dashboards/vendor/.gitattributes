@@ -1,0 +1,8 @@
+# Vendored third-party libraries: store byte-for-byte as downloaded upstream. Mark them
+# binary so git never normalizes line endings (which would change the served bytes and make
+# a Linux checkout differ from a Windows one) and never tries to diff the minified/bundled
+# source. README.md is intentionally left as normal text.
+echarts.min.js binary
+duckdb-browser.bundled.mjs binary
+duckdb-browser-eh.worker.js binary
+duckdb-eh.wasm binary

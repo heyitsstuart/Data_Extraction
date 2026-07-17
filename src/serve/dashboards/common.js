@@ -7,7 +7,15 @@
  * and theme-aware chart helpers reading the palette custom properties from style.css.
  */
 
-const DUCKDB_CDN = "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm";
+/* DuckDB-WASM and ECharts are vendored same-origin under ./vendor/ (see vendor/README.md),
+ * not pulled from a CDN. A missing CDN at load time was the whole blank-dashboards bug
+ * (#142): on a machine with DNS outages the import below threw before the page painted. All
+ * three vendored URLs resolve relative to this module so the pages work under any mount path
+ * and on a separate static host. */
+const VENDOR = new URL("./vendor/", import.meta.url);
+const DUCKDB_MODULE = new URL("duckdb-browser.bundled.mjs", VENDOR).href;
+const DUCKDB_WORKER = new URL("duckdb-browser-eh.worker.js", VENDOR).href;
+const DUCKDB_WASM = new URL("duckdb-eh.wasm", VENDOR).href;
 
 // Severity display order + palette roles (ordinal ramp; unscored = labeled neutral).
 export const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
@@ -128,11 +136,20 @@ function toPlain(value) {
 }
 
 async function initDuckDB() {
-  const duckdb = await import(DUCKDB_CDN);
-  const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
+  const duckdb = await import(DUCKDB_MODULE);
+  // A hand-built bundle descriptor pointing at the vendored worker+wasm, replacing
+  // selectBundle(getJsDelivrBundles()) whose URLs are hardcoded to the CDN. The `eh`
+  // (exception-handling) bundle is single-threaded, so pthreadWorker is null.
+  const bundle = { mainModule: DUCKDB_WASM, mainWorker: DUCKDB_WORKER, pthreadWorker: null };
   const workerUrl = URL.createObjectURL(new Blob(
     [`importScripts("${bundle.mainWorker}");`], { type: "text/javascript" }));
   const worker = new Worker(workerUrl);
+  // A DuckDB worker fault (a crash after instantiation, a failed importScripts) fires an
+  // `error` event on the Worker instance — it does NOT reliably reach window.onerror or
+  // reject an awaited conn.query(), the exact gap #145 called out. Catch it at the source
+  // so it too becomes a visible banner rather than a silently-dead page.
+  worker.addEventListener("error", (event) =>
+    showBanner(`Database engine error: ${event.message || "worker failed"}`));
   const db = new duckdb.AsyncDuckDB(
     new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), worker);
   await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
@@ -147,6 +164,16 @@ function showBanner(text) {
     banner.classList.add("visible");
   }
 }
+
+/* No failure may leave a silently-bare page (map requirement #2). Three nets cover it:
+ * boot()'s try/catch (the load/render path), the worker's own `error` listener in
+ * initDuckDB (DuckDB engine faults, which reach neither boot's await nor window.onerror),
+ * and these window-level handlers as the last-resort backstop for anything else — an
+ * uncaught error or stray rejection outside the structured path. Registered once at load. */
+window.addEventListener("error", (event) =>
+  showBanner(`Unexpected error: ${event.message || event.error?.message || event.error}`));
+window.addEventListener("unhandledrejection", (event) =>
+  showBanner(`Unexpected error: ${event.reason?.message || event.reason}`));
 
 function setFreshness(index) {
   const el = document.querySelector(".freshness");
@@ -164,49 +191,52 @@ function setFreshness(index) {
 /* Discover the current snapshot's datasets, register the page's declared marts as
  * DuckDB views over their versioned Parquet URLs, and hand the page a query(). */
 export async function boot(render) {
-  // Re-resolve palette-derived chart ink when the OS theme flips.
-  matchMedia("(prefers-color-scheme: dark)")
-    .addEventListener("change", () => location.reload());
-
-  const response = await fetch(new URL("/downloads", apiBase()));
-  if (!response.ok) {
-    showBanner("No data snapshot is published yet — charts will appear after the " +
-      "first pipeline publish (python -m src.publish).");
-    return;
-  }
-  const index = await response.json();
-  setFreshness(index);
-
-  const declared = (document.querySelector('meta[name="datasets"]')?.content || "")
-    .split(",").map((s) => s.trim()).filter(Boolean);
-  const urls = Object.fromEntries(index.datasets
-    .filter((d) => d.format === "parquet")
-    .map((d) => [d.name, new URL(d.url, apiBase()).href]));
-  const missing = declared.filter((name) => !urls[name]);
-  if (missing.length) {
-    showBanner(`This page's datasets are missing from the snapshot: ${missing.join(", ")}`);
-    return;
-  }
-
-  const conn = await initDuckDB();
-  for (const name of declared) {
-    await conn.query(
-      `CREATE VIEW ${name} AS SELECT * FROM read_parquet('${urls[name]}')`);
-  }
-
-  const query = async (sql) => {
-    const table = await conn.query(sql);
-    return table.toArray().map((row) => {
-      const obj = {};
-      for (const [key, value] of Object.entries(row.toJSON())) obj[key] = toPlain(value);
-      return obj;
-    });
-  };
-
+  // The WHOLE path is guarded, not just render(): #142 showed initDuckDB() throwing here —
+  // outside the old render-only try/catch — is what painted a bare page. Any failure from
+  // the /downloads fetch through the final render now becomes a visible banner.
   try {
+    // Re-resolve palette-derived chart ink when the OS theme flips.
+    matchMedia("(prefers-color-scheme: dark)")
+      .addEventListener("change", () => location.reload());
+
+    const response = await fetch(new URL("/downloads", apiBase()));
+    if (!response.ok) {
+      showBanner("No data snapshot is published yet — charts will appear after the " +
+        "first pipeline publish (python -m src.publish).");
+      return;
+    }
+    const index = await response.json();
+    setFreshness(index);
+
+    const declared = (document.querySelector('meta[name="datasets"]')?.content || "")
+      .split(",").map((s) => s.trim()).filter(Boolean);
+    const urls = Object.fromEntries(index.datasets
+      .filter((d) => d.format === "parquet")
+      .map((d) => [d.name, new URL(d.url, apiBase()).href]));
+    const missing = declared.filter((name) => !urls[name]);
+    if (missing.length) {
+      showBanner(`This page's datasets are missing from the snapshot: ${missing.join(", ")}`);
+      return;
+    }
+
+    const conn = await initDuckDB();
+    for (const name of declared) {
+      await conn.query(
+        `CREATE VIEW ${name} AS SELECT * FROM read_parquet('${urls[name]}')`);
+    }
+
+    const query = async (sql) => {
+      const table = await conn.query(sql);
+      return table.toArray().map((row) => {
+        const obj = {};
+        for (const [key, value] of Object.entries(row.toJSON())) obj[key] = toPlain(value);
+        return obj;
+      });
+    };
+
     await render({ query, index });
   } catch (err) {
-    showBanner(`Failed to render: ${err.message}`);
-    throw err;
+    showBanner(`Failed to load dashboard: ${err.message}`);
+    console.error(err);
   }
 }

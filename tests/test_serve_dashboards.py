@@ -11,7 +11,8 @@ contracts the pages depend on:
   name="datasets">`` tag, and every declared dataset is published in the downloads index
   (so renaming or dropping a mart fails CI instead of silently breaking a public page),
 * pages never hardcode snapshot ids or bundle URLs — discovery is downloads-index-only,
-* third-party JS comes only from the pinned CDN allowlist,
+* pages load NO third-party assets — ECharts and DuckDB-WASM are vendored same-origin
+  (issue #145), because a CDN unreachable at load time was the blank-dashboards bug (#142),
 * page responses ride the same snapshot-ETag / no-cache contract as the API.
 """
 
@@ -43,8 +44,19 @@ PAGES = {
 _META_DATASETS = re.compile(
     r'<meta\s+name="datasets"\s+content="([^"]*)"', re.IGNORECASE)
 
-# The only origin pages may load third-party assets from (pinned-version jsDelivr URLs).
-_CDN_PREFIX = "https://cdn.jsdelivr.net/npm/"
+# Any absolute http(s) URL — the pages must carry none (issue #145: no external origin at
+# load time). Compiled once, like _META_DATASETS, and reused across the tests below.
+_EXTERNAL_URL = re.compile(r'https?://[^\s"\'`)]+')
+
+# Third-party JS the pages depend on, vendored same-origin under /dashboards/vendor/
+# (issue #145), mapped to the content-type substring each must be served with. The pages
+# load these instead of any CDN.
+_VENDORED_ASSETS = {
+    "vendor/echarts.min.js": "javascript",
+    "vendor/duckdb-browser.bundled.mjs": "javascript",
+    "vendor/duckdb-browser-eh.worker.js": "javascript",
+    "vendor/duckdb-eh.wasm": "application/wasm",
+}
 
 
 @pytest.fixture
@@ -119,19 +131,34 @@ def test_pages_never_hardcode_bundle_urls_or_snapshot_ids(client):
         assert "/bundle/" not in _page(client, name), name
 
 
-def test_pages_load_third_party_assets_only_from_the_pinned_cdn(client):
+def test_pages_load_no_third_party_assets(client):
+    # #145: the pages must reach no external origin at load time — the CDN dependency was
+    # the whole blank-dashboards bug. Every asset is vendored same-origin, so no page may
+    # carry an absolute http(s):// URL at all.
     for name in PAGES:
         html = _page(client, name)
-        for url in re.findall(r'https://[^\s"\'`)]+', html):
-            assert url.startswith(_CDN_PREFIX), f"{name}: unexpected external URL {url}"
-            # Pinned: the package spec must carry an explicit @<version>.
-            assert re.match(rf"{re.escape(_CDN_PREFIX)}[^/]+@\d", url), (
-                f"{name}: unpinned CDN URL {url}")
+        external = _EXTERNAL_URL.findall(html)
+        assert external == [], f"{name}: external URLs present: {external}"
+        # ECharts specifically loads from the vendored path, not a CDN.
+        assert "vendor/echarts.min.js" in html, f"{name}: ECharts not loaded from vendor/"
+
+
+def test_vendored_libraries_are_served(client):
+    # The vendored libs are the fix for #142 — they must actually be served (same-origin,
+    # sensible content types) so no page silently falls back to a missing CDN.
+    for asset, content_type in _VENDORED_ASSETS.items():
+        r = client.get(f"/dashboards/{asset}")
+        assert r.status_code == 200, asset
+        assert r.content, asset
+        assert content_type in r.headers["content-type"], asset
 
 
 def test_shared_assets_are_served(client):
-    assert client.get("/dashboards/common.js").status_code == 200
+    common = client.get("/dashboards/common.js")
+    assert common.status_code == 200
     assert client.get("/dashboards/style.css").status_code == 200
+    # common.js owns the DuckDB-WASM load; it must not reach a CDN either (#145).
+    assert _EXTERNAL_URL.findall(common.text) == []
 
 
 def test_pages_carry_the_snapshot_etag_and_revalidate_to_304(client):
