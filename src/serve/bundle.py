@@ -141,7 +141,8 @@ def bundle_file_preflight(snapshot_id: str, filename: str):
     return Response(status_code=204, headers=_CORS_HEADERS)
 
 
-@router.get(BUNDLE_URL_PREFIX + "/{snapshot_id}/marts/{filename}")
+@router.api_route(BUNDLE_URL_PREFIX + "/{snapshot_id}/marts/{filename}",
+                  methods=["GET", "HEAD"])
 def bundle_file(request: Request, snapshot_id: str, filename: str):
     """Serve one snapshot's mart Parquet/CSV at its versioned, immutable URL.
 
@@ -150,6 +151,12 @@ def bundle_file(request: Request, snapshot_id: str, filename: str):
     via the API's hot-swapped handle), so any still-retained snapshot's files resolve — and
     :class:`~starlette.responses.FileResponse` answers ``Range`` requests with a ``206`` for
     DuckDB-WASM range reads. Unknown, unlisted, or catalog files are ``404``.
+
+    Registered for **HEAD** as well as GET: duckdb-wasm issues a HEAD length-probe before
+    every parquet read, and FastAPI's ``APIRoute`` (unlike Starlette's plain ``Route``) does
+    not auto-add HEAD, so a bare ``@router.get`` answered the probe with ``405`` and forced a
+    fallback. ``FileResponse`` sends headers only (Content-Length from ``stat``, no body) for
+    a HEAD request, which is exactly the length probe duckdb-wasm needs.
     """
     serve_root = request.app.state.serve_root
     path = _served_file(serve_root, snapshot_id, filename)

@@ -136,6 +136,21 @@ def test_bundle_file_served_with_cors_and_immutable_cache_headers(published):
     assert r.content  # non-empty Parquet bytes
 
 
+def test_bundle_file_answers_head_with_length_and_no_body(published):
+    """duckdb-wasm probes each parquet with a HEAD before reading it; the route must answer
+    200 with a Content-Length and empty body, not the 405 a bare @router.get returned."""
+    _, client = published
+    entry = _first(client.get("/downloads").json()["datasets"], "parquet")
+
+    head = client.head(entry["url"])
+    assert head.status_code == 200
+    assert head.content == b""  # HEAD carries headers only, no body
+    # The length probe is the whole point: it must equal the real file size.
+    assert int(head.headers["content-length"]) == int(
+        client.get(entry["url"]).headers["content-length"])
+    assert head.headers["access-control-allow-origin"] == "*"
+
+
 def test_versioned_url_etag_is_snapshot_id_not_the_stable_no_cache_header(published):
     summary, client = published
     entry = _first(client.get("/downloads").json()["datasets"], "csv")
