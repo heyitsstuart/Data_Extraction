@@ -8,6 +8,9 @@ per pipeline cycle. Three groups of endpoints, all serving mart rows near-verbat
   trends, weaknesses, remediation, vendors, methodology, exploitability), returning
   ``{"items": [...]}`` with the mart's columns untouched. The slug → (table, order)
   registry below is the whole surface: a future aggregate mart is one entry here.
+  ``vendors`` alone is bounded (issue 151): its mart is per (vendor, product) — 120k+
+  rows, not a small rollup — so a literal route serves a top-N (default 20, ``?limit=``)
+  instead of the whole mart.
 * ``GET /aggregates/cwe-top-25`` — the CWE-Top-25-style ranking: filter ``weakness_mart``
   to a requested year (default: the latest year present) and rank by observed volume.
   Explicitly an endpoint over the existing mart — no new table exists or is created.
@@ -50,6 +53,13 @@ _AGGREGATE_MARTS = {
 
 # Default size of the Top-25-style ranking (it is, after all, a top 25).
 _TOP25_LIMIT = 25
+
+# Default and maximum bound for the vendors top-N (issue 151). vendor_risk_mart is per
+# (vendor, product) — 120k+ rows in production — so unlike its sibling marts it is NOT
+# small by construction, and its endpoint is the one bounded aggregate: the Analytics
+# page draws 20 bars, so it fetches ~20 rows. The cap mirrors the catalog list's max.
+_VENDORS_LIMIT = 20
+_VENDORS_MAX_LIMIT = 200
 
 
 def _serve_mart(request, table, order_by):
@@ -101,6 +111,31 @@ def cwe_top_25(
     for rank, item in enumerate(items, start=1):
         item["rank"] = rank
     return {"year": year, "items": items}
+
+
+# Declared before the dynamic /aggregates/{name} route so the literal path wins — the
+# "vendors" registry entry below stays the single source for the table + contract order,
+# but requests never reach the unbounded dynamic handler for it.
+@router.get("/aggregates/vendors")
+def vendors_top_n(
+    request: Request,
+    limit: int = Query(_VENDORS_LIMIT, ge=1, le=_VENDORS_MAX_LIMIT),
+):
+    """The one bounded aggregate (issue 151): a server-side top-N over ``vendor_risk_mart``.
+
+    Its siblings serve their mart whole because those marts are small grouped rollups;
+    vendor_risk_mart is per (vendor, product) — 120k+ rows — so serving it whole shipped
+    the entire mart to draw 20 bars (prototype finding #6). Returns ``{"items": [...]}``
+    with at most ``limit`` rows (default 20), cut top-first in the mart's contract order
+    (cve_count, then max score); a mart shorter than the bound is served whole. Same
+    snapshot/ETag/cache contract as every other aggregate.
+    """
+    snapshot = request.state.snapshot
+    if snapshot is None:
+        return no_snapshot()
+    table, order_by = _AGGREGATE_MARTS["vendors"]
+    return {"items": query(
+        snapshot, f"SELECT * FROM {table} ORDER BY {order_by} LIMIT ?", [limit])}
 
 
 @router.get("/aggregates/{name}")

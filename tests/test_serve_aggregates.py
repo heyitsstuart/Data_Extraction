@@ -204,6 +204,39 @@ def test_unknown_aggregate_is_404(client):
     assert client.get("/aggregates/no-such-mart").status_code == 404
 
 
+# --- vendors: the one bounded aggregate (issue 151) ------------------------------------
+# vendor_risk_mart is per (vendor, product) — 120k+ rows in production, not a small
+# grouped rollup — so unlike its siblings this endpoint is a server-side top-N: the
+# Analytics page fetches ~20 rows to draw 20 bars, never the whole mart.
+
+def test_vendors_response_is_bounded_by_limit(client):
+    # The bounded-response assertion: ?limit=N returns AT MOST N rows even though the
+    # mart holds more, cut top-first in the mart's ranking order.
+    items = _items(client, "/aggregates/vendors?limit=1")
+    assert [(i["vendor"], i["product"], i["cve_count"]) for i in items] == [
+        ("apache", "syncope", 2)]
+
+
+def test_vendors_default_is_top_20(client):
+    # No query string → the default top-20 cut (the Analytics chart's page size). The
+    # fixture mart has 2 rows, so the default bound must serve both — a short mart is
+    # served whole, never padded or errored.
+    items = _items(client, "/aggregates/vendors")
+    assert [(i["vendor"], i["product"]) for i in items] == [
+        ("apache", "syncope"), ("linux", "ubuntu")]
+    # The 2-row fixture cannot distinguish a default of 20 from any larger default, so
+    # pin the declared contract where FastAPI states it: the OpenAPI schema.
+    params = {p["name"]: p for p in client.get("/openapi.json").json()
+              ["paths"]["/aggregates/vendors"]["get"]["parameters"]}
+    assert params["limit"]["schema"]["default"] == 20
+    assert params["limit"]["schema"]["maximum"] == 200
+
+
+def test_vendors_limit_is_validated(client):
+    assert client.get("/aggregates/vendors?limit=0").status_code == 422
+    assert client.get("/aggregates/vendors?limit=201").status_code == 422
+
+
 # --- CWE Top 25: an endpoint over weakness_mart, never a new table ---------------------
 
 def test_cwe_top25_ranks_the_requested_year(client):
@@ -299,7 +332,8 @@ def test_responses_carry_the_snapshot_etag_and_revalidate_to_304(client):
     assert r.headers["Cache-Control"] == "public, no-cache"
     # A conditional GET with the current ETag revalidates cheaply on every new endpoint.
     for path in ("/aggregates/weaknesses", "/aggregates/cwe-top-25",
-                 "/kev/deadlines", "/activity/recent", "/stats/headline"):
+                 "/aggregates/vendors", "/kev/deadlines", "/activity/recent",
+                 "/stats/headline"):
         assert client.get(path, headers={"If-None-Match": f'"{snapshot_id}"'}
                           ).status_code == 304
 
@@ -309,5 +343,6 @@ def test_responses_carry_the_snapshot_etag_and_revalidate_to_304(client):
 def test_endpoints_503_until_a_snapshot_is_published(tmp_path):
     with TestClient(create_app(str(tmp_path / "empty"))) as c:
         for path in ("/aggregates/severity-trends", "/aggregates/cwe-top-25",
-                     "/kev/deadlines", "/activity/recent", "/stats/headline"):
+                     "/aggregates/vendors", "/kev/deadlines", "/activity/recent",
+                     "/stats/headline"):
             assert c.get(path).status_code == 503, path

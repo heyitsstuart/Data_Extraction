@@ -66,6 +66,9 @@ snapshot. Read-only.
    date string; this prototype's `keyToDate()` helper is gone.
 6. **`/aggregates/vendors` returns all 120,763 rows** in one response. Fine for the
    prototype's charts; not fine for a hosted vendors page (feeds the heavy-mart fog).
+   *Resolved by #151:* the endpoint is now a bounded server-side top-N (default 20,
+   `?limit=`, capped at 200), and `vendors.html` consumes it via JSON — no DuckDB-WASM
+   boot, no whole-mart response.
 
 ## Verdict — decided 2026-07-16
 
