@@ -222,9 +222,14 @@ def test_vendors_default_is_top_20(client):
     # fixture mart has 2 rows, so the default bound must serve both — a short mart is
     # served whole, never padded or errored.
     items = _items(client, "/aggregates/vendors")
-    assert len(items) <= 20
     assert [(i["vendor"], i["product"]) for i in items] == [
         ("apache", "syncope"), ("linux", "ubuntu")]
+    # The 2-row fixture cannot distinguish a default of 20 from any larger default, so
+    # pin the declared contract where FastAPI states it: the OpenAPI schema.
+    params = {p["name"]: p for p in client.get("/openapi.json").json()
+              ["paths"]["/aggregates/vendors"]["get"]["parameters"]}
+    assert params["limit"]["schema"]["default"] == 20
+    assert params["limit"]["schema"]["maximum"] == 200
 
 
 def test_vendors_limit_is_validated(client):
@@ -327,7 +332,8 @@ def test_responses_carry_the_snapshot_etag_and_revalidate_to_304(client):
     assert r.headers["Cache-Control"] == "public, no-cache"
     # A conditional GET with the current ETag revalidates cheaply on every new endpoint.
     for path in ("/aggregates/weaknesses", "/aggregates/cwe-top-25",
-                 "/kev/deadlines", "/activity/recent", "/stats/headline"):
+                 "/aggregates/vendors", "/kev/deadlines", "/activity/recent",
+                 "/stats/headline"):
         assert client.get(path, headers={"If-None-Match": f'"{snapshot_id}"'}
                           ).status_code == 304
 
@@ -337,5 +343,6 @@ def test_responses_carry_the_snapshot_etag_and_revalidate_to_304(client):
 def test_endpoints_503_until_a_snapshot_is_published(tmp_path):
     with TestClient(create_app(str(tmp_path / "empty"))) as c:
         for path in ("/aggregates/severity-trends", "/aggregates/cwe-top-25",
-                     "/kev/deadlines", "/activity/recent", "/stats/headline"):
+                     "/aggregates/vendors", "/kev/deadlines", "/activity/recent",
+                     "/stats/headline"):
             assert c.get(path).status_code == 503, path
