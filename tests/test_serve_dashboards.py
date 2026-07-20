@@ -37,7 +37,11 @@ PAGES = {
     "severity-trends.html": {"severity_trends_mart"},
     "weaknesses.html": {"weakness_mart"},
     "remediation.html": {"remediation_mart", "kev_deadline_mart"},
-    "vendors.html": {"vendor_risk_mart"},
+    # vendors.html declares NO bundle datasets (issue 151): its top-20 comes from the
+    # bounded /aggregates/vendors JSON endpoint, not an in-browser scan of the 120k-row
+    # vendor_risk_mart Parquet. The empty declaration is the page's statement that it
+    # boots without DuckDB-WASM.
+    "vendors.html": set(),
     "methodology.html": {"cvss_methodology_mart", "exploitability_mart"},
 }
 
@@ -122,6 +126,15 @@ def test_downloads_index_is_cors_readable(client):
     # is the first request a cross-origin page makes.
     r = client.get("/downloads")
     assert r.headers["Access-Control-Allow-Origin"] == "*"
+
+
+def test_vendors_page_uses_the_bounded_aggregate_not_the_bundle(client):
+    # Issue 151: the vendors consumer is pointed at the bounded server-side top-N — the
+    # page fetches /aggregates/vendors (~20 rows) and never names the mart it used to
+    # range-read in-browser (prototype finding #6: 120,763 rows to draw 20 bars).
+    html = _page(client, "vendors.html")
+    assert "/aggregates/vendors" in html
+    assert "vendor_risk_mart" not in html
 
 
 def test_pages_never_hardcode_bundle_urls_or_snapshot_ids(client):

@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="datasets" content="vendor_risk_mart">
+<!-- No bundle datasets (issue 151): the top-20 comes from the bounded server-side
+     /aggregates/vendors endpoint (~20 rows), not an in-browser range-read of the
+     120k-row vendors Parquet — so this page boots without DuckDB-WASM. -->
+<meta name="datasets" content="">
 <title>Vendors — CVE warehouse</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
@@ -41,10 +44,10 @@
 <script type="module">
 import { boot, baseOption, makeChart, renderTable, palette, esc } from "./common.js";
 
-boot(async ({ query }) => {
-  const rows = await query(
-    "SELECT vendor, product, cve_count, avg_base_score, max_base_score, ranged_cve_count " +
-    "FROM vendor_risk_mart ORDER BY cve_count DESC, vendor, product LIMIT 20");
+boot(async ({ api }) => {
+  // Bounded server-side top-N (issue 151): the API cuts the top 20 — this page never
+  // sees, or pays for, the rest of the mart.
+  const { items: rows } = await api("/aggregates/vendors");
   const ranked = [...rows].reverse();
   const p = palette();
   makeChart(document.getElementById("vendor-chart"), {

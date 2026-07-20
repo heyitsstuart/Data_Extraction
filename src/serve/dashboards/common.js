@@ -3,8 +3,13 @@
  * The Layer-3 contract, exercised as designed: discover datasets through the downloads
  * index (never a hardcoded snapshot id), query the snapshot's Parquet in-browser with
  * DuckDB-WASM over HTTP range reads, render with ECharts. Pages import { boot } and
- * receive a ready context: a query() over registered mart views, the freshness marks,
- * and theme-aware chart helpers reading the palette custom properties from style.css.
+ * receive a ready context: a query() over registered mart views, an api() for the read
+ * API's JSON endpoints, the freshness marks, and theme-aware chart helpers reading the
+ * palette custom properties from style.css.
+ *
+ * DuckDB-WASM boots ONLY for pages that declare bundle datasets (issue 151): a page whose
+ * <meta name="datasets"> is empty answers everything from the JSON API, so it never pays
+ * the 35 MB wasm load — in-browser SQL is kept only where it genuinely earns it.
  */
 
 /* DuckDB-WASM and ECharts are vendored same-origin under ./vendor/ (see vendor/README.md),
@@ -219,13 +224,21 @@ export async function boot(render) {
       return;
     }
 
-    const conn = await initDuckDB();
-    for (const name of declared) {
-      await conn.query(
-        `CREATE VIEW ${name} AS SELECT * FROM read_parquet('${urls[name]}')`);
+    // The wasm engine boots only when the page actually declared bundle datasets
+    // (issue 151) — a JSON-API-only page skips the 35 MB load entirely.
+    let conn = null;
+    if (declared.length) {
+      conn = await initDuckDB();
+      for (const name of declared) {
+        await conn.query(
+          `CREATE VIEW ${name} AS SELECT * FROM read_parquet('${urls[name]}')`);
+      }
     }
 
     const query = async (sql) => {
+      if (!conn) {
+        throw new Error("query() needs bundle datasets declared in <meta name=\"datasets\">");
+      }
       const table = await conn.query(sql);
       return table.toArray().map((row) => {
         const obj = {};
@@ -234,7 +247,16 @@ export async function boot(render) {
       });
     };
 
-    await render({ query, index });
+    /* A read-API JSON fetch on the same failure contract as everything else in boot():
+     * a non-OK response throws, so it surfaces as the visible banner (map req #2),
+     * never a silently-empty chart. */
+    const api = async (path) => {
+      const r = await fetch(new URL(path, apiBase()));
+      if (!r.ok) throw new Error(`API request failed: ${path} (HTTP ${r.status})`);
+      return r.json();
+    };
+
+    await render({ query, api, index });
   } catch (err) {
     showBanner(`Failed to load dashboard: ${err.message}`);
     console.error(err);
