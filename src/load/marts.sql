@@ -175,6 +175,13 @@ ORDER BY d.year, d.month, f.base_severity NULLS FIRST, f.has_patch_ref, f.has_ve
 -- cve_fact's severity/vector/flags/counts and the folded-in KEV/EPSS signals verbatim,
 -- plus a primary CWE (id + readable name) and the KEV descriptive text for the detail page.
 --
+-- The publication date is carried BOTH ways (issue 147): published_date_key stays for
+-- range filtering (a year is a cheap integer BETWEEN), and published_date resolves it to a
+-- real DATE beside it so no consumer re-derives the string by slicing the YYYYMMDD integer.
+-- Producing it here rather than in the API serializer is what keeps the JSON API and the
+-- Parquet bundle consistent -- both read this one column -- and matches the DATE columns
+-- recent_activity_mart / kev_deadline_mart already expose.
+--
 -- Multi-valued fields render as chips without a join via two DuckDB LIST columns (reusing
 -- the tags-as-LIST idiom): cwe_ids (all of a CVE's CWE ids, sorted) and top_vendors (the
 -- distinct affected vendors via cve_cpe_bridge -> cpe_dim, ordered by affected-CPE count so
@@ -209,6 +216,7 @@ vendor_agg AS (
 SELECT
     f.cve_id,
     f.published_date_key,
+    pub.full_date AS published_date,
     f.vuln_status,
     f.is_rejected,
     f.description,
@@ -239,6 +247,10 @@ SELECT
     COALESCE(ca.cwe_ids, []::VARCHAR[])     AS cwe_ids,
     COALESCE(va.top_vendors, []::VARCHAR[]) AS top_vendors
 FROM cve_fact f
+-- LEFT JOIN (not inner) purely to resolve the published date: a row whose published_date_key
+-- has no date_dim match keeps a NULL published_date and stays in the mart, so the one-row-
+-- per-cve_fact-row grain is never narrowed by the date lookup.
+LEFT JOIN date_dim pub ON f.published_date_key = pub.date_key
 LEFT JOIN cwe_agg ca USING (cve_id)
 LEFT JOIN primary_cwe pc USING (cve_id)
 LEFT JOIN cwe_dim cw ON pc.primary_cwe_id = cw.cwe_id

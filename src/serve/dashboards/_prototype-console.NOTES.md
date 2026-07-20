@@ -61,7 +61,9 @@ snapshot. Read-only.
    distinguishing anything. Chips should probably be relative to the current filter.
 5. **`published_date` is not exposed by the API** — only `published_date_key` (YYYYMMDD int),
    so every consumer re-derives the date string. Worth fixing at the mart/API layer rather
-   than in each page.
+   than in each page. *Resolved by #147:* `cve_catalog_mart` now carries a real DATE
+   `published_date` beside the key, so `/cves`, `/cves/{id}` and `/search` all serve an ISO
+   date string; this prototype's `keyToDate()` helper is gone.
 6. **`/aggregates/vendors` returns all 120,763 rows** in one response. Fine for the
    prototype's charts; not fine for a hosted vendors page (feeds the heavy-mart fog).
 

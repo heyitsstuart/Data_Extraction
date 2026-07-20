@@ -524,8 +524,6 @@ const n = (v) => v === null || v === undefined ? "—" : Number(v).toLocaleStrin
 const pct = (v) => v === null || v === undefined ? "—" : (v * 100).toFixed(1) + "%";
 const sevClass = (s) => ["CRITICAL", "HIGH", "MEDIUM", "LOW"].includes(s) ? s.toLowerCase() : "none";
 const sevChip = (s) => `<span class="chip ${sevClass(s)}">${s ? esc(s) : "Unscored"}</span>`;
-/* The API exposes published_date_key (YYYYMMDD int), not a date string. */
-const keyToDate = (k) => k ? `${String(k).slice(0,4)}-${String(k).slice(4,6)}-${String(k).slice(6,8)}` : "—";
 /* One decimal always: a column mixing "10" and "9.8" breaks the tabular alignment. */
 const scoreText = (v) => v === null || v === undefined ? "—" : Number(v).toFixed(1);
 const epssMeter = (v) => v === null || v === undefined ? '<span class="muted">—</span>' :
@@ -704,7 +702,7 @@ function defaultRows() {
     cve_id: k.cve_id, base_severity: k.base_severity, base_score: k.base_score,
     epss_score: k.epss_score, is_kev: true, known_ransomware_use: k.known_ransomware_use,
     has_patch_ref: k.has_patch_ref, description: k.short_description,
-    published_date_key: null, kev_due_date: k.kev_due_date, is_overdue: k.is_overdue,
+    published_date: null, kev_due_date: k.kev_due_date, is_overdue: k.is_overdue,
   }));
 }
 
@@ -748,7 +746,7 @@ function detailHTML(c) {
     <div class="desc">${esc(c.description ?? "")}</div>
     <div class="chips" style="margin:10px 0">${flags}</div>
     <dl>
-      <dt>Published</dt><dd class="mono">${keyToDate(c.published_date_key)}</dd>
+      <dt>Published</dt><dd class="mono">${esc(c.published_date ?? "—")}</dd>
       <dt>Attack vector</dt><dd>${esc(c.attack_vector ?? "—")} <span class="muted">/ complexity</span> ${esc(c.attack_complexity ?? "—")}</dd>
       <dt>Privileges / UI</dt><dd>${esc(c.privileges_required ?? "—")} <span class="muted">/</span> ${esc(c.user_interaction ?? "—")}</dd>
       <dt>Weaknesses</dt><dd class="chips">${(c.cwe_ids || []).length ? (c.cwe_ids || []).map((w) => `<span class="chip">${esc(w)}</span>`).join("") : '<span class="muted">—</span>'}

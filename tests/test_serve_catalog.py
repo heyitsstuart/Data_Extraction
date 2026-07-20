@@ -208,6 +208,21 @@ def test_empty_list_columns_stay_empty_arrays_not_null(client):
     assert row["top_vendors"] == []
 
 
+def test_published_date_is_served_as_an_iso_string_beside_the_key(client):
+    # issue 147: consumers read a ready-made ISO date instead of slicing the YYYYMMDD key.
+    # The key stays too, so nothing that already reads it breaks.
+    row = client.get("/cves/CVE-2024-0001").json()
+    assert row["published_date"] == "2024-01-01"
+    assert row["published_date_key"] == 20240101
+
+
+def test_published_date_is_served_on_every_list_row(client):
+    # The list shares the mart's shape, so the date rides on every row, not just detail.
+    listed = {row["cve_id"]: row["published_date"] for row in client.get("/cves").json()["items"]}
+    assert listed == {"CVE-2024-0001": "2024-01-01", "CVE-2024-0002": "2024-01-05",
+                      "CVE-2024-0003": "2024-03-01"}
+
+
 def test_null_signals_serialize_as_json_null(client):
     row = client.get("/cves/CVE-2024-0003").json()
     for field in ("base_score", "base_severity", "epss_score", "kev_date_added",

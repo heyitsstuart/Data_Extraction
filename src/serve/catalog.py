@@ -17,7 +17,9 @@ per CVE. Three endpoints, all serving catalog rows:
 Every query is parameterized (the public surface never executes user SQL), and every
 response honours the warehouse serialization contracts: SQL NULL → JSON null
 (null-not-sentinel survives the wire), DuckDB LIST columns → JSON arrays, empty lists stay
-``[]``. FastAPI's encoder renders ``datetime.date`` values (KEV/EPSS dates) as ISO strings.
+``[]``. FastAPI's encoder renders ``datetime.date`` values (``published_date``, KEV/EPSS
+dates) as ISO strings — the mart resolves ``published_date_key`` to a real DATE at build
+time (issue 147), so no consumer re-derives the date string from the YYYYMMDD key.
 
 These endpoints read ``request.state.snapshot`` — the read-only snapshot handle the app
 skeleton (issue 123) resolves and hot-swaps per request — so they inherit its ETag, caching,
