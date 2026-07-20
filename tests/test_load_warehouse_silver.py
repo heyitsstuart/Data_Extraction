@@ -32,6 +32,7 @@ from src.load.run_load import (
     _SILVER_SCHEMA_PATH,
     _render_silver,
     _split_statements,
+    build_marts,
     load_warehouse,
     load_warehouse_from_silver,
     run_from_silver,
@@ -626,6 +627,38 @@ def test_cve_catalog_mart_kev_epss_and_descriptive_text(weakness_con):
         "FROM cve_catalog_mart WHERE cve_id = 'CVE-2024-0002'"
     ).fetchone()
     assert row2 == (False, None, None)
+
+
+def test_cve_catalog_mart_carries_published_date_as_a_real_date(weakness_con):
+    # issue 147: the mart resolves the YYYYMMDD key to a real DATE beside it, so no consumer
+    # re-derives the date string by slicing the integer. Same type as recent_activity_mart /
+    # kev_deadline_mart expose, so DATE handling is uniform across marts, the JSON API and
+    # the Parquet bundle.
+    types = {r[1]: r[2] for r in weakness_con.execute(
+        "PRAGMA table_info('cve_catalog_mart')").fetchall()}
+    assert types["published_date"] == "DATE"
+    rows = dict(weakness_con.execute(
+        "SELECT cve_id, published_date FROM cve_catalog_mart"
+    ).fetchall())
+    assert rows == {"CVE-2024-0001": date(2024, 1, 1),
+                    "CVE-2024-0002": date(2024, 1, 5),
+                    "CVE-2024-0003": date(2024, 3, 1)}
+    # The key stays alongside it — existing consumers (and the year filter) are unaffected.
+    assert _scalar(weakness_con, "SELECT published_date_key FROM cve_catalog_mart "
+                   "WHERE cve_id = 'CVE-2024-0001'") == 20240101
+
+
+def test_cve_catalog_mart_published_date_is_null_when_key_does_not_resolve(weakness_con):
+    # The date_dim join is a LEFT JOIN: a CVE whose published_date_key has no date_dim row
+    # keeps a NULL published_date and stays in the mart (null-not-sentinel; never dropped).
+    weakness_con.execute(
+        "INSERT INTO cve_fact (cve_id, published_date_key) VALUES ('CVE-2024-9999', 19000101)")
+    build_marts(weakness_con)
+    row = weakness_con.execute(
+        "SELECT published_date_key, published_date FROM cve_catalog_mart "
+        "WHERE cve_id = 'CVE-2024-9999'"
+    ).fetchone()
+    assert row == (19000101, None)
 
 
 # --- product_lookup_mart (issue 118) --------------------------------------------------

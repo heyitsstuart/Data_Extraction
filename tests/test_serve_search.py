@@ -108,6 +108,9 @@ def test_search_rows_match_list_serialization(client):
     assert row["base_severity"] == "CRITICAL"
     assert row["is_kev"] is True
     assert row["cwe_ids"] == ["CWE-79", "CWE-89"]
+    # issue 147: search rows carry the ready-made ISO date beside the key, like list rows.
+    assert row["published_date"] == "2024-01-01"
+    assert row["published_date_key"] == 20240101
     assert row["top_vendors"] == ["apache", "linux"]
 
 
