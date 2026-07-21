@@ -39,7 +39,7 @@
 
 <script type="module">
 import { boot, showBanner } from "../common.js";
-import { workbench } from "./shell.js";
+import { mountWorkbench } from "./shell.js";
 
 /* The right pane when nothing is selected. Issue 153 replaces this with the Console tab's
    real overview (KPIs incl. #146's unpatched-KEV count, the multi-line severity trend, and
@@ -52,14 +52,7 @@ const IDLE = `
   </div>`;
 
 boot(async ({ api }) => {
-  const view = workbench({
-    header: document.getElementById("list-header"),
-    list: document.getElementById("list"),
-    count: document.getElementById("list-count"),
-    detail: document.getElementById("detail"),
-    api,
-    idle: IDLE,
-  });
+  const view = mountWorkbench({ api, idle: IDLE });
   // An empty list before anything is typed is a prompt, not a "no matches" verdict.
   view.show([], { empty: "Type above to search the catalog." });
   await view.start();

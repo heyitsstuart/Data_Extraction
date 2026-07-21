@@ -36,7 +36,7 @@
 
 <script type="module">
 import { boot } from "../common.js";
-import { workbench } from "./shell.js";
+import { mountWorkbench } from "./shell.js";
 
 const IDLE = `
   <div class="cpanel">
@@ -47,14 +47,7 @@ const IDLE = `
   </div>`;
 
 boot(async ({ api }) => {
-  const view = workbench({
-    header: document.getElementById("list-header"),
-    list: document.getElementById("list"),
-    count: document.getElementById("list-count"),
-    detail: document.getElementById("detail"),
-    api,
-    idle: IDLE,
-  });
+  const view = mountWorkbench({ api, idle: IDLE });
   view.show([], { empty: "The ranked KEV worklist lands with issue #154." });
   await view.start();
 });

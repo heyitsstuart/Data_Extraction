@@ -1,10 +1,11 @@
 /* Unit tests for the console shell's pure primitives (issue 152).
  *
  * These are the pieces every console tab shares — the filter-relative chip helper, the
- * two-line CVE row, and the shared CVE detail — and they are all string-in / string-out,
- * so they are testable without a browser. The DOM-bound part of the shell (workbench
- * selection wiring) is pinned by the HTTP contract tests in tests/test_serve_console.py
- * instead; per issue 138's standing decision there is no browser automation here.
+ * two-line CVE row, the shared CVE detail, and the selection/URL mapping the deep links
+ * ride on — and they are all value-in / value-out, so they are testable without a browser.
+ * What is left over is the DOM plumbing that joins them (listeners and innerHTML writes),
+ * which has no automated cover: per issue 138's standing decision there is no browser
+ * automation in this repo, so that part is verified by driving a real browser by hand.
  *
  * Run: node --test tests/js
  */
@@ -14,7 +15,7 @@ import assert from "node:assert/strict";
 
 import {
   DIMENSIONS, relativeChips, chipHTML, scoreText, epssMeterHTML,
-  cveRowHTML, cveListHTML, cveDetailHTML,
+  cveRowHTML, cveListHTML, cveDetailHTML, selectionFromUrl, urlWithSelection,
 } from "../../src/serve/dashboards/console/shell.js";
 
 /* A KEV row with every signal on; spread-and-override to vary one dimension at a time. */
@@ -88,6 +89,20 @@ test("a one-row list demotes everything — every dimension is trivially constan
   assert.deepEqual(texts(header), ["RANSOM", "KEV", "no patch", "CRITICAL"]);
 });
 
+test("a flag the API did not send is unknown, and asserts no signal either way", () => {
+  // `!row.has_patch_ref` would accuse a row whose field is simply absent of having no
+  // patch. Missing stays missing (the pipeline's own rule), so it chips nothing — and it
+  // still counts as its own value, so a list of half-absent flags is not "constant".
+  const absent = { cve_id: "CVE-2024-0001", base_severity: "HIGH" };
+  const { rows, header } = relativeChips([absent, absent], DIMENSIONS);
+  assert.deepEqual(rows, [[], []]);
+  assert.deepEqual(texts(header), ["HIGH"], "only severity has anything to say");
+
+  const mixed = relativeChips([absent, { ...absent, has_patch_ref: false }], DIMENSIONS);
+  assert.deepEqual(texts(mixed.rows[0]), [], "unknown patch state chips nothing");
+  assert.deepEqual(texts(mixed.rows[1]), ["no patch"], "a known absence still chips");
+});
+
 test("chip text is escaped — mart values come from third-party feeds", () => {
   const html = chipHTML({ text: '<img src=x onerror="alert(1)">', cls: "none", slot: "signal" });
   assert.ok(!html.includes("<img"));
@@ -108,6 +123,8 @@ test("scores always carry one decimal so a column of them stays tabular", () => 
 test("the EPSS meter's fill is its probability, with a floor so it is never invisible", () => {
   assert.match(epssMeterHTML(0.97), /width:97%/);
   assert.match(epssMeterHTML(0.001), /width:2%/);
+  // The floor makes a small signal visible; it must not invent one where there is none.
+  assert.match(epssMeterHTML(0), /width:0%/);
   assert.doesNotMatch(epssMeterHTML(null), /width:/);
 });
 
@@ -150,6 +167,14 @@ test("the list computes its own filter-relative chips and states the constants o
   assert.ok(header.includes("KEV"), "the constant signal is stated in the header");
   assert.ok(!list.includes(">KEV<"), "and so is absent from every row");
   assert.ok(list.includes("CVE-2017-0144"));
+});
+
+test("the header is the strip's contents, not a second strip around them", () => {
+  // The split-pane skeleton already ships <div class="lhead">; returning another wrapper
+  // would nest one inside the other and double its border and padding.
+  const { header } = cveListHTML([ROW, { ...ROW, cve_id: "CVE-2017-0144" }]);
+  assert.ok(header.includes("lhead-label"));
+  assert.ok(!header.includes('class="lhead"'));
 });
 
 test("a list with nothing constant renders no header at all", () => {
@@ -199,4 +224,38 @@ test("the detail escapes every feed-sourced field it prints", () => {
 test("the detail links out with an encoded id, never a raw interpolation", () => {
   const html = cveDetailHTML({ cve_id: "CVE 2024 0001" });
   assert.ok(html.includes("CVE%202024%200001"));
+});
+
+test("the detail's raw-JSON link follows the api base, not the page's own origin", () => {
+  // The console can be dropped onto a static host separate from the API (common.js's
+  // <meta name="api-base">); the link has to point at the API either way.
+  const html = cveDetailHTML({ cve_id: "CVE-2024-0001" }, { apiBase: "https://api.example" });
+  assert.ok(html.includes("https://api.example/cves/CVE-2024-0001"));
+});
+
+// ------------------------------------------------------------------- the deep link
+
+test("a URL's selection is the CVE it names, and nothing when it names none", () => {
+  assert.equal(selectionFromUrl("?cve=CVE-2021-44228"), "CVE-2021-44228");
+  assert.equal(selectionFromUrl("?cve=CVE-2021-44228&q=log4j"), "CVE-2021-44228");
+  assert.equal(selectionFromUrl("?q=log4j"), null);
+  assert.equal(selectionFromUrl(""), null);
+  assert.equal(selectionFromUrl("?cve="), null, "an empty selection is no selection");
+});
+
+test("selecting writes the CVE to the URL and clearing removes it, keeping the rest", () => {
+  const base = "https://console.example/console/?q=log4j";
+  const selected = urlWithSelection(base, "CVE-2021-44228");
+  assert.ok(selected.includes("q=log4j"), "the tab's own state survives a selection");
+  assert.equal(selectionFromUrl(new URL(selected).search), "CVE-2021-44228");
+  assert.equal(selectionFromUrl(new URL(urlWithSelection(selected, null)).search), null);
+});
+
+test("a selection survives the round trip through a shared link", () => {
+  // Select, copy the address, paste it somewhere else: the same CVE must open. Ids with
+  // characters the query string would otherwise eat are what makes this non-trivial.
+  for (const cveId of ["CVE-2021-44228", "CVE-2024-0001", "CVE 2024 0001", "a&b=c"]) {
+    const href = urlWithSelection("https://console.example/console/", cveId);
+    assert.equal(selectionFromUrl(new URL(href).search), cveId, cveId);
+  }
 });

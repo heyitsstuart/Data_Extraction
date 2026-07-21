@@ -27,11 +27,6 @@
      with each row's version window. -->
 <main class="split">
   <section class="left" aria-label="Product lookup">
-    <div class="lsearch">
-      <input id="product" type="search" autocomplete="off" spellcheck="false" disabled
-             placeholder="Product lookup lands with issue #155"
-             aria-label="Search products">
-    </div>
     <div class="lcount"><span id="list-count">0 rows</span><span>affected CVEs</span></div>
     <div class="lhead" id="list-header"></div>
     <div class="list" id="list" role="listbox" aria-label="Affected CVEs"></div>
@@ -41,7 +36,7 @@
 
 <script type="module">
 import { boot } from "../common.js";
-import { workbench } from "./shell.js";
+import { mountWorkbench } from "./shell.js";
 
 const IDLE = `
   <div class="cpanel">
@@ -52,14 +47,7 @@ const IDLE = `
   </div>`;
 
 boot(async ({ api }) => {
-  const view = workbench({
-    header: document.getElementById("list-header"),
-    list: document.getElementById("list"),
-    count: document.getElementById("list-count"),
-    detail: document.getElementById("detail"),
-    api,
-    idle: IDLE,
-  });
+  const view = mountWorkbench({ api, idle: IDLE });
   view.show([], { empty: "Pick a product to see the CVEs affecting it." });
   await view.start();
 });

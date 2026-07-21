@@ -3,9 +3,14 @@
 The console is the redesigned frontend accepted in #143 (design D) and specified in #148:
 five deep-linkable tabs over two layout archetypes, sharing one CVE-detail component, one
 row component, one filter-relative chip helper and one error surface. Its *pure* primitives
+— the chips, the row, the detail, and the selection/URL mapping the deep links ride on —
 are unit-tested under ``node --test`` (tests/js/shell.test.mjs, driven from here so one
-``pytest`` run covers both); what this module pins are the contracts a static, hosted
-console depends on and that no JS unit test can see:
+``pytest`` run covers both). The DOM plumbing between them (click and popstate listeners,
+innerHTML writes) has no automated cover: per issue 138's standing decision there is no
+browser automation in this suite, so it is verified by driving a real browser by hand.
+
+What this module pins are the contracts a static, hosted console depends on and that no
+JS unit test can see:
 
 * every tab is a real, served URL — a tab bar whose links 404 is not deep-linkable,
 * every page carries the *same* tab bar, so the shell cannot drift page by page,
@@ -19,6 +24,7 @@ console depends on and that no JS unit test can see:
 * the throwaway prototype the console subsumes is gone.
 """
 
+import pathlib
 import re
 import shutil
 import subprocess
@@ -51,6 +57,8 @@ ARCHETYPE = {
     "analytics.html": "doc",
     "methodology.html": "doc",
 }
+
+_REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 _TAB_BAR = re.compile(r'<nav class="tabs">(.*?)</nav>', re.DOTALL)
 _CURRENT = re.compile(r'<a href="([^"]+)"\s+aria-current="page">')
@@ -203,11 +211,17 @@ def test_the_prototype_the_console_subsumes_is_retired(client):
 def test_shell_primitives_pass_their_unit_tests():
     """Run the shell's node unit tests as part of the Python suite.
 
-    The chip/row/detail primitives are JavaScript, so their real tests are JavaScript
-    (tests/js/shell.test.mjs). Driving them from here means ``pytest`` is still the one
+    The chip/row/detail/deep-link primitives are JavaScript, so their real tests are
+    JavaScript (tests/js/). Driving them from here means ``pytest`` is still the one
     command that says whether the repo is green.
+
+    The files are resolved here rather than handed to ``node --test`` as a glob: a glob
+    that matches nothing makes node exit 0 having run no tests, which would turn a
+    renamed or deleted test file into a silent pass.
     """
+    suite = sorted((_REPO_ROOT / "tests" / "js").glob("*.test.mjs"))
+    assert suite, "no JavaScript test files found under tests/js"
     result = subprocess.run(
-        ["node", "--test", "tests/js/**/*.test.mjs"],
-        capture_output=True, text=True)
+        ["node", "--test", *(str(p) for p in suite)],
+        cwd=_REPO_ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
