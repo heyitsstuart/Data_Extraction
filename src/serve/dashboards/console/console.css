@@ -1,0 +1,425 @@
+/* Security-ops console chrome (issue 152, design D accepted in #143).
+ *
+ * Self-contained: the console owns its own token layer rather than extending ../style.css,
+ * because it is dark-only where those pages are light-first-with-a-dark-mode, and because
+ * the six legacy pages it replaces are retired tab by tab (#153–#157) — one stylesheet per
+ * page family means neither has to be edited around the other, and this file is the whole
+ * console when they are gone.
+ *
+ * The colour roles are NOT new. They are the repo's already-validated palette (../style.css
+ * dark steps), re-validated against this console's surface (#141414) with the dataviz
+ * validator during #143 — all checks pass. Do not invent colours here.
+ *
+ * Layout archetypes (#148):
+ *   .split  workbench — filter/list left, detail right (Console, KEV, Products)
+ *   .doc    full-width document (Analytics, Methodology)
+ */
+
+:root {
+  /* Dark-only, deliberately: "dark-first" is the accepted direction and a light mode is a
+     later decision, so the console does not follow prefers-color-scheme yet. */
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface-1: #141414;
+  --surface-2: #1a1a19;
+  --text-primary: #ffffff;
+  --text-secondary: #c3c2b7;
+  --text-muted: #898781;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  /* The chart roles below are read by common.js's palette() rather than by any rule in
+     this file — that is the contract a charting tab (#157) boots against, so the whole
+     set has to be declared here even while no rule paints with it. */
+  /* categorical (validated dark pair) */
+  --series-1: #3987e5;
+  --series-2: #008300;
+  --patched: #3987e5;
+  --unpatched: #d95926;
+  /* ordinal severity ramp, dark: lighter = more severe */
+  --sev-critical: #b7d3f6;
+  --sev-high: #6da7ec;
+  --sev-medium: #2a78d6;
+  --sev-low: #184f95;
+  --sev-unscored: #898781; /* neutral "absence", always labelled — never a series hue */
+  /* status (reserved; chips only, always with a text label) */
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+  --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+
+body.console {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--page);
+  color: var(--text-primary);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+a { color: var(--series-1); }
+button { font: inherit; cursor: pointer; }
+
+/* ------------------------------------------------------------------------- atoms */
+
+.mono { font-family: var(--mono); }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--text-muted); }
+.sec { color: var(--text-secondary); }
+
+.cve-id {
+  font-family: var(--mono);
+  font-size: 13px;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+
+/* Status chips carry colour AND a text label, never colour alone. */
+.chip {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+
+.chip.critical { border-color: var(--status-critical); color: var(--status-critical); }
+.chip.high     { border-color: var(--status-serious);  color: var(--status-serious); }
+.chip.medium   { border-color: var(--status-warning);  color: var(--status-warning); }
+.chip.low      { border-color: var(--status-good);     color: var(--status-good); }
+.chip.none     { border-color: var(--border);          color: var(--text-muted); }
+.chip.kev      { border-color: var(--status-critical); color: var(--status-critical);
+                 font-weight: 700; }
+.chip.ransom   { border-color: var(--status-serious);  color: var(--status-serious); }
+
+/* EPSS meter: the bar is magnitude, the number beside it is the value. */
+.meter { display: inline-flex; align-items: center; gap: 6px; }
+.meter .track {
+  width: 44px; height: 4px; border-radius: 2px;
+  background: var(--grid); overflow: hidden;
+}
+/* display:block — a bare inline <span> ignores width, which silently empties the meter. */
+.meter .fill {
+  display: block; height: 100%;
+  background: var(--series-1); border-radius: 2px;
+}
+.meter .epss { font-size: 12px; }
+
+.empty {
+  color: var(--text-muted);
+  padding: 30px 12px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.spinner { color: var(--text-muted); padding: 24px 12px; }
+
+/* The one error surface: every failure mode paints here rather than leaving a bare page
+   (map requirement 2). Hidden until common.js's showBanner makes it visible. */
+.banner {
+  display: none;
+  flex: none;
+  margin: 0;
+  padding: 11px 16px;
+  background: color-mix(in srgb, var(--status-critical) 12%, var(--surface-1));
+  border-bottom: 1px solid var(--status-critical);
+  color: var(--text-primary);
+}
+.banner.visible { display: block; }
+
+/* --------------------------------------------------------------- the shell chrome */
+
+.chead {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: none;
+  padding: 0 14px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.chead .brand {
+  padding: 10px 4px;
+  white-space: nowrap;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+/* Tabs are links, not buttons: every tab is its own URL, so the browser's history and a
+   pasted address both land on the right tab (map requirement 1). */
+.chead .tabs { display: flex; gap: 2px; flex: none; }
+
+.chead .tabs a {
+  padding: 10px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--text-muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+
+.chead .tabs a:hover { color: var(--text-secondary); }
+
+.chead .tabs a[aria-current="page"] {
+  color: var(--text-primary);
+  font-weight: 600;
+  border-bottom-color: var(--series-1);
+}
+
+/* The freshness mark is the only elastic thing in the bar: it truncates rather than
+   wrapping, so the tabs and the brand keep one line at any window width. */
+.chead .freshness {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------- archetype A: split-pane workbench */
+
+.split {
+  display: grid;
+  /* 470px, not C's 380px: the two-line row carries B's whole information set and this is
+     the width at which none of it truncates to uselessness (#143's one real tension). */
+  grid-template-columns: 470px 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+.split .left {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-1);
+  border-right: 1px solid var(--border);
+}
+
+.split .right {
+  overflow-y: auto;
+  min-width: 0;
+  padding: 14px 18px 40px;
+}
+
+.lsearch { flex: none; padding: 8px; border-bottom: 1px solid var(--border); }
+
+.lsearch input {
+  width: 100%;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--page);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+}
+
+.lsearch input:focus { outline: 2px solid var(--series-1); outline-offset: -1px; }
+
+.lcount {
+  display: flex;
+  justify-content: space-between;
+  flex: none;
+  padding: 5px 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Where a dimension constant across the whole list is stated once, having been demoted
+   out of the rows (#148 finding 4). Sits above the scroll container so it stays put. */
+.lhead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: none;
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--border);
+}
+.lhead:empty { display: none; }
+
+.lhead .lhead-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.list { overflow-y: auto; flex: 1; min-height: 0; }
+
+/* Design D's row: identity + verdict on line one, evidence on line two. */
+.crow {
+  display: grid;
+  grid-template-columns: 22px auto 1fr auto;
+  gap: 2px 7px;
+  align-items: center;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--grid);
+  cursor: pointer;
+}
+
+.crow:hover { background: var(--surface-2); }
+.crow:focus-visible { outline: 2px solid var(--series-1); outline-offset: -2px; }
+
+.crow[aria-selected="true"] {
+  background: color-mix(in srgb, var(--series-1) 22%, var(--surface-1));
+  box-shadow: inset 2px 0 0 var(--series-1);
+}
+
+.crow .rank { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
+.crow .signals { display: flex; gap: 4px; justify-self: end; }
+.crow .sev { display: flex; align-items: center; gap: 5px; justify-self: end; }
+
+.crow .score {
+  min-width: 30px;
+  text-align: right;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.crow .evidence {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.crow .evidence .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------- archetype B: full-width document */
+
+.doc {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 16px 22px 48px;
+}
+
+/* Prose in a document reads at a measure; charts and tables still span the page. */
+.doc p, .doc li { max-width: 78ch; }
+
+/* ------------------------------------------------------- panels shared by both
+ *
+ * The panel is the only content furniture the shell owns, because it is the only one
+ * every tab already uses. KPI tiles, charts and data tables belong to the tabs that
+ * introduce them (#153–#157) and are added here by whichever lands first, rather than
+ * being guessed at now.
+ */
+
+.cpanel {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.cpanel h2 { margin: 0 0 2px; font-size: 13px; font-weight: 650; }
+.cpanel .sub { margin: 0 0 10px; font-size: 11.5px; color: var(--text-muted); }
+
+/* --------------------------------------------------------------- the shared detail */
+
+.detail { padding: 0 0 8px; }
+
+.detail .dtitle { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.detail .dtitle .cve-id { font-size: 17px; font-weight: 600; }
+.detail .dtitle .status { margin-left: auto; font-size: 12px; }
+
+.detail .scorebar { display: flex; gap: 10px; margin: 12px 0; flex-wrap: wrap; }
+
+.detail .scorecell {
+  min-width: 92px;
+  padding: 7px 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.detail .scorecell .k {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.detail .scorecell .v { font-size: 17px; font-weight: 650; }
+
+/* A reading measure, so the description does not span the whole of a wide right pane. */
+.detail .desc {
+  max-width: 78ch;
+  margin: 12px 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.detail .chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+
+.detail dl {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 5px 12px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.detail dt { font-size: 12px; color: var(--text-muted); }
+.detail dd { margin: 0; }
+
+.detail .kevbox {
+  margin: 12px 0;
+  padding: 9px 11px;
+  background: color-mix(in srgb, var(--status-critical) 10%, var(--surface-2));
+  border: 1px solid var(--status-critical);
+  border-radius: 6px;
+}
+
+.detail .kevbox h3 {
+  margin: 0 0 3px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--status-critical);
+}
+
+.detail .kevbox .kev-name { font-weight: 600; }
+.detail .kevbox .kev-desc { margin: 4px 0; font-size: 12.5px; color: var(--text-secondary); }
+.detail .kevbox .kev-action, .detail .kevbox .kev-dates { font-size: 12.5px; }
+.detail .kevbox .kev-dates { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+
+.detail .outlinks { margin-top: 12px; font-size: 12px; }
+
+/* ------------------------------------------------------------------------ narrow */
+
+/* Below the workbench's natural width the split stacks: the list keeps a usable height
+   and the detail follows it, rather than the right pane collapsing to nothing. */
+@media (max-width: 900px) {
+  .split { grid-template-columns: 1fr; }
+  .split .left { border-right: none; border-bottom: 1px solid var(--border); max-height: 45vh; }
+}

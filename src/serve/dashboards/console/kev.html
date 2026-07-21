@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datasets" content="">
+<title>KEV worklist — CVE security console</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="console.css">
+</head>
+<body class="console">
+<header class="chead">
+  <span class="brand">CVE Console</span>
+  <nav class="tabs">
+    <a href="index.html">Console</a>
+    <a href="kev.html" aria-current="page">KEV worklist</a>
+    <a href="products.html">Products</a>
+    <a href="analytics.html">Analytics</a>
+    <a href="methodology.html">Methodology</a>
+  </nav>
+  <span class="freshness">Loading snapshot…</span>
+</header>
+<div class="banner"></div>
+
+<!-- Archetype A (split-pane workbench). The skeleton and the shared row/detail/chip
+     primitives are the shell's (#152); issue #154 fills the list with /kev/deadlines under
+     #146's ransomware-first ranking and adds the filter row. -->
+<main class="split">
+  <section class="left" aria-label="KEV worklist">
+    <div class="lcount"><span id="list-count">0 rows</span><span>ransomware · epss · cvss</span></div>
+    <div class="lhead" id="list-header"></div>
+    <div class="list" id="list" role="listbox" aria-label="Known exploited CVEs"></div>
+  </section>
+  <section class="right" id="detail" aria-live="polite"></section>
+</main>
+
+<script type="module">
+import { boot } from "../common.js";
+import { mountWorkbench } from "./shell.js";
+
+const IDLE = `
+  <div class="cpanel">
+    <h2>KEV worklist</h2>
+    <p class="sub">CISA's known-exploited catalog, ranked ransomware-first (#146). The
+      ranked list and its filters land with issue #154; the workbench shell around them —
+      selection, the shared detail, deep links — is live.</p>
+  </div>`;
+
+boot(async ({ api }) => {
+  const view = mountWorkbench({ api, idle: IDLE });
+  view.show([], { empty: "The ranked KEV worklist lands with issue #154." });
+  await view.start();
+});
+</script>
+</body>
+</html>

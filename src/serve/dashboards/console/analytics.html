@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datasets" content="">
+<title>Analytics — CVE security console</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="console.css">
+</head>
+<body class="console">
+<header class="chead">
+  <span class="brand">CVE Console</span>
+  <nav class="tabs">
+    <a href="index.html">Console</a>
+    <a href="kev.html">KEV worklist</a>
+    <a href="products.html">Products</a>
+    <a href="analytics.html" aria-current="page">Analytics</a>
+    <a href="methodology.html">Methodology</a>
+  </nav>
+  <span class="freshness">Loading snapshot…</span>
+</header>
+<div class="banner"></div>
+
+<!-- Archetype B (full-width document). Issue #157 folds severity-trends + weaknesses +
+     vendors in here: the multi-line trend (unscored as its own labelled line, #148
+     finding 3), the Top-25 CWE, and the Top-20 products off the bounded /aggregates/vendors
+     endpoint (#151). Its charts must use the vendored ECharts under ../vendor/, never a
+     CDN (map requirement 3). -->
+<main class="doc">
+  <div class="cpanel">
+    <h2>Analytics</h2>
+    <p class="sub">The severity trend, the Top-25 weaknesses and the Top-20 affected
+      products, as one document. Lands with issue #157.</p>
+  </div>
+</main>
+
+<script type="module">
+import { boot } from "../common.js";
+
+// Nothing to render yet; boot() still runs so the freshness mark in the tab bar is live
+// and any failure reaching this page paints the shared banner rather than nothing.
+boot(async () => {});
+</script>
+</body>
+</html>

@@ -1,0 +1,378 @@
+/* The security-ops console's shared shell (issue 152, design D accepted in #143).
+ *
+ * Five tabs, two layout archetypes, one set of primitives. The tab bar and the archetype
+ * skeleton are static HTML in each page — so the chrome paints even if this module never
+ * loads — and everything below the chrome is built here, once, for every tab to reuse:
+ *
+ *   relativeChips()   the filter-relative signal chips (#148 finding 4)
+ *   cveListHTML()     design D's two-line row, folded so nothing is truncated to uselessness
+ *   cveDetailHTML()   the shared /cves/{id} detail, rendered in the workbench's right pane
+ *   urlWithSelection()/selectionFromUrl()  selection <-> ?cve= (map requirement 1)
+ *   workbench()       the split pane's list -> detail wiring over those two
+ *
+ * Everything except workbench() is value-in / value-out with no DOM access, which is what
+ * makes it unit-testable under `node --test` (tests/js/shell.test.mjs).
+ *
+ * Failures report through common.js's showBanner — one error surface, never a second
+ * differently-behaved one (map requirement 2). Charts, when the charting tabs add them,
+ * use the vendored ECharts under ../vendor/ and never a CDN (map requirement 3).
+ */
+
+import { esc, showBanner, apiBase, SEVERITIES } from "../common.js";
+
+/* Severity keeps colour + label together (the status-chip rule); anything NVD has not
+ * scored is the labelled neutral, never a series hue. */
+const sevClass = (severity) =>
+  SEVERITIES.includes(severity) ? severity.toLowerCase() : "none";
+
+/* Missing is missing: every formatter prints the em dash rather than coercing an absent
+ * measure into a number, so "not scored" never reads as "scored zero". */
+const dash = (value, format) =>
+  value === null || value === undefined ? "—" : format(value);
+
+/* Always one decimal: a column mixing "10" and "9.8" breaks the tabular alignment design
+ * D leans on, and the score is the reason the chip alone was not enough (#143). */
+export const scoreText = (value) => dash(value, (v) => Number(v).toFixed(1));
+
+export const num = (value) => dash(value, (v) => Number(v).toLocaleString());
+
+export const pct = (value) => dash(value, (v) => (v * 100).toFixed(1) + "%");
+
+/** A probability at full precision — EPSS's own scale, where 0.001 and 0.01 differ. */
+export const probability = (value) => dash(value, (v) => Number(v).toFixed(3));
+
+export function chipHTML({ text, cls }) {
+  return `<span class="chip ${cls}">${esc(text)}</span>`;
+}
+
+/* EPSS as a meter + number. The fill is rounded to whole percent (0.97 * 100 is
+ * 97.00000000000001 in binary floating point, which would land in the style attribute).
+ * A non-zero probability is floored at 2% so a real-but-tiny one still reads as present
+ * rather than absent — but a true zero draws no bar at all, because the floor is there to
+ * make a small signal visible, not to invent one. */
+export function epssMeterHTML(score) {
+  if (score === null || score === undefined) return '<span class="muted">—</span>';
+  const width = score > 0 ? Math.max(2, Math.round(score * 100)) : 0;
+  return `<span class="meter" title="EPSS ${score.toFixed(5)}">` +
+    `<span class="track"><span class="fill" style="width:${width}%"></span></span>` +
+    `<span class="num epss">${score.toFixed(2)}</span></span>`;
+}
+
+/* ------------------------------------------------------------------ signal dimensions
+ *
+ * A dimension is a signal an operator triages on: how to read it off a row, how to chip
+ * the value, and which cell of the row the chip belongs in. `chip` returning null means
+ * "this value has nothing worth saying" — the absence of a KEV chip already says not-KEV,
+ * so a list where nothing is KEV states it neither per row nor in the header.
+ */
+
+/* A flag the API did not send is unknown, not false: a row missing `has_patch_ref` must
+ * not be accused of having no patch. Reading it as null keeps missing data missing (the
+ * pipeline's own rule) and chips nothing, where `!row.field` would have asserted a signal
+ * the snapshot never claimed. */
+const flag = (value) => (value === null || value === undefined ? null : !!value);
+
+export const DIMENSIONS = [
+  { key: "ransomware", slot: "signal", read: (r) => flag(r.known_ransomware_use),
+    chip: (on) => (on === true ? { text: "RANSOM", cls: "ransom" } : null) },
+  { key: "kev", slot: "signal", read: (r) => flag(r.is_kev),
+    chip: (on) => (on === true ? { text: "KEV", cls: "kev" } : null) },
+  { key: "patch", slot: "signal", read: (r) => flag(r.has_patch_ref),
+    chip: (has) => (has === false ? { text: "no patch", cls: "none" } : null) },
+  { key: "severity", slot: "severity", read: (r) => r.base_severity ?? null,
+    chip: (severity) => ({ text: severity ?? "Unscored", cls: sevClass(severity) }) },
+];
+
+/**
+ * Chip a list *relative to itself* (#148 finding 4).
+ *
+ * The prototype showed signal chips losing all discriminating power under a filter: in a
+ * KEV-only queue every row wears KEV + RANSOM + no-patch + CRITICAL, and a column where
+ * every cell is identical distinguishes nothing while costing the most visual weight on
+ * the page. So a dimension that varies across the shown list is chipped per row, and a
+ * dimension constant across it is demoted to a single statement in the list header.
+ *
+ * Note that this makes the chips a property of the *list*, not of the CVE: the same row
+ * chips differently in an all-KEV queue than in a mixed search result. That is the point.
+ *
+ * @param {object[]} rows the currently shown rows, already filtered
+ * @param {object[]} dimensions signal dimensions, in render order
+ * @returns {{rows: object[][], header: object[]}} per-row chips, and the demoted constants
+ */
+export function relativeChips(rows, dimensions = DIMENSIONS) {
+  const perRow = rows.map(() => []);
+  const header = [];
+  if (!rows.length) return { rows: perRow, header };
+
+  for (const dimension of dimensions) {
+    const values = rows.map(dimension.read);
+    const constant = values.every((value) => Object.is(value, values[0]));
+    if (constant) {
+      const chip = dimension.chip(values[0]);
+      if (chip) header.push({ ...chip, slot: dimension.slot, key: dimension.key });
+      continue;
+    }
+    values.forEach((value, i) => {
+      const chip = dimension.chip(value);
+      if (chip) perRow[i].push({ ...chip, slot: dimension.slot, key: dimension.key });
+    });
+  }
+  return { rows: perRow, header };
+}
+
+/* ------------------------------------------------------------------------- the row
+ *
+ * Design D's two-line row: B's full-width queue information set folded onto two lines so
+ * it fits the 470px navigator without truncating anything to uselessness. Line one is the
+ * identity and the verdict (rank, id, varying signals, severity + CVSS score); line two is
+ * the evidence (EPSS meter, description).
+ */
+export function cveRowHTML(row, { rank, chips = [], selected = false } = {}) {
+  const signals = chips.filter((c) => c.slot === "signal").map(chipHTML).join("");
+  const severity = chips.filter((c) => c.slot === "severity").map(chipHTML).join("");
+  return `<div class="crow" role="option" data-cve-id="${esc(row.cve_id ?? "")}" ` +
+    `aria-selected="${selected ? "true" : "false"}" tabindex="0">` +
+    `<span class="rank num">${String(rank).padStart(2, "0")}</span>` +
+    `<span class="cve-id">${esc(row.cve_id ?? "")}</span>` +
+    `<span class="signals">${signals}</span>` +
+    `<span class="sev">${severity}<b class="score num">${scoreText(row.base_score)}</b></span>` +
+    `<span class="evidence">${epssMeterHTML(row.epss_score)}` +
+    `<span class="txt">${esc(row.description ?? row.short_description ?? "")}</span>` +
+    `</span></div>`;
+}
+
+/**
+ * Render a list of CVE rows with its filter-relative chips.
+ *
+ * Returns the header and the list separately because they live in different parts of the
+ * split-pane skeleton — the header sits with the row count above the scroll container, so
+ * the demoted constants stay visible while the list scrolls. `header` is the *contents* of
+ * the skeleton's own `.lhead` strip, not a second wrapper around it, so that an empty
+ * header leaves the strip empty and CSS's `:empty` collapses it.
+ *
+ * @returns {{header: string, list: string}} both empty-safe; header is "" when nothing
+ *   is constant across the list, so no strip is drawn
+ */
+export function cveListHTML(rows, {
+  dimensions = DIMENSIONS, selected = null, empty = "No CVEs match this filter.",
+} = {}) {
+  if (!rows.length) return { header: "", list: `<div class="empty">${esc(empty)}</div>` };
+  const chips = relativeChips(rows, dimensions);
+  const header = chips.header.length
+    ? `<span class="lhead-label">Every row</span>` + chips.header.map(chipHTML).join("")
+    : "";
+  const list = rows.map((row, i) => cveRowHTML(row, {
+    rank: i + 1, chips: chips.rows[i], selected: row.cve_id === selected,
+  })).join("");
+  return { header, list };
+}
+
+/* ---------------------------------------------------------------------- the detail
+ *
+ * The shared /cves/{id} view rendered in the right pane of Console, KEV and Products (and
+ * reachable on its own through ?cve=). One component, so the three tabs cannot drift into
+ * three subtly different readings of the same CVE.
+ */
+export function cveDetailHTML(cve, { apiBase = "" } = {}) {
+  if (!cve) return "";
+  const raw = `${apiBase}/cves/${encodeURIComponent(cve.cve_id ?? "")}`;
+  const flags = [
+    cve.has_patch_ref
+      ? { text: "Patch ref", cls: "low" } : { text: "No patch ref", cls: "none" },
+    cve.has_exploit_ref ? { text: "Exploit ref", cls: "high" } : null,
+    cve.has_vendor_advisory ? { text: "Vendor advisory", cls: "" } : null,
+    cve.is_rejected ? { text: "Rejected", cls: "critical" } : null,
+  ].filter(Boolean).map(chipHTML).join("");
+
+  // The KEV box is CISA's own text — the required action and the deadline an operator is
+  // actually held to — so it is raised out of the field list, not folded into it.
+  const kev = cve.is_kev ? `
+    <div class="kevbox">
+      <h3>CISA KEV — known exploited</h3>
+      <div class="kev-name">${esc(cve.kev_vulnerability_name ?? "")}</div>
+      <div class="kev-desc">${esc(cve.kev_short_description ?? "")}</div>
+      <div class="kev-action"><span class="muted">Required action</span>
+        ${esc(cve.kev_required_action ?? "—")}</div>
+      <div class="kev-dates">
+        <span class="muted">Added</span> <b class="mono">${esc(cve.kev_date_added ?? "—")}</b>
+        <span class="muted">Due</span> <b class="mono">${esc(cve.kev_due_date ?? "—")}</b>
+        ${cve.known_ransomware_use ? chipHTML({ text: "Ransomware", cls: "ransom" }) : ""}
+      </div>
+    </div>` : "";
+
+  const chipList = (values) => (values ?? []).length
+    ? values.map((v) => chipHTML({ text: v, cls: "" })).join("")
+    : '<span class="muted">—</span>';
+
+  return `<div class="detail">
+    <div class="dtitle">
+      <span class="cve-id">${esc(cve.cve_id ?? "")}</span>
+      ${chipHTML({ text: cve.base_severity ?? "Unscored", cls: sevClass(cve.base_severity) })}
+      ${cve.is_kev ? chipHTML({ text: "KEV", cls: "kev" }) : ""}
+      <span class="status muted">${esc(cve.vuln_status ?? "")}</span>
+    </div>
+    <div class="scorebar">
+      ${[["CVSS base", scoreText(cve.base_score)],
+         ["EPSS", probability(cve.epss_score)],
+         ["EPSS pctl", pct(cve.epss_percentile)],
+         ["Products", num(cve.product_count)],
+         ["Refs", num(cve.reference_count)]]
+        .map(([k, v]) =>
+          `<div class="scorecell"><div class="k">${k}</div><div class="v num">${v}</div></div>`)
+        .join("")}
+    </div>
+    ${kev}
+    <div class="desc">${esc(cve.description ?? "")}</div>
+    <div class="chips">${flags}</div>
+    <dl>
+      <dt>Published</dt><dd class="mono">${esc(cve.published_date ?? "—")}</dd>
+      <dt>Attack vector</dt>
+      <dd>${esc(cve.attack_vector ?? "—")}
+        <span class="muted">/ complexity</span> ${esc(cve.attack_complexity ?? "—")}</dd>
+      <dt>Privileges / UI</dt>
+      <dd>${esc(cve.privileges_required ?? "—")}
+        <span class="muted">/</span> ${esc(cve.user_interaction ?? "—")}</dd>
+      <dt>Weaknesses</dt>
+      <dd class="chips">${chipList(cve.cwe_ids)}
+        ${cve.primary_cwe_name ? `<span class="sec">${esc(cve.primary_cwe_name)}</span>` : ""}</dd>
+      <dt>Vendors</dt><dd class="chips">${chipList(cve.top_vendors)}</dd>
+    </dl>
+    <div class="outlinks">
+      <a href="${esc(raw)}" target="_blank" rel="noopener">Raw JSON</a>
+      <span class="muted"> · </span>
+      <a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cve.cve_id ?? "")}"
+         target="_blank" rel="noopener">NVD</a>
+    </div>
+  </div>`;
+}
+
+/* ------------------------------------------------------------------- the deep link
+ *
+ * Selection and the address bar are two views of one state (map requirement 1: a hosted
+ * console needs shareable links). These two functions are that mapping, kept free of the
+ * DOM so the round trip — select, share, paste, Back — is pinned by a unit test rather
+ * than only by clicking through a browser.
+ */
+
+/** The CVE a URL's query string selects, or null for the tab's idle view. */
+export function selectionFromUrl(search) {
+  return new URLSearchParams(search).get("cve") || null;
+}
+
+/** `href` with its selection set to `cveId`, or removed entirely when there is none. */
+export function urlWithSelection(href, cveId) {
+  const url = new URL(href);
+  if (cveId) url.searchParams.set("cve", cveId);
+  else url.searchParams.delete("cve");
+  return url.href;
+}
+
+/* --------------------------------------------------------------------- the workbench
+ *
+ * Archetype A's behaviour, shared by Console / KEV / Products: the left pane lists, the
+ * right pane holds the tab's own overview until a row is selected and the shared detail
+ * after. Selecting never loses your place in the list (the list is not re-rendered), and
+ * the selection is written to ?cve= so the view is shareable.
+ *
+ * Every failure inside here lands on the shared banner rather than an empty right pane.
+ */
+export function workbench({ header, list, detail, count, api, idle }) {
+  let rows = [];
+  let empty;
+  let selected = null;
+
+  const paint = () => {
+    const rendered = cveListHTML(rows, { selected, ...(empty ? { empty } : {}) });
+    if (header) header.innerHTML = rendered.header;
+    list.innerHTML = rendered.list;
+    if (count) count.textContent = `${rows.length} ${rows.length === 1 ? "row" : "rows"}`;
+  };
+
+  const markSelection = () => {
+    for (const el of list.querySelectorAll(".crow")) {
+      el.setAttribute("aria-selected", String(el.dataset.cveId === selected));
+    }
+  };
+
+  const showIdle = () => {
+    selected = null;
+    markSelection();
+    detail.innerHTML = typeof idle === "function" ? idle() : (idle ?? "");
+  };
+
+  const open = async (cveId) => {
+    selected = cveId;
+    markSelection();
+    detail.innerHTML = `<div class="spinner">Loading ${esc(cveId)}…</div>`;
+    try {
+      // apiBase(), not location.origin: the detail's outbound links must follow
+      // <meta name="api-base"> when this directory is hosted apart from the API.
+      detail.innerHTML = cveDetailHTML(await api(`/cves/${encodeURIComponent(cveId)}`),
+                                       { apiBase: apiBase() });
+    } catch (err) {
+      // The pane says what is missing and the banner says why — an empty right pane with
+      // a selected row on the left would read as "this CVE has no detail".
+      detail.innerHTML = `<div class="empty">Could not load ${esc(cveId)}.</div>`;
+      showBanner(`Could not load ${cveId}: ${err.message}`);
+    }
+  };
+
+  list.addEventListener("click", (event) => {
+    const row = event.target.closest(".crow[data-cve-id]");
+    if (row) select(row.dataset.cveId);
+  });
+  // Keyboard parity: the rows are focusable options, so Enter/Space must open them too.
+  list.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const row = event.target.closest?.(".crow[data-cve-id]");
+    if (!row) return;
+    event.preventDefault();
+    select(row.dataset.cveId);
+  });
+
+  const render = (cveId) => (cveId ? open(cveId) : showIdle());
+
+  /* Selection and the URL move together, in both directions: picking a row pushes ?cve=,
+   * and Back pops it — so the browser's history is the console's navigation history. */
+  function select(cveId) {
+    history.pushState({ cve: cveId ?? null }, "",
+                      urlWithSelection(location.href, cveId));
+    return render(cveId);
+  }
+
+  addEventListener("popstate", () => render(selectionFromUrl(location.search)));
+
+  return {
+    /**
+     * Replace the shown rows; keeps the current selection's detail in the right pane.
+     * `empty` lets a tab say why its list is empty — "type to search" and "nothing matches
+     * this filter" are different states and an empty pane should not conflate them.
+     */
+    show(next, { empty: emptyText } = {}) {
+      rows = next ?? [];
+      empty = emptyText;
+      paint();
+      markSelection();
+    },
+    /** Open the ?cve= deep link if there is one, otherwise the tab's own overview. */
+    start() {
+      return render(selectionFromUrl(location.search));
+    },
+    select,
+  };
+}
+
+/* The workbench over the split-pane skeleton every archetype-A page ships (see any of
+ * console/index.html, kev.html, products.html). The element ids are the skeleton's own
+ * contract — pinned by tests/test_serve_console.py — so the three tabs name them once
+ * here rather than repeating the same four lookups each. */
+export function mountWorkbench({ api, idle }) {
+  return workbench({
+    header: document.getElementById("list-header"),
+    list: document.getElementById("list"),
+    count: document.getElementById("list-count"),
+    detail: document.getElementById("detail"),
+    api,
+    idle,
+  });
+}

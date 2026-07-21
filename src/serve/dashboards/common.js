@@ -162,7 +162,10 @@ async function initDuckDB() {
   return db.connect();
 }
 
-function showBanner(text) {
+/* The one error surface for every page (map requirement #2). Exported so the console
+ * shell (issue 152) reports through the same element and the same contract rather than
+ * growing a second, differently-behaved banner. */
+export function showBanner(text) {
   const banner = document.querySelector(".banner");
   if (banner) {
     banner.textContent = text;
@@ -174,11 +177,17 @@ function showBanner(text) {
  * boot()'s try/catch (the load/render path), the worker's own `error` listener in
  * initDuckDB (DuckDB engine faults, which reach neither boot's await nor window.onerror),
  * and these window-level handlers as the last-resort backstop for anything else — an
- * uncaught error or stray rejection outside the structured path. Registered once at load. */
-window.addEventListener("error", (event) =>
-  showBanner(`Unexpected error: ${event.message || event.error?.message || event.error}`));
-window.addEventListener("unhandledrejection", (event) =>
-  showBanner(`Unexpected error: ${event.reason?.message || event.reason}`));
+ * uncaught error or stray rejection outside the structured path. Registered once at load.
+ *
+ * Guarded on `window` existing so the module's pure helpers (esc, and through them the
+ * console shell's string primitives) can be imported under `node --test` — see
+ * tests/js/shell.test.mjs. In a browser the guard is always true. */
+if (typeof window !== "undefined") {
+  window.addEventListener("error", (event) =>
+    showBanner(`Unexpected error: ${event.message || event.error?.message || event.error}`));
+  window.addEventListener("unhandledrejection", (event) =>
+    showBanner(`Unexpected error: ${event.reason?.message || event.reason}`));
+}
 
 function setFreshness(index) {
   const el = document.querySelector(".freshness");

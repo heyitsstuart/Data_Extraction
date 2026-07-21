@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datasets" content="">
+<title>Methodology — CVE security console</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="console.css">
+</head>
+<body class="console">
+<header class="chead">
+  <span class="brand">CVE Console</span>
+  <nav class="tabs">
+    <a href="index.html">Console</a>
+    <a href="kev.html">KEV worklist</a>
+    <a href="products.html">Products</a>
+    <a href="analytics.html">Analytics</a>
+    <a href="methodology.html" aria-current="page">Methodology</a>
+  </nav>
+  <span class="freshness">Loading snapshot…</span>
+</header>
+<div class="banner"></div>
+
+<!-- Archetype B (full-width document). Issue #156 fills this with live provenance (the
+     snapshot's own freshness marks and dataset manifest) and the known limitations the
+     rest of the console owns in passing — NVD's scoring backlog, the has_patch_ref proxy,
+     the mass-modify anomaly days. -->
+<main class="doc">
+  <div class="cpanel">
+    <h2>Methodology</h2>
+    <p class="sub">Where this data comes from, how each measure is derived, and what it
+      cannot tell you. Lands with issue #156.</p>
+  </div>
+</main>
+
+<script type="module">
+import { boot } from "../common.js";
+
+boot(async () => {});
+</script>
+</body>
+</html>

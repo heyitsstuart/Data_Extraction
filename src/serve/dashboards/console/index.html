@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No bundle datasets: the console answers from the JSON read API, so no tab pays the
+     35 MB DuckDB-WASM load (the pattern established in issue 151). -->
+<meta name="datasets" content="">
+<title>Console — CVE security console</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="console.css">
+</head>
+<body class="console">
+<header class="chead">
+  <span class="brand">CVE Console</span>
+  <nav class="tabs">
+    <a href="index.html" aria-current="page">Console</a>
+    <a href="kev.html">KEV worklist</a>
+    <a href="products.html">Products</a>
+    <a href="analytics.html">Analytics</a>
+    <a href="methodology.html">Methodology</a>
+  </nav>
+  <span class="freshness">Loading snapshot…</span>
+</header>
+<div class="banner"></div>
+
+<main class="split">
+  <section class="left" aria-label="CVE list">
+    <div class="lsearch">
+      <input id="q" type="search" autocomplete="off" spellcheck="false"
+             placeholder="Search CVE descriptions…" aria-label="Search CVE descriptions">
+    </div>
+    <div class="lcount"><span id="list-count">0 rows</span><span>relevance</span></div>
+    <div class="lhead" id="list-header"></div>
+    <div class="list" id="list" role="listbox" aria-label="Matching CVEs"></div>
+  </section>
+  <section class="right" id="detail" aria-live="polite"></section>
+</main>
+
+<script type="module">
+import { boot, showBanner } from "../common.js";
+import { mountWorkbench } from "./shell.js";
+
+/* The right pane when nothing is selected. Issue 153 replaces this with the Console tab's
+   real overview (KPIs incl. #146's unpatched-KEV count, the multi-line severity trend, and
+   the top-5 KEV teaser); the shell owns everything around it. */
+const IDLE = `
+  <div class="cpanel">
+    <h2>Console overview</h2>
+    <p class="sub">Search on the left to inspect a CVE here. The overview panel —
+      headline KPIs, the severity trend and the KEV teaser — lands with issue #153.</p>
+  </div>`;
+
+boot(async ({ api }) => {
+  const view = mountWorkbench({ api, idle: IDLE });
+  // An empty list before anything is typed is a prompt, not a "no matches" verdict.
+  view.show([], { empty: "Type above to search the catalog." });
+  await view.start();
+
+  const input = document.getElementById("q");
+  let pending;
+  input.addEventListener("input", () => {
+    clearTimeout(pending);
+    // Debounced: /search is a full-text query per keystroke otherwise.
+    pending = setTimeout(async () => {
+      const q = input.value.trim();
+      if (!q) {
+        view.show([], { empty: "Type above to search the catalog." });
+        return;
+      }
+      try {
+        const { items } = await api(`/search?q=${encodeURIComponent(q)}&limit=50`);
+        view.show(items ?? [], { empty: `Nothing in the catalog matches “${q}”.` });
+      } catch (err) {
+        // The list keeps its last good rows; the banner carries the failure (map req 2).
+        showBanner(`Search failed: ${err.message}`);
+      }
+    }, 250);
+  });
+});
+</script>
+</body>
+</html>
