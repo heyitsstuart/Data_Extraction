@@ -1,0 +1,213 @@
+"""Contract tests for the security-ops console shell (issue 152) — HTTP seam only.
+
+The console is the redesigned frontend accepted in #143 (design D) and specified in #148:
+five deep-linkable tabs over two layout archetypes, sharing one CVE-detail component, one
+row component, one filter-relative chip helper and one error surface. Its *pure* primitives
+are unit-tested under ``node --test`` (tests/js/shell.test.mjs, driven from here so one
+``pytest`` run covers both); what this module pins are the contracts a static, hosted
+console depends on and that no JS unit test can see:
+
+* every tab is a real, served URL — a tab bar whose links 404 is not deep-linkable,
+* every page carries the *same* tab bar, so the shell cannot drift page by page,
+* every page marks exactly one tab as current — its own,
+* the console declares no bundle datasets, so no tab pays the 35 MB DuckDB-WASM load
+  (the JSON-API-only pattern established in issue 151),
+* every page ships the banner element in its static HTML, so a failure before any module
+  loads still has somewhere visible to land (map requirement #2),
+* no page reaches an external origin at load time (issue #145: the CDN was the bug),
+* page responses ride the same snapshot-ETag / no-cache contract as the API,
+* the throwaway prototype the console subsumes is gone.
+"""
+
+import re
+import shutil
+import subprocess
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.serve.app import create_app
+
+# Reuse the published-snapshot fixture machinery from the products tests, as the legacy
+# dashboard tests do: a real (tiny) warehouse published into a temp serve root.
+from tests.test_serve_products import serve_root  # noqa: F401  (pytest fixture)
+
+# The console's information architecture, stated by the test rather than read off the
+# pages: five tabs (#148), each a page that must exist and must appear in every tab bar.
+TABS = [
+    ("index.html", "Console"),
+    ("kev.html", "KEV worklist"),
+    ("products.html", "Products"),
+    ("analytics.html", "Analytics"),
+    ("methodology.html", "Methodology"),
+]
+
+# Which layout archetype each tab uses (#148): the split-pane workbench (filter/list left,
+# shared detail right) or the full-width document.
+ARCHETYPE = {
+    "index.html": "split",
+    "kev.html": "split",
+    "products.html": "split",
+    "analytics.html": "doc",
+    "methodology.html": "doc",
+}
+
+_TAB_BAR = re.compile(r'<nav class="tabs">(.*?)</nav>', re.DOTALL)
+_CURRENT = re.compile(r'<a href="([^"]+)"\s+aria-current="page">')
+_META_DATASETS = re.compile(r'<meta\s+name="datasets"\s+content="([^"]*)"', re.IGNORECASE)
+_EXTERNAL_URL = re.compile(r'https?://[^\s"\'`)]+')
+
+
+@pytest.fixture
+def client(serve_root):  # noqa: F811 — pytest fixture injection
+    with TestClient(create_app(serve_root)) as c:
+        yield c
+
+
+def _page(client, name):
+    r = client.get(f"/dashboards/console/{name}")
+    assert r.status_code == 200, name
+    assert r.headers["content-type"].startswith("text/html"), name
+    return r.text
+
+
+def test_every_tab_is_a_served_page(client):
+    for name, _ in TABS:
+        _page(client, name)
+
+
+def test_the_console_root_serves_its_first_tab(client):
+    r = client.get("/dashboards/console/")
+    assert r.status_code == 200
+    assert "CVE Console" in r.text
+
+
+def test_every_page_carries_the_same_tab_bar(client):
+    # One shell, not five: the tab bar is duplicated static HTML (so it paints without JS),
+    # which only stays honest if the duplicates are pinned identical. Normalising away
+    # aria-current is what leaves the *links* — the shared part — under comparison.
+    bars = {}
+    for name, _ in TABS:
+        bar = _TAB_BAR.search(_page(client, name))
+        assert bar, f"{name} has no tab bar"
+        bars[name] = bar.group(1).replace(' aria-current="page"', "")
+    assert len(set(bars.values())) == 1, f"tab bars have drifted apart: {bars}"
+
+
+def test_the_tab_bar_links_to_every_tab_and_nothing_else(client):
+    bar = _TAB_BAR.search(_page(client, "index.html")).group(1)
+    hrefs = re.findall(r'<a href="([^"]+)"', bar)
+    assert hrefs == [name for name, _ in TABS]
+    for name, label in TABS:
+        assert label in bar, f"{name} has no label in the tab bar"
+
+
+def test_each_page_marks_exactly_one_tab_current_and_it_is_its_own(client):
+    for name, _ in TABS:
+        current = _CURRENT.findall(_page(client, name))
+        assert current == [name], f"{name} marks {current} as the current tab"
+
+
+def test_each_page_uses_one_of_the_two_layout_archetypes(client):
+    for name, archetype in ARCHETYPE.items():
+        html = _page(client, name)
+        assert f'<main class="{archetype}">' in html, name
+        other = "doc" if archetype == "split" else "split"
+        assert f'<main class="{other}">' not in html, name
+
+
+def test_the_workbench_pages_ship_both_panes(client):
+    # Archetype A's whole point is that selecting a CVE never loses your place in the list,
+    # which needs the list and the detail to be siblings that persist — not one replacing
+    # the other. Both panes are in the static skeleton.
+    for name, archetype in ARCHETYPE.items():
+        if archetype != "split":
+            continue
+        html = _page(client, name)
+        assert 'class="list"' in html and 'id="list"' in html, name
+        assert 'id="detail"' in html, name
+
+
+def test_the_console_declares_no_bundle_datasets(client):
+    # Issue 151's pattern: an empty declaration is the page's statement that it answers
+    # from the JSON read API and never boots DuckDB-WASM. The whole console is JSON-only.
+    for name, _ in TABS:
+        m = _META_DATASETS.search(_page(client, name))
+        assert m, f"{name} carries no <meta name='datasets'> declaration"
+        assert m.group(1).strip() == "", f"{name} declares bundle datasets: {m.group(1)}"
+
+
+def test_every_page_ships_the_banner_and_the_freshness_mark_in_static_html(client):
+    # The banner must exist before any module runs: a failure that stops the module from
+    # loading at all would otherwise have nowhere visible to land (map requirement #2).
+    for name, _ in TABS:
+        html = _page(client, name)
+        assert '<div class="banner">' in html, name
+        assert 'class="freshness"' in html, name
+
+
+def test_pages_load_no_third_party_assets(client):
+    # #145: the CDN unreachable at load time was the blank-dashboards bug, so no console
+    # page may name an external origin at all.
+    for name, _ in TABS:
+        external = _EXTERNAL_URL.findall(_page(client, name))
+        assert external == [], f"{name}: external URLs present: {external}"
+
+
+def test_pages_never_hardcode_bundle_urls_or_snapshot_ids(client):
+    for name, _ in TABS:
+        assert "/bundle/" not in _page(client, name), name
+
+
+def test_the_shell_module_and_stylesheet_are_served(client):
+    for asset in ("shell.js", "console.css"):
+        r = client.get(f"/dashboards/console/{asset}")
+        assert r.status_code == 200, asset
+        assert r.content, asset
+
+
+def test_the_shell_module_loads_nothing_from_an_external_origin(client):
+    # The shell's only absolute URLs are the outbound links in the CVE detail (NVD's own
+    # page for the CVE) — user-followed anchors, never an asset fetched at load time.
+    shell = client.get("/dashboards/console/shell.js").text
+    for url in _EXTERNAL_URL.findall(shell):
+        assert url.startswith("https://nvd.nist.gov/vuln/detail/"), url
+        assert f'<a href="{url}' in shell, f"{url} is not an outbound anchor"
+
+
+def test_pages_carry_the_snapshot_etag_and_revalidate_to_304(client):
+    snapshot_id = client.get("/health").json()["snapshot_id"]
+    r = client.get("/dashboards/console/index.html")
+    assert r.headers["ETag"] == f'"{snapshot_id}"'
+    assert r.headers["Cache-Control"] == "public, no-cache"
+    assert client.get("/dashboards/console/index.html",
+                      headers={"If-None-Match": f'"{snapshot_id}"'}).status_code == 304
+
+
+def test_pages_are_served_even_before_a_snapshot_is_published(tmp_path):
+    # Static files: the console must load (and show its own empty state at runtime) before
+    # anything is published, rather than 503ing like the data routes.
+    with TestClient(create_app(str(tmp_path / "empty"))) as c:
+        assert c.get("/dashboards/console/index.html").status_code == 200
+
+
+def test_the_prototype_the_console_subsumes_is_retired(client):
+    # #143's throwaway prototype answered the look question and its verdict is recorded in
+    # the map (#141). The shell is the real thing; two consoles is one too many.
+    for name in ("_prototype-console.html", "_prototype-console.NOTES.md"):
+        assert client.get(f"/dashboards/{name}").status_code == 404, name
+
+
+@pytest.mark.skipif(shutil.which("node") is None,
+                    reason="node is not installed; the shell's unit tests need it")
+def test_shell_primitives_pass_their_unit_tests():
+    """Run the shell's node unit tests as part of the Python suite.
+
+    The chip/row/detail primitives are JavaScript, so their real tests are JavaScript
+    (tests/js/shell.test.mjs). Driving them from here means ``pytest`` is still the one
+    command that says whether the repo is green.
+    """
+    result = subprocess.run(
+        ["node", "--test", "tests/js/**/*.test.mjs"],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
