@@ -13,7 +13,9 @@ contracts the pages depend on:
 * pages never hardcode snapshot ids or bundle URLs — discovery is downloads-index-only,
 * pages load NO third-party assets — ECharts and DuckDB-WASM are vendored same-origin
   (issue #145), because a CDN unreachable at load time was the blank-dashboards bug (#142),
-* page responses ride the same snapshot-ETag / no-cache contract as the API.
+* page responses stay publicly cacheable but always-revalidated, and are validated by
+  their own content rather than by the snapshot id (issue 162) — their bytes have nothing
+  to do with which snapshot is current.
 """
 
 import os
@@ -174,13 +176,36 @@ def test_shared_assets_are_served(client):
     assert _EXTERNAL_URL.findall(common.text) == []
 
 
-def test_pages_carry_the_snapshot_etag_and_revalidate_to_304(client):
+def test_pages_are_validated_by_their_content_not_the_snapshot(client):
+    # Issue 162: a page carries no snapshot data — it discovers everything through
+    # /downloads at runtime — so the snapshot id is not a validator for it. Stamping it
+    # answered 304 for a file that HAD changed and 200 for 37 MB of vendored library that
+    # had not. The pages keep the `no-cache` half of the contract and are validated by
+    # their bytes; tests/test_serve_static.py pins the hashing itself.
     snapshot_id = client.get("/health").json()["snapshot_id"]
     r = client.get("/dashboards/severity-trends.html")
-    assert r.headers["ETag"] == f'"{snapshot_id}"'
+    assert r.headers["ETag"] != f'"{snapshot_id}"'
     assert r.headers["Cache-Control"] == "public, no-cache"
     assert client.get("/dashboards/severity-trends.html",
-                      headers={"If-None-Match": f'"{snapshot_id}"'}).status_code == 304
+                      headers={"If-None-Match": r.headers["ETag"]}).status_code == 304
+    # And the stale snapshot-id validator a client cached before this fix must not be
+    # honoured — it says nothing about the file.
+    assert client.get("/dashboards/severity-trends.html",
+                      headers={"If-None-Match": f'"{snapshot_id}"'}).status_code == 200
+
+
+def test_the_vendored_libraries_validator_is_independent_of_the_snapshot(client):
+    # The reason the validator is a content hash: these are the heaviest files on the site
+    # (35 MB of duckdb-eh.wasm) and their bytes change only when the vendored version does.
+    # Tying them to the snapshot id re-sent all of it on every publish. Nothing about their
+    # ETag may mention the snapshot, and a client holding it must get a 304.
+    snapshot_id = client.get("/health").json()["snapshot_id"]
+    for asset in _VENDORED_ASSETS:
+        r = client.get(f"/dashboards/{asset}")
+        assert r.headers["ETag"] != f'"{snapshot_id}"', asset
+        assert snapshot_id not in r.headers["ETag"], asset
+        assert client.get(f"/dashboards/{asset}",
+                          headers={"If-None-Match": r.headers["ETag"]}).status_code == 304
 
 
 def test_pages_are_served_even_before_a_snapshot_is_published(tmp_path):

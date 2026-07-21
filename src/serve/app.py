@@ -6,19 +6,23 @@ serving never contend on DuckDB's single-writer file. A :class:`SnapshotHolder` 
 atomic ``current`` pointer, opens that snapshot's serve warehouse **read-only**, and
 **hot-swaps** to a newer snapshot when the pointer advances, with no restart.
 
-Every response carries ``ETag`` = the snapshot id and long-lived, immutable cache headers:
-the data changes at most once per pipeline cycle and the ETag advances only when ``current``
+Every **data** response carries ``ETag`` = the snapshot id under ``public, no-cache``: the
+data changes at most once per pipeline cycle and the ETag advances only when ``current``
 flips, so a client or CDN that revalidates gets a cheap ``304`` and otherwise serves from
 cache (issue 116's "snapshot id is the cache key" contract). Endpoints only ever execute
 parameterized SQL against the read-only handle — users can never submit SQL.
+
+Two families of URL are exempt from that middleware because they validate themselves: the
+versioned bundle URLs, which serve snapshot files straight off disk under their own
+immutable cache headers, and the ``/dashboards`` static assets, whose bytes have nothing
+to do with which snapshot is current and which are validated by a content hash instead
+(issue 162, see :mod:`.static`).
 
 The manifest/health endpoint lives here; the CVE list/detail/search endpoints (issues
 124/125) are in :mod:`.catalog`, the aggregate/signal endpoints (issue 126) in
 :mod:`.aggregates`, the product-version lookup (issue 127) in :mod:`.products`, and the
 downloads index + versioned static bundle files (issue 128) in :mod:`.bundle` — all query
-the same ``request.state.snapshot`` handle established here, except the versioned bundle
-URLs, which serve snapshot files straight off disk under their own immutable cache headers
-(and so are exempted from the stable-URL ETag middleware below).
+the same ``request.state.snapshot`` handle established here.
 
     python -m src.serve            # run the API with uvicorn
 """
@@ -30,7 +34,6 @@ from contextlib import asynccontextmanager
 import duckdb
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
-from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from ..config.config import SERVE_DIR
@@ -40,8 +43,13 @@ from .aggregates import router as aggregates_router
 from .bundle import BUNDLE_URL_PREFIX, router as bundle_router
 from .catalog import router as catalog_router
 from .products import router as products_router
+from .static import ContentHashedStaticFiles
 
 logger = get_logger(__name__)
+
+# Where the static dashboard pages are mounted. Named because the ETag middleware has to
+# recognise the prefix to leave those responses alone (issue 162).
+DASHBOARDS_URL_PREFIX = "/dashboards"
 
 # Caching keyed by the snapshot id (issue 116): the ETag is the snapshot id and changes only
 # when `current` advances. These endpoints live at STABLE urls whose content changes each
@@ -156,26 +164,37 @@ def create_app(serve_root=SERVE_DIR):
     @app.middleware("http")
     async def snapshot_cache_headers(request, call_next):
         # Resolve (and hot-swap to) the current snapshot once per request, stamp its id as
-        # the ETag + cache headers on every response, and answer a matching conditional GET
-        # with a cheap 304 before doing any work. Resolving touches the filesystem (pointer
-        # read, and a DuckDB open on swap), so it runs in a threadpool to keep the event
-        # loop free.
+        # the ETag + cache headers on every response whose content the snapshot actually
+        # determines, and answer a matching conditional GET with a cheap 304 before doing
+        # any work. Resolving touches the filesystem (pointer read, and a DuckDB open on
+        # swap), so it runs in a threadpool to keep the event loop free.
         active = await run_in_threadpool(holder.active)
         request.state.snapshot = active
-        # The versioned bundle URLs (Layer 3) are content-addressed by the snapshot id in
-        # their path and carry their own far-future `immutable` cache + snapshot-id ETag,
-        # which may name an OLDER snapshot than `current`. So skip the stable-URL ETag work
-        # for them entirely — never short-circuit a 304 against the current id, never
-        # overwrite their headers with the current snapshot's.
-        versioned_bundle = request.url.path.startswith(BUNDLE_URL_PREFIX + "/")
-        if active is not None and not versioned_bundle:
+        # Two families of URL validate themselves and must be left alone — never
+        # short-circuited to a 304 against the current snapshot id, never restamped with
+        # its headers:
+        #
+        # * the versioned bundle URLs (Layer 3), content-addressed by the snapshot id in
+        #   their path, carrying their own far-future `immutable` cache + snapshot-id
+        #   ETag, which may name an OLDER snapshot than `current`;
+        # * the dashboards, which are plain files carrying no snapshot data at all (they
+        #   discover everything through /downloads at runtime). Validating those by the
+        #   snapshot id was wrong in both directions — an edited stylesheet answered 304
+        #   until the next publish, and every publish re-sent 35 MB of unchanged vendored
+        #   wasm — so they are validated by their content instead (issue 162, see
+        #   .static.ContentHashedStaticFiles).
+        path = request.url.path
+        self_validating = (path.startswith(BUNDLE_URL_PREFIX + "/")
+                           or path == DASHBOARDS_URL_PREFIX
+                           or path.startswith(DASHBOARDS_URL_PREFIX + "/"))
+        if active is not None and not self_validating:
             etag = f'"{active.snapshot_id}"'
             if request.method in ("GET", "HEAD") and \
                     request.headers.get("if-none-match") == etag:
                 return Response(status_code=304,
                                headers={"ETag": etag, "Cache-Control": _CACHE_CONTROL})
         response = await call_next(request)
-        if active is not None and not versioned_bundle:
+        if active is not None and not self_validating:
             response.headers["ETag"] = f'"{active.snapshot_id}"'
             response.headers["Cache-Control"] = _CACHE_CONTROL
         return response
@@ -211,11 +230,14 @@ def create_app(serve_root=SERVE_DIR):
     # The static dashboard pages (issue 138): plain files that discover datasets through
     # /downloads at runtime and query the bundle's Parquet in-browser — the first real
     # consumer of the Layer-3 contract. Served here for local use; the directory is
-    # host-agnostic and can be dropped onto any static host in deployment. Mounted at a
-    # stable URL, so responses ride the same snapshot-ETag/no-cache middleware as the API.
-    app.mount("/dashboards",
-              StaticFiles(directory=os.path.join(os.path.dirname(__file__), "dashboards"),
-                          html=True),
+    # host-agnostic and can be dropped onto any static host in deployment. They keep the
+    # `no-cache` half of the API's contract but are validated by their **content**, not by
+    # the snapshot id (issue 162) — their bytes have nothing to do with which snapshot is
+    # current, and pretending otherwise both served stale assets and re-sent unchanged ones.
+    app.mount(DASHBOARDS_URL_PREFIX,
+              ContentHashedStaticFiles(
+                  directory=os.path.join(os.path.dirname(__file__), "dashboards"),
+                  html=True),
               name="dashboards")
 
     return app

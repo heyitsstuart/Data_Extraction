@@ -134,9 +134,13 @@ python -m src.serve                            # serve data/serve/ on 127.0.0.1:
 A long-running **read-only** HTTP API (FastAPI/uvicorn) that serves from the current
 published snapshot — it opens the snapshot's `serve.duckdb` **read-only** and never touches
 the live warehouse, so it never contends with the gold rebuild. It **hot-swaps** when the
-`current` pointer advances (a new publish), with no restart. Every response carries
+`current` pointer advances (a new publish), with no restart. Every **data** response carries
 `ETag` = snapshot id and `Cache-Control: public, no-cache`, so clients/CDNs cache and
-revalidate cheaply (a conditional GET returns `304` while the snapshot is unchanged). Only
+revalidate cheaply (a conditional GET returns `304` while the snapshot is unchanged). The
+static assets under `/dashboards/` keep the `no-cache` half but are validated by a hash of
+their **content** (issue 162): their bytes have nothing to do with which snapshot is
+current, so a frontend fix reaches browsers without waiting for a publish, and a publish
+does not re-send the 35 MB of unchanged vendored libraries. Only
 parameterized SQL is ever executed — users can never submit SQL. Unlike the batch stages it
 holds no run-lock and writes no ledger row (it is a reader, not a stage); it can be started,
 stopped, and re-started freely. `GET /health` returns the snapshot id, build time, and data

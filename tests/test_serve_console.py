@@ -20,7 +20,8 @@ JS unit test can see:
 * every page ships the banner element in its static HTML, so a failure before any module
   loads still has somewhere visible to land (map requirement #2),
 * no page reaches an external origin at load time (issue #145: the CDN was the bug),
-* page responses ride the same snapshot-ETag / no-cache contract as the API,
+* pages and the shell module are validated by their own content, so shipping a fix
+  reaches the browser without waiting for a publish (issue 162),
 * the throwaway prototype the console subsumes is gone.
 """
 
@@ -183,13 +184,19 @@ def test_the_shell_module_loads_nothing_from_an_external_origin(client):
         assert f'<a href="{url}' in shell, f"{url} is not an outbound anchor"
 
 
-def test_pages_carry_the_snapshot_etag_and_revalidate_to_304(client):
+def test_pages_and_the_shell_are_validated_by_their_content(client):
+    # Issue 162: shipping a new shell.js or console.css must reach the browser without
+    # waiting for the next `python -m src.publish`. Validating these by the snapshot id
+    # answered 304 off a validator that had never looked at the file — hit for real while
+    # building this shell, when a CSS fix appeared not to work.
     snapshot_id = client.get("/health").json()["snapshot_id"]
-    r = client.get("/dashboards/console/index.html")
-    assert r.headers["ETag"] == f'"{snapshot_id}"'
-    assert r.headers["Cache-Control"] == "public, no-cache"
-    assert client.get("/dashboards/console/index.html",
-                      headers={"If-None-Match": f'"{snapshot_id}"'}).status_code == 304
+    for path in ("index.html", "shell.js", "console.css"):
+        url = f"/dashboards/console/{path}"
+        r = client.get(url)
+        assert r.headers["ETag"] != f'"{snapshot_id}"', path
+        assert r.headers["Cache-Control"] == "public, no-cache", path
+        assert client.get(url, headers={"If-None-Match": r.headers["ETag"]}) \
+            .status_code == 304, path
 
 
 def test_pages_are_served_even_before_a_snapshot_is_published(tmp_path):
