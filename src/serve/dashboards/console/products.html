@@ -58,7 +58,7 @@
 import { boot, showBanner } from "../common.js";
 import { mountWorkbench, sliceLoader, num } from "./shell.js";
 import { PRODUCT_DIMENSIONS, productRow, affectedRows, lookupSummary, suggestListHTML,
-         queryFromUrl, urlWithQuery, productIdleHTML } from "./products.js";
+         queryFromUrl, urlWithQuery, productIdleHTML, broadProductNote } from "./products.js";
 
 /* The Products tab. Every rule lives in products.js and shell.js as tested pure functions;
    what is here is the plumbing — the two fetches, the autocomplete's keyboard and timing,
@@ -75,16 +75,29 @@ const SUGGEST_LIMIT = 10;
 // The lookup this tab is showing. `query` is the URL's, always — the address bar is the
 // single source of truth for which product is being looked at (map requirement 1), and the
 // two input boxes are re-synced from it rather than being a second copy of the state.
-const state = { query: queryFromUrl(location.search), rows: [], loaded: false };
+// `note` is why an unbounded lookup was refused, "" when it went ahead; `cveCount` is how
+// big the chosen product is, carried over from the suggestion that named it.
+const state = {
+  query: queryFromUrl(location.search), rows: [], loaded: false, note: "", cveCount: null,
+};
 
 // Which calls raised the banner, shared with the right pane so the list and the panel say
 // "could not be loaded" off the same fact.
 const failed = {};
 
-const idle = { query: state.query, rows: null, failed };
+/* What the right pane shows while nothing is selected, read off `state` at paint time
+   rather than mirrored into a second object — a copy re-synced by hand is a copy some
+   later caller forgets, and the pane would then head a panel with the previous product. */
+const idleState = () => ({
+  query: state.query,
+  rows: state.loaded ? state.rows : null,
+  note: state.note,
+  failed,
+});
 
-// The autocomplete's own state. `seq` discards a slow response that lands after a faster
-// later one — otherwise the list would flick back to an older query's suggestions.
+// The autocomplete's own state. `seq` discards a response the user has moved past — a
+// slower one overtaken by a later query, or one still in flight when the list was
+// dismissed — so suggestions never reappear over what replaced them.
 const suggest = { items: [], active: -1, timer: null, seq: 0 };
 
 boot(async ({ api }) => {
@@ -96,7 +109,7 @@ boot(async ({ api }) => {
     dimensions: PRODUCT_DIMENSIONS,
     row: productRow,
     countText: (n) => `${num(n)} ${n === 1 ? "CVE" : "CVEs"}`,
-    idle: () => productIdleHTML(idle),
+    idle: () => productIdleHTML(idleState()),
   });
 
   syncInputs();
@@ -111,7 +124,8 @@ boot(async ({ api }) => {
   // popstate listener restores ?cve=, and this one restores the other three parameters.
   addEventListener("popstate", () => {
     state.query = queryFromUrl(location.search);
-    idle.query = state.query;
+    // The size travelled with the suggestion, so a popped-to query has to re-learn it.
+    state.cveCount = null;
     syncInputs();
     runLookup(view, api);
   });
@@ -126,12 +140,26 @@ async function runLookup(view, api) {
   const { vendor, product, version } = state.query;
   state.rows = [];
   state.loaded = false;
+  state.note = "";
   failed.lookup = false;
-  idle.rows = null;
   el("lookup-summary").innerHTML = "";
   paintList(view);
   view.refreshIdle();
   if (!vendor || !product) return;
+
+  /* How big this product is, before asking for it. The count rides on the suggestion the
+     user picked; a deep link carries none, so it is resolved from the same small index the
+     suggestions come from — one cheap call that stops the expensive one. */
+  state.cveCount ??= await productCveCount(api, state.query);
+  state.note = broadProductNote(state.query, state.cveCount);
+  if (state.note) {
+    // Deliberately not written to the summary strip as well: that strip summarises a lookup
+    // that ran, and none did. The pane states why, the empty list states what to do about
+    // it, and neither is the other one repeated.
+    paintList(view);
+    view.refreshIdle();
+    return;
+  }
 
   const slice = sliceLoader({
     api,
@@ -150,10 +178,27 @@ async function runLookup(view, api) {
     // The mart's grain is one row per version window; the fold makes it one row per CVE.
     state.rows = affectedRows(items);
     state.loaded = true;
-    idle.rows = state.rows;
   });
   if (!failed.lookup) {
     el("lookup-summary").innerHTML = lookupSummary(state.query, state.rows);
+  }
+}
+
+/**
+ * How many CVEs affect this product, off /products/suggest's index row for it.
+ *
+ * Best effort, and deliberately quiet: an index that does not return this exact pair within
+ * its ranked page leaves the count unknown, and an unknown count lets the lookup proceed.
+ * A failure here must not raise a banner either — nothing the user asked for has failed, and
+ * the lookup that follows has its own reporting.
+ */
+async function productCveCount(api, { vendor, product }) {
+  try {
+    const { items } = await api(
+      `/products/suggest?q=${encodeURIComponent(product)}&limit=50`);
+    return items?.find((i) => i.vendor === vendor && i.product === product)?.cve_count ?? null;
+  } catch {
+    return null;
   }
 }
 
@@ -165,9 +210,9 @@ async function runLookup(view, api) {
  * entry — so the three parameters this tab owns are folded into that same entry rather than
  * pushed as a second one nobody navigated to.
  */
-function apply(view, api, query) {
+function openQuery(view, api, query, cveCount = null) {
   state.query = query;
-  idle.query = query;
+  state.cveCount = cveCount;
   view.select(null);
   history.replaceState({ cve: null }, "", urlWithQuery(location.href, query));
   syncInputs();
@@ -179,34 +224,46 @@ function paintList(view) {
   view.show(state.rows, { empty: emptyText() });
 }
 
-/* Why the list is empty is not one state: no product chosen yet, still looking up, the
-   lookup failed, and a product this snapshot has no CVEs for are four different things to
-   say — and the last one is a claim about the catalog that must not be made before the
-   answer arrives. */
+/* Why the list is empty is not one state: no product chosen yet, refused as too broad,
+   still looking up, the lookup failed, and a product this snapshot has no CVEs for are five
+   different things to say — and the last one is a claim about the catalog that must not be
+   made before the answer arrives.
+
+   The last one is also terse on purpose. The strip directly above the list already says
+   which of the two questions found nothing, in full; the same sentence twice on one screen
+   is not twice as much information (the rule #154 set for its headline). */
 function emptyText() {
   if (failed.lookup) return "The affected-CVE list could not be loaded.";
   if (!state.query.vendor || !state.query.product) {
     return "Search for a product to see the CVEs affecting it.";
   }
+  if (state.note) return "Enter a version above to narrow this product.";
   if (!state.loaded) return "Looking up affected CVEs…";
-  return state.query.version
-    ? `No CVE in this snapshot affects ${state.query.product} at version ` +
-      `${state.query.version}.`
-    : `No CVE in this snapshot affects ${state.query.product} at any version.`;
+  return "No affected CVEs.";
 }
 
 /* ------------------------------------------------------------------- the search boxes */
 
-/* Re-fill both boxes from the URL's query — the canonical (vendor, product) pair, not the
-   text that was typed to find it, so what the box shows is what was actually looked up. */
+/* Re-fill both boxes from the URL's query — the canonical product name, not the text that
+   was typed to find it, so what the box shows is what was actually looked up.
+
+   The product name ALONE, without its vendor: this box is a search field as well as a
+   display, and its contents go back to /products/suggest on the next keystroke, where
+   "apache / http server" matches nothing (the endpoint folds case and underscores, and
+   nothing else). Which vendor's product this is stays on screen either way — the strip
+   below the box and the heading in the right pane both name the pair. */
 function syncInputs() {
-  const { vendor, product, version } = state.query;
-  el("product-q").value = vendor && product ? `${vendor} / ${product}` : "";
+  const { product, version } = state.query;
+  el("product-q").value = product ?? "";
   el("version-q").value = version ?? "";
 }
 
 function wireSearch(view, api) {
   const box = el("product-q");
+
+  // Selected on focus, so typing replaces the product already looked up rather than
+  // appending to it — the box is a search field first.
+  box.addEventListener("focus", () => box.select());
 
   box.addEventListener("input", () => {
     clearTimeout(suggest.timer);
@@ -231,12 +288,17 @@ function wireSearch(view, api) {
     // Enter with nothing walked to takes the top suggestion — the endpoint already ranked
     // the one the user probably means first (#138), so the common case needs no arrow keys.
     const item = suggest.items[suggest.active === -1 ? 0 : suggest.active];
-    if (item) choose(view, api, item.vendor, item.product);
+    if (item) choose(view, api, item);
   });
 
   el("suggest").addEventListener("click", (event) => {
     const row = event.target.closest(".srow[data-vendor]");
-    if (row) choose(view, api, row.dataset.vendor, row.dataset.product);
+    if (!row) return;
+    // Matched back to the served item rather than read off the row, so the count travels
+    // with it — the data attributes carry the identity, the item carries everything else.
+    const item = suggest.items.find((i) => i.vendor === row.dataset.vendor &&
+                                           i.product === row.dataset.product);
+    if (item) choose(view, api, item);
   });
 
   // A version typed against the product already chosen re-asks the narrower question. On
@@ -244,7 +306,10 @@ function wireSearch(view, api) {
   const applyVersion = () => {
     if (!state.query.vendor || !state.query.product) return;
     const version = el("version-q").value.trim() || null;
-    if (version !== state.query.version) apply(view, api, { ...state.query, version });
+    if (version !== state.query.version) {
+      // The product has not changed, so its size is still known and rides along.
+      openQuery(view, api, { ...state.query, version }, state.cveCount);
+    }
   };
   el("version-q").addEventListener("change", applyVersion);
   el("version-q").addEventListener("keydown", (event) => {
@@ -258,10 +323,14 @@ function wireSearch(view, api) {
 }
 
 /** Take a suggestion: the canonical pair /products/lookup is keyed by, plus any version. */
-function choose(view, api, vendor, product) {
+function choose(view, api, item) {
   closeSuggestions();
-  return apply(view, api,
-               { vendor, product, version: el("version-q").value.trim() || null });
+  // The suggestion carries the product's cve_count, which is how the guard below knows the
+  // size of the lookup before making it.
+  return openQuery(view, api,
+                   { vendor: item.vendor, product: item.product,
+                     version: el("version-q").value.trim() || null },
+                   item.cve_count ?? null);
 }
 
 async function fetchSuggestions(api, text) {
@@ -293,6 +362,9 @@ function paintSuggestions() {
 
 function closeSuggestions() {
   clearTimeout(suggest.timer);
+  // Voids anything already in flight too: a request fired a moment ago would otherwise pass
+  // the staleness guard and re-open this list over whatever dismissing it led to.
+  suggest.seq += 1;
   suggest.items = [];
   suggest.active = -1;
   el("suggest").hidden = true;

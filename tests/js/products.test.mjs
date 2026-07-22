@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import {
   PRODUCT_DIMENSIONS, versionWindowText, affectedRows, productEvidenceHTML, productRow,
   lookupSummary, productKpiTiles, suggestListHTML, queryFromUrl, urlWithQuery,
-  productIdleHTML,
+  productIdleHTML, broadProductNote, BROAD_PRODUCT_CVES,
 } from "../../src/serve/dashboards/console/products.js";
 import { relativeChips } from "../../src/serve/dashboards/console/shell.js";
 
@@ -215,6 +215,51 @@ test("the summary escapes the product name it is handed", () => {
   // vendor/product arrive from the query string, so they are user input on this page.
   assert.ok(!lookupSummary({ vendor: "<b>", product: "x", version: null }, [ROW])
     .includes("<b>"));
+});
+
+// ------------------------------------------------------------------ the broad-product guard
+
+test("a product too broad to load whole is refused, not truncated", () => {
+  // Measured against the real snapshot: linux / linux_kernel is 157,661 mart rows — a 58 MB
+  // response taking 15 seconds. Capping the request instead would have served the
+  // alphabetically-first CVEs of the product (the endpoint's order), which is a WRONG answer
+  // to "is my version affected" wearing the shape of a right one.
+  const note = broadProductNote({ product: "linux kernel", version: null }, 14219);
+  assert.match(note, /14,219 affected CVEs/);
+  assert.match(note, /Enter the version/,
+               "and the remedy is the question this tab exists to ask");
+});
+
+test("the guard reads the size before the request, and lets normal products through", () => {
+  // The count is /products/suggest's own cve_count, so nothing is fetched to discover that
+  // fetching was a bad idea. apache / http server — a large product by any normal reading —
+  // is 330, and must not trip this.
+  assert.equal(broadProductNote({ product: "http server", version: null }, 330), "");
+  assert.equal(broadProductNote({ product: "x", version: null }, BROAD_PRODUCT_CVES), "");
+});
+
+test("a version answers the question whatever the product's size, so it is never refused", () => {
+  // The version filter is evaluated server-side and is what makes a huge product tractable —
+  // refusing a version-narrowed lookup would refuse the tab's own purpose.
+  assert.equal(broadProductNote({ product: "linux kernel", version: "5.10" }, 14219), "");
+});
+
+test("a size nobody knows is not a reason to refuse", () => {
+  // The count is resolved best-effort off the suggestions index; a product it does not
+  // return leaves the size unknown, and an unknown must not become an accusation.
+  assert.equal(broadProductNote({ product: "obscure", version: null }, null), "");
+  assert.equal(broadProductNote({ product: "obscure", version: null }), "");
+});
+
+test("the refusal escapes the product name, and the idle pane states it where the tiles go", () => {
+  assert.ok(!broadProductNote({ product: "<b>x</b>", version: null }, 99999).includes("<b>"));
+  const html = productIdleHTML({
+    query: { vendor: "linux", product: "linux kernel", version: null },
+    note: broadProductNote({ product: "linux kernel", version: null }, 14219),
+  });
+  assert.match(html, /14,219 affected CVEs/);
+  assert.ok(!html.includes("Affected CVEs<"), "refused is not counted");
+  assert.ok(!html.includes("Loading"), "and refused is not still-loading either");
 });
 
 // --------------------------------------------------------------------------- the KPI tiles

@@ -171,6 +171,39 @@ export function lookupSummary({ vendor, product, version } = {}, rows = []) {
   return `${subject} ${count === 1 ? "has" : "have"} ever affected ${name}, at ${at}.`;
 }
 
+/* How many affected CVEs a product can have before an unbounded lookup is refused.
+ *
+ * Measured, not guessed: /products/lookup serves the mart's whole window grain, and
+ * linux / linux_kernel is 157,661 rows — a 58 MB response taking 15 seconds, which the tab
+ * would spend blank and then spend again laying out 14,219 rows. apache / http server, a
+ * large product by any normal reading, is 330.
+ *
+ * The cap is in CVEs because that is what /products/suggest already knows per product
+ * (`cve_count` on the row the user picked), so the size is known BEFORE the fetch — no
+ * request is made to discover that the request was a bad idea. Rows run several per CVE, so
+ * the wire cost of a lookup at the cap is a few megabytes, not tens.
+ */
+export const BROAD_PRODUCT_CVES = 2000;
+
+/**
+ * Why an unbounded lookup of this product is refused, or "" to go ahead.
+ *
+ * Refusing beats truncating. The endpoint serves cve_id order, so a capped lookup would be
+ * the alphabetically-first CVEs of a product — a wrong answer to "is my version affected"
+ * wearing the shape of a right one. Saying so instead turns the tab's own purpose into the
+ * remedy: a version is exactly what makes this question answerable.
+ *
+ * An unknown count (null) is not a reason to refuse — the guard states what it knows, and
+ * knows nothing about a product /products/suggest did not return.
+ */
+export function broadProductNote({ product, version } = {}, cveCount = null) {
+  if (version || cveCount === null || cveCount === undefined) return "";
+  if (cveCount <= BROAD_PRODUCT_CVES) return "";
+  return `${esc(product)} has ${num(cveCount)} affected CVEs in this snapshot — too many ` +
+    `to load at once. Enter the version you are running above, and this becomes the ` +
+    `question this tab is for: which of them cover it.`;
+}
+
 /**
  * The KPI tiles: the cohorts an operator would act on differently.
  *
@@ -235,7 +268,7 @@ export function queryFromUrl(search) {
 export function urlWithQuery(href, query) {
   const url = new URL(href);
   for (const key of QUERY_KEYS) {
-    const value = query?.[key]?.trim?.() ?? query?.[key];
+    const value = query?.[key];
     if (value === null || value === undefined || value === "") url.searchParams.delete(key);
     else url.searchParams.set(key, value);
   }
@@ -284,7 +317,7 @@ const coveragePanel = () => panelHTML(
  * rather than showing an empty box that reads as "this product has no CVEs" (the failure
  * itself is on the shared banner, map requirement 2).
  */
-export function productIdleHTML({ query = {}, rows = null, failed = {} } = {}) {
+export function productIdleHTML({ query = {}, rows = null, failed = {}, note = "" } = {}) {
   if (!query.vendor || !query.product) {
     return panelHTML(
       "Is my version affected?",
@@ -294,9 +327,11 @@ export function productIdleHTML({ query = {}, rows = null, failed = {} } = {}) {
       `Fill it in to see only the CVEs whose published version window covers what you are ` +
       `actually running.</p>`) + notationPanel() + coveragePanel();
   }
-  const body = rows
-    ? kpiRowHTML(productKpiTiles(rows))
-    : pendingHTML("the affected-CVE list", failed.lookup);
+  // Three states where the tiles would go, never conflated: refused as too broad (already
+  // escaped by broadProductNote), counted, or still to arrive / failed.
+  const body = note ? `<div class="empty">${note}</div>`
+    : rows ? kpiRowHTML(productKpiTiles(rows))
+      : pendingHTML("the affected-CVE list", failed.lookup);
   return panelHTML(`${query.vendor} / ${query.product}`,
                    query.version
                      ? `CVEs whose affected-version window covers ${query.version}.`
