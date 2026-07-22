@@ -7,7 +7,8 @@
  * which has no automated cover: per issue 138's standing decision there is no browser
  * automation in this repo, so that part is verified by driving a real browser by hand.
  *
- * Run: node --test tests/js
+ * Run: node --test tests/js/*.test.mjs — or the whole repo's suite with pytest, which
+ * drives these too (tests/test_serve_console.py).
  */
 
 import test from "node:test";
@@ -15,7 +16,8 @@ import assert from "node:assert/strict";
 
 import {
   DIMENSIONS, relativeChips, chipHTML, scoreText, epssMeterHTML,
-  cveRowHTML, cveListHTML, cveDetailHTML, selectionFromUrl, urlWithSelection,
+  cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, cveDetailHTML,
+  selectionFromUrl, urlWithSelection,
 } from "../../src/serve/dashboards/console/shell.js";
 
 /* A KEV row with every signal on; spread-and-override to vary one dimension at a time. */
@@ -186,6 +188,54 @@ test("a list with nothing constant renders no header at all", () => {
 test("an empty list shows its empty state, not a blank pane", () => {
   const { list } = cveListHTML([]);
   assert.match(list, /class="empty"/);
+});
+
+test("the wide row says the same things as the folded one, on one line", () => {
+  // #143 accepted both forms; a list that owns the whole pane uses this one. What must NOT
+  // differ is the content — same id, same verdict, same evidence, same selection hook.
+  const chips = relativeChips([ROW, {}], DIMENSIONS).rows[0];
+  const wide = cveWideRowHTML(ROW, { rank: 1, chips });
+  for (const fragment of ["CVE-2021-44228", "10.0", "Log4j JNDI lookup", "data-cve-id="]) {
+    assert.ok(wide.includes(fragment), fragment);
+  }
+  assert.match(wide, /class="fill"/, "the EPSS meter rides along too");
+  assert.match(wide, /class="wrow"/, "but it is its own row form, not the folded one");
+});
+
+test("the list renders either row form from one chip computation", () => {
+  // The rule-bearing half (what is constant, what is chipped) must not exist twice: the
+  // wide list and the folded list of the same rows differ in markup, never in what they say.
+  const rows = [ROW, { ...ROW, cve_id: "CVE-2017-0144", base_severity: "HIGH" }];
+  const folded = cveListHTML(rows);
+  const wide = cveListHTML(rows, { row: cveWideRowHTML });
+  assert.equal(wide.header, folded.header);
+  assert.match(wide.list, /class="wrow"/);
+  assert.doesNotMatch(wide.list, /class="crow"/);
+  for (const text of ["CRITICAL", "HIGH"]) assert.ok(wide.list.includes(text), text);
+});
+
+// ------------------------------------------------------------------------ the filters
+
+test("severity chips OR each other and AND the KEV chip", () => {
+  const rows = [
+    { cve_id: "A", base_severity: "CRITICAL", is_kev: true },
+    { cve_id: "B", base_severity: "HIGH", is_kev: false },
+    { cve_id: "C", base_severity: "CRITICAL", is_kev: false },
+  ];
+  const ids = (f) => filterRows(rows, f).map((r) => r.cve_id);
+  assert.deepEqual(ids({}), ["A", "B", "C"], "no chip pressed shows everything");
+  assert.deepEqual(ids({ severities: ["CRITICAL", "HIGH"] }), ["A", "B", "C"]);
+  assert.deepEqual(ids({ kev: true }), ["A"]);
+  assert.deepEqual(ids({ kev: true, severities: ["HIGH"] }), [], "the two narrow together");
+});
+
+test("a severity filter never claims an unscored CVE", () => {
+  // "Unscored" is the absence of a severity, not a quiet fifth one: it must not answer to
+  // a CRITICAL filter, and a KEV filter must not sweep in a row whose flag is missing.
+  const rows = [{ cve_id: "A", base_severity: null, is_kev: true },
+                { cve_id: "B" }];
+  assert.deepEqual(filterRows(rows, { severities: ["CRITICAL"] }), []);
+  assert.deepEqual(filterRows(rows, { kev: true }).map((r) => r.cve_id), ["A"]);
 });
 
 // ------------------------------------------------------------------------ the detail

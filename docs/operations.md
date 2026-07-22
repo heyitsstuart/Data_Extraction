@@ -149,7 +149,10 @@ keyset-paginated list) and `/cves/{id}` off the catalog mart; `/search` (full-te
 descriptions, via the snapshot's FTS index); one endpoint per aggregate mart under
 `/aggregates/{severity-trends|weaknesses|remediation|vendors|methodology|exploitability}`
 plus `/aggregates/cwe-top-25` (a ranking over `weakness_mart` for a requested year — no
-extra table); the signal endpoints `/kev/deadlines`, `/activity/recent`, and
+extra table); the signal endpoints `/kev/deadlines` (the KEV worklist ranked
+ransomware-first, `?limit=` for a top-N — issue 146), `/activity/recent` (the console's
+two danger-ranked strands, newly-published and still-active, with NVD's mass-modify days
+collapsed and reported — issue 144; the one endpoint that aggregates at request time) and
 `/stats/headline` off their marts; `/products/lookup` (the "is my version affected?"
 check off `product_lookup_mart` — vendor/product names fold case and `_`↔space, so the
 CPE-token and display forms both match) and `/products/suggest` (ranked autocomplete off

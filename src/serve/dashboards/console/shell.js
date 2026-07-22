@@ -5,7 +5,10 @@
  * loads — and everything below the chrome is built here, once, for every tab to reuse:
  *
  *   relativeChips()   the filter-relative signal chips (#148 finding 4)
- *   cveListHTML()     design D's two-line row, folded so nothing is truncated to uselessness
+ *   cveListHTML()     a list of CVE rows in either accepted form (#143):
+ *   cveRowHTML()        design D's two-line row, for the 470px navigator
+ *   cveWideRowHTML()    B's full-width row, for a list that has the whole pane
+ *   filterRows()      the severity/KEV chip filters, as a predicate over rows
  *   cveDetailHTML()   the shared /cves/{id} detail, rendered in the workbench's right pane
  *   urlWithSelection()/selectionFromUrl()  selection <-> ?cve= (map requirement 1)
  *   workbench()       the split pane's list -> detail wiring over those two
@@ -141,6 +144,24 @@ export function cveRowHTML(row, { rank, chips = [], selected = false } = {}) {
     `</span></div>`;
 }
 
+/* B's full-width row, the second form #143 accepted: the same information set as above,
+ * but on one line because a list that owns the whole pane (the Console overview's KEV
+ * teaser) has the width design D had to fold away. Same data attribute, so selection works
+ * identically wherever the row is used. */
+export function cveWideRowHTML(row, { rank, chips = [], selected = false } = {}) {
+  const signals = chips.filter((c) => c.slot === "signal").map(chipHTML).join("");
+  const severity = chips.filter((c) => c.slot === "severity").map(chipHTML).join("");
+  return `<div class="wrow" role="option" data-cve-id="${esc(row.cve_id ?? "")}" ` +
+    `aria-selected="${selected ? "true" : "false"}" tabindex="0">` +
+    `<span class="rank num">${String(rank).padStart(2, "0")}</span>` +
+    `<span class="cve-id">${esc(row.cve_id ?? "")}</span>` +
+    `<span class="sev">${severity}<b class="score num">${scoreText(row.base_score)}</b></span>` +
+    `<span class="epss">${epssMeterHTML(row.epss_score)}</span>` +
+    `<span class="signals">${signals}</span>` +
+    `<span class="txt">${esc(row.description ?? row.short_description ?? "")}</span>` +
+    `</div>`;
+}
+
 /**
  * Render a list of CVE rows with its filter-relative chips.
  *
@@ -150,21 +171,52 @@ export function cveRowHTML(row, { rank, chips = [], selected = false } = {}) {
  * the skeleton's own `.lhead` strip, not a second wrapper around it, so that an empty
  * header leaves the strip empty and CSS's `:empty` collapses it.
  *
+ * `row` chooses the row form. It is a parameter rather than a second list function because
+ * the chip computation above it — the part with rules in it — must not exist twice: a wide
+ * list and a folded list of the same rows differ in their markup, never in what they say.
+ *
  * @returns {{header: string, list: string}} both empty-safe; header is "" when nothing
  *   is constant across the list, so no strip is drawn
  */
 export function cveListHTML(rows, {
   dimensions = DIMENSIONS, selected = null, empty = "No CVEs match this filter.",
+  row: rowHTML = cveRowHTML,
 } = {}) {
   if (!rows.length) return { header: "", list: `<div class="empty">${esc(empty)}</div>` };
   const chips = relativeChips(rows, dimensions);
   const header = chips.header.length
     ? `<span class="lhead-label">Every row</span>` + chips.header.map(chipHTML).join("")
     : "";
-  const list = rows.map((row, i) => cveRowHTML(row, {
+  const list = rows.map((row, i) => rowHTML(row, {
     rank: i + 1, chips: chips.rows[i], selected: row.cve_id === selected,
   })).join("");
   return { header, list };
+}
+
+/* ---------------------------------------------------------------------- the filters
+ *
+ * The severity/KEV chips narrow whatever list is showing — the recent-activity feed or a
+ * search result — so they are a predicate over rows, not a query parameter: the lists they
+ * filter arrive whole and small (a strand, a page of search hits), and re-fetching to
+ * un-press a chip would make a local decision cost a round trip.
+ */
+
+/**
+ * The rows a set of pressed filter chips leaves showing.
+ *
+ * Severities are OR-ed with each other (nobody means "CRITICAL *and* HIGH" of one CVE) and
+ * AND-ed with KEV. A row whose severity the snapshot never scored is excluded by any
+ * severity filter — "unscored" is not a severity, and letting it match would be claiming
+ * knowledge the pipeline does not have.
+ *
+ * @param {object[]} rows
+ * @param {{kev?: boolean, severities?: Iterable<string>}} filters
+ */
+export function filterRows(rows, { kev = false, severities = [] } = {}) {
+  const wanted = new Set(severities);
+  return rows.filter((row) =>
+    (!kev || row.is_kev === true) &&
+    (!wanted.size || wanted.has(row.base_severity)));
 }
 
 /* ---------------------------------------------------------------------- the detail
@@ -276,7 +328,7 @@ export function urlWithSelection(href, cveId) {
  *
  * Every failure inside here lands on the shared banner rather than an empty right pane.
  */
-export function workbench({ header, list, detail, count, api, idle }) {
+export function workbench({ header, list, detail, count, api, idle, onIdle }) {
   let rows = [];
   let empty;
   let selected = null;
@@ -294,10 +346,15 @@ export function workbench({ header, list, detail, count, api, idle }) {
     }
   };
 
+  /* `onIdle` gets the pane back after it is painted, because some of what an overview
+   * needs cannot be expressed as a string: a chart has to be initialised against a live
+   * element. Passing the element rather than letting the tab query the document keeps the
+   * decoration scoped to the pane the shell just wrote. */
   const showIdle = () => {
     selected = null;
     markSelection();
     detail.innerHTML = typeof idle === "function" ? idle() : (idle ?? "");
+    onIdle?.(detail);
   };
 
   const open = async (cveId) => {
@@ -358,6 +415,14 @@ export function workbench({ header, list, detail, count, api, idle }) {
     start() {
       return render(selectionFromUrl(location.search));
     },
+    /**
+     * Re-paint the idle pane in place, for overview data that arrives after the pane has
+     * already been shown. Writes no history entry (nothing navigated) and does nothing
+     * while a CVE is selected — the detail belongs to the selection, not to the tab.
+     */
+    refreshIdle() {
+      if (selected === null) showIdle();
+    },
     select,
   };
 }
@@ -366,7 +431,7 @@ export function workbench({ header, list, detail, count, api, idle }) {
  * console/index.html, kev.html, products.html). The element ids are the skeleton's own
  * contract — pinned by tests/test_serve_console.py — so the three tabs name them once
  * here rather than repeating the same four lookups each. */
-export function mountWorkbench({ api, idle }) {
+export function mountWorkbench({ api, idle, onIdle }) {
   return workbench({
     header: document.getElementById("list-header"),
     list: document.getElementById("list"),
@@ -374,5 +439,6 @@ export function mountWorkbench({ api, idle }) {
     detail: document.getElementById("detail"),
     api,
     idle,
+    onIdle,
   });
 }

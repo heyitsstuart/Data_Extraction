@@ -842,7 +842,7 @@ def test_kev_deadline_mart_shape(kev_deadline_con):
         "PRAGMA table_info('kev_deadline_mart')").fetchall()]
     assert cols == [
         "cve_id", "kev_date_added", "kev_due_date", "days_until_due", "is_overdue",
-        "known_ransomware_use", "base_severity", "base_score", "epss_score",
+        "known_ransomware_use", "base_severity", "base_score", "epss_score", "epss_band",
         "has_patch_ref", "vulnerability_name", "short_description", "required_action",
     ]
 
@@ -883,6 +883,38 @@ def test_kev_deadline_mart_carries_signals_and_descriptive_text(kev_deadline_con
         "FROM kev_deadline_mart WHERE cve_id = 'CVE-2024-0002'"
     ).fetchone()
     assert row2 == (False, None, None, None, False)
+
+
+def test_kev_deadline_mart_bands_the_epss_probability(kev_deadline_con):
+    # Issue 146: EPSS is bucketed into four near-equal bands at 0.90 / 0.50 / 0.10, because
+    # the raw probability's 180-row wall of "1.000" ranked nothing. The band is canonical
+    # (built here, not derived per request) since it is time-invariant: an EPSS score and
+    # its band change together, at rebuild. Ordinal, so `ORDER BY epss_band DESC` is the
+    # ranking — the *words* for the bands are the frontend's business, the boundaries are
+    # this mart's, and neither is restated in the other layer.
+    bands = dict(kev_deadline_con.execute(
+        "SELECT cve_id, epss_band FROM kev_deadline_mart").fetchall())
+    assert bands["CVE-2024-0001"] == 3          # 0.97531 -> the top band
+    # A KEV CVE with no EPSS at all keeps a NULL band: unscored is not "the lowest band".
+    assert bands["CVE-2024-0002"] is None
+
+
+@pytest.mark.parametrize("score,band", [
+    (0.995, 3), (0.90, 3), (0.8999, 2), (0.50, 2), (0.4999, 1),
+    (0.10, 1), (0.0999, 0), (0.0, 0),
+])
+def test_kev_deadline_mart_band_boundaries_are_inclusive_at_the_cut(silver_root, score, band):
+    # The cuts themselves, pinned: each boundary belongs to the band above it, so a score
+    # of exactly 0.90 is VERY HIGH and 0.8999 is not.
+    write_kev(_KEV_OVERDUE, silver_root=silver_root)
+    write_epss([{"cve_id": "CVE-2024-0001", "epss_score": score,
+                 "epss_percentile": 0.5, "score_date": "2024-03-15"}],
+               silver_root=silver_root)
+    connection = duckdb.connect(":memory:")
+    load_warehouse_from_silver(connection, silver_root)
+    assert _scalar(connection,
+                   "SELECT epss_band FROM kev_deadline_mart WHERE cve_id = 'CVE-2024-0001'"
+                   ) == band
 
 
 def test_kev_deadline_mart_empty_kev_is_empty(con):
@@ -1012,8 +1044,9 @@ def test_headline_stats_mart_shape(con):
         "PRAGMA table_info('headline_stats_mart')").fetchall()]
     assert cols == [
         "total_cves", "critical_count", "high_count", "medium_count", "low_count",
-        "unscored_count", "kev_count", "kev_overdue_count", "patch_reference_share",
-        "scored_coverage_share", "max_published_date", "epss_score_date",
+        "unscored_count", "kev_count", "kev_overdue_count", "kev_unpatched_count",
+        "patch_reference_share", "scored_coverage_share", "max_published_date",
+        "epss_score_date",
     ]
 
 
@@ -1047,6 +1080,25 @@ def test_headline_stats_mart_freshness_and_kev(kev_deadline_con):
     assert kev_overdue == 2                    # 0001 + 0002 are past their 2020 due date
     assert str(max_pub) == "2024-03-01"        # latest published fixture date
     assert str(epss_date) == "2024-03-15"      # the EPSS snapshot's score date
+
+
+def test_headline_stats_mart_counts_the_unpatched_kev_backlog(kev_deadline_con):
+    # Issue 146 retired "KEV overdue" as a KPI — true for 99.6% of the real catalog, a
+    # wolf-cry — in favour of the KEV backlog that can actually move: KEV CVEs with no
+    # patch reference. Both measures are kept in the mart (overdue is still true per-row
+    # context); only the headline promotion changed.
+    kev, overdue, unpatched = kev_deadline_con.execute(
+        "SELECT kev_count, kev_overdue_count, kev_unpatched_count FROM headline_stats_mart"
+    ).fetchone()
+    assert (kev, overdue) == (3, 2)
+    assert unpatched == 2       # 0002 and 0003 carry no Patch reference; 0001 does
+
+
+def test_headline_stats_mart_unpatched_kev_never_accuses_an_unknown_flag(con):
+    # `has_patch_ref` is a proxy — absence of a patch *reference*, owned in the KPI label —
+    # so the count is of CVEs KNOWN to have none. With no KEV catalog there is no backlog:
+    # a real zero over an empty cohort, not missing data.
+    assert _scalar(con, "SELECT kev_unpatched_count FROM headline_stats_mart") == 0
 
 
 def test_headline_stats_mart_freshness_null_when_no_epss(con):

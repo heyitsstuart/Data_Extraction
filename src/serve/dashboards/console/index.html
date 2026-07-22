@@ -4,11 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- No bundle datasets: the console answers from the JSON read API, so no tab pays the
-     35 MB DuckDB-WASM load (the pattern established in issue 151). -->
+     35 MB DuckDB-WASM load (the pattern established in issue 151). The severity trend is
+     ~300 mart rows over HTTP, not an in-browser scan. -->
 <meta name="datasets" content="">
 <title>Console — CVE security console</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="console.css">
+<!-- ECharts, vendored same-origin (issue 145): a CDN unreachable at load time was the
+     whole blank-dashboards bug, and map requirement 3 forbids one at render time. -->
+<script src="../vendor/echarts.min.js"></script>
 </head>
 <body class="console">
 <header class="chead">
@@ -30,7 +34,23 @@
       <input id="q" type="search" autocomplete="off" spellcheck="false"
              placeholder="Search CVE descriptions…" aria-label="Search CVE descriptions">
     </div>
-    <div class="lcount"><span id="list-count">0 rows</span><span>relevance</span></div>
+    <!-- The feed's two strands (issue 144). Static HTML like the tab bar: the navigator's
+         chrome paints even if the module never loads. -->
+    <div class="lstrands" id="strands" role="tablist" aria-label="Recent activity">
+      <button type="button" role="tab" data-strand="new" aria-selected="true">
+        Newly published <span class="n" id="count-new">—</span></button>
+      <button type="button" role="tab" data-strand="active" aria-selected="false">
+        Active &amp; dangerous <span class="n" id="count-active">—</span></button>
+    </div>
+    <div class="lfilters" id="filters" aria-label="Narrow this list">
+      <button type="button" class="chip kev" data-kev aria-pressed="false">KEV</button>
+      <button type="button" class="chip critical" data-severity="CRITICAL" aria-pressed="false">CRITICAL</button>
+      <button type="button" class="chip high" data-severity="HIGH" aria-pressed="false">HIGH</button>
+      <button type="button" class="chip medium" data-severity="MEDIUM" aria-pressed="false">MEDIUM</button>
+      <button type="button" class="chip low" data-severity="LOW" aria-pressed="false">LOW</button>
+    </div>
+    <div class="lnote" id="feed-note"></div>
+    <div class="lcount"><span id="list-count">0 rows</span><span id="list-sort">danger</span></div>
     <div class="lhead" id="list-header"></div>
     <div class="list" id="list" role="listbox" aria-label="Matching CVEs"></div>
   </section>
@@ -38,46 +58,212 @@
 </main>
 
 <script type="module">
-import { boot, showBanner } from "../common.js";
-import { mountWorkbench } from "./shell.js";
+import { boot, showBanner, baseOption, makeChart, renderTable, palette } from "../common.js";
+import { mountWorkbench, filterRows } from "./shell.js";
+import { overviewHTML, trendSeries, trendOption, anomalyNote } from "./overview.js";
 
-/* The right pane when nothing is selected. Issue 153 replaces this with the Console tab's
-   real overview (KPIs incl. #146's unpatched-KEV count, the multi-line severity trend, and
-   the top-5 KEV teaser); the shell owns everything around it. */
-const IDLE = `
-  <div class="cpanel">
-    <h2>Console overview</h2>
-    <p class="sub">Search on the left to inspect a CVE here. The overview panel —
-      headline KPIs, the severity trend and the KEV teaser — lands with issue #153.</p>
-  </div>`;
+/* The Console tab: the shell's split-pane workbench with the recent-activity feed on the
+   left and the overview on the right. Everything with a rule in it lives in shell.js and
+   overview.js as tested pure functions; what is here is the plumbing between them — the
+   listeners, the fetches, and the ECharts init that needs a live element. */
+
+const el = (id) => document.getElementById(id);
+
+// What the left pane is showing. `mode` is which list ("feed" until something is typed),
+// `strand` which half of the feed, and `filters` the pressed chips — which narrow whichever
+// list is showing rather than being a property of one of them.
+const list = {
+  mode: "feed",
+  strand: "new",
+  loaded: false,
+  feed: { new: [], active: [], anomaly_days: [] },
+  results: [],
+  query: "",
+  filters: { kev: false, severities: new Set() },
+};
+
+// What the right pane shows when nothing is selected. Each call fills its own slice, so
+// the overview paints immediately and completes as the responses land; `failed` marks a
+// slice whose call raised the banner, so its panel says so instead of reading as empty.
+const overview = { stats: null, kev: null, trend: null, failed: {} };
 
 boot(async ({ api }) => {
-  const view = mountWorkbench({ api, idle: IDLE });
-  // An empty list before anything is typed is a prompt, not a "no matches" verdict.
-  view.show([], { empty: "Type above to search the catalog." });
+  const view = mountWorkbench({
+    api,
+    idle: () => overviewHTML(overview),
+    onIdle: paintTrend,
+  });
+
+  /* A row inside the overview's KEV teaser selects like a row in the navigator: the
+     teaser is a list of the same rows, so activating one must open the same detail rather
+     than being a link that leaves the tab — by click and, since the rows are focusable
+     options, by Enter/Space too (the parity rule the shell's own list already keeps). */
+  const openTeaserRow = (event) => {
+    const row = event.target.closest?.(".wrow[data-cve-id]");
+    if (!row) return;
+    if (event.type === "keydown") {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+    }
+    view.select(row.dataset.cveId);
+  };
+  el("detail").addEventListener("click", openTeaserRow);
+  el("detail").addEventListener("keydown", openTeaserRow);
+
+  paintList(view);
   await view.start();
 
-  const input = document.getElementById("q");
+  // --- the left pane -------------------------------------------------------------------
+  // Bound before the data is fetched: a console whose controls are dead until the last
+  // response lands is a console that looks broken for as long as the network is slow.
+
   let pending;
-  input.addEventListener("input", () => {
+  el("q").addEventListener("input", () => {
     clearTimeout(pending);
     // Debounced: /search is a full-text query per keystroke otherwise.
     pending = setTimeout(async () => {
-      const q = input.value.trim();
-      if (!q) {
-        view.show([], { empty: "Type above to search the catalog." });
+      const q = el("q").value.trim();
+      if (!q) {                      // clearing the box returns to the feed, not to nothing
+        list.mode = "feed";
+        paintList(view);
         return;
       }
       try {
         const { items } = await api(`/search?q=${encodeURIComponent(q)}&limit=50`);
-        view.show(items ?? [], { empty: `Nothing in the catalog matches “${q}”.` });
+        list.mode = "search";
+        list.query = q;
+        list.results = items ?? [];
+        paintList(view);
       } catch (err) {
         // The list keeps its last good rows; the banner carries the failure (map req 2).
         showBanner(`Search failed: ${err.message}`);
       }
     }, 250);
   });
+
+  el("strands").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-strand]");
+    if (!button) return;
+    list.strand = button.dataset.strand;
+    // Picking a strand is also how you leave a search: the feed is what strands belong to.
+    list.mode = "feed";
+    el("q").value = "";
+    paintList(view);
+  });
+
+  el("filters").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const severity = button.dataset.severity;
+    if (!severity) {
+      list.filters.kev = !list.filters.kev;
+    } else if (list.filters.severities.has(severity)) {
+      list.filters.severities.delete(severity);
+    } else {
+      list.filters.severities.add(severity);
+    }
+    paintList(view);
+  });
+
+  // The overview's calls and the feed run in parallel and land independently: a slow or
+  // failing one must not hold the rest of the console blank.
+  /* Each slice repaints as it lands — that is what makes the pane fill in rather than
+     stay blank until the slowest of the four returns. refreshIdle() is a no-op once a CVE
+     is selected, so a deep-linked ?cve= is never overwritten by late-arriving KPIs. */
+  const slice = async (key, what, path, apply) => {
+    try {
+      apply(await api(path));
+    } catch (err) {
+      // Two places, one failure: the banner says what went wrong (map requirement 2) and
+      // the panel that has no data says so where the data would have been.
+      overview.failed[key] = true;
+      showBanner(`Could not load ${what}: ${err.message}`);
+    }
+    view.refreshIdle();
+  };
+
+  await Promise.all([
+    slice("feed", "the recent-activity feed", "/activity/recent", (feed) => {
+      list.feed = feed;
+      list.loaded = true;
+      paintList(view);
+    }),
+    slice("stats", "the catalog KPIs", "/stats/headline", (stats) => {
+      overview.stats = stats;
+    }),
+    slice("kev", "the KEV teaser", "/kev/deadlines?limit=5", ({ items }) => {
+      overview.kev = items ?? [];
+    }),
+    slice("trend", "the severity trend", "/aggregates/severity-trends", ({ items }) => {
+      overview.trend = trendSeries(items ?? []);
+    }),
+  ]);
 });
+
+/** Push the current list state into the shell's navigator and its chrome. */
+function paintList(view) {
+  const showingFeed = list.mode === "feed";
+  const rows = showingFeed ? (list.feed[list.strand] ?? []) : list.results;
+  const filtered = filterRows(rows, list.filters);
+  const filtering = list.filters.kev || list.filters.severities.size;
+
+  view.show(filtered, { empty: emptyText(showingFeed, rows.length, filtering) });
+  el("list-sort").textContent = showingFeed ? "danger" : "relevance";
+  // Em dashes until the feed lands: "0" would be a claim about the window, not a spinner.
+  el("count-new").textContent = list.loaded ? list.feed.new.length : "—";
+  el("count-active").textContent = list.loaded ? list.feed.active.length : "—";
+  for (const button of el("strands").querySelectorAll("button[data-strand]")) {
+    button.setAttribute("aria-selected",
+                        String(showingFeed && button.dataset.strand === list.strand));
+  }
+  for (const button of el("filters").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.severity
+      ? list.filters.severities.has(button.dataset.severity)
+      : list.filters.kev));
+  }
+  // The suppression statement belongs to the strand it applies to (issue 144): the feed's
+  // dropped re-stamp days say nothing about a search result.
+  el("feed-note").textContent =
+    showingFeed && list.strand === "active" ? anomalyNote(list.feed.anomaly_days) : "";
+}
+
+/* Why a list is empty is not one state: still loading, failed, nothing matched the chips
+   and nothing matched the query are four different things to say — and an empty window is
+   a claim about the data that must not be made before the data arrives. */
+function emptyText(showingFeed, total, filtering) {
+  if (filtering && total) return "No CVEs in this list match the pressed filters.";
+  if (!showingFeed) return `Nothing in the catalog matches “${list.query ?? ""}”.`;
+  if (overview.failed.feed) return "The recent-activity feed could not be loaded.";
+  if (!list.loaded) return "Loading the recent-activity feed…";
+  return list.strand === "new"
+    ? "No CVEs were published in the snapshot's trailing window."
+    : "No older CVEs were both modified in the window and carry a danger signal.";
+}
+
+let trendChart = null;
+
+/** Draw the severity trend into the overview pane the shell has just painted. */
+function paintTrend(pane) {
+  const target = pane.querySelector("#sev-chart");
+  if (!target || !overview.trend) return;
+  // The pane is re-rendered whenever a slice lands or the reader returns from a detail, so
+  // the element this drew into last time is gone. Dispose that instance rather than leaving
+  // a chart (and its resize observer) attached to a node no longer in the document.
+  trendChart?.dispose();
+  const p = palette();
+  trendChart = makeChart(target, trendOption(
+    overview.trend, { base: baseOption(), colors: p.severity, ink: p.ink }));
+  // The non-colour reading, always available beside the chart: the severity ramp is
+  // ordinal, so adjacent lines are close by construction and colour alone cannot be the
+  // only way to read this.
+  renderTable(pane.querySelector("#sev-table"),
+              ["month", ...overview.trend.series.map((s) => s.name)],
+              overview.trend.labels.map((month, i) => Object.fromEntries([
+                ["month", month],
+                ...overview.trend.series.map((s) => [s.name, s.data[i]]),
+              ])),
+              { summary: "View the trend as a table" });
+}
 </script>
 </body>
 </html>

@@ -4,8 +4,8 @@ The console is the redesigned frontend accepted in #143 (design D) and specified
 five deep-linkable tabs over two layout archetypes, sharing one CVE-detail component, one
 row component, one filter-relative chip helper and one error surface. Its *pure* primitives
 — the chips, the row, the detail, and the selection/URL mapping the deep links ride on —
-are unit-tested under ``node --test`` (tests/js/shell.test.mjs, driven from here so one
-``pytest`` run covers both). The DOM plumbing between them (click and popstate listeners,
+are unit-tested under ``node --test`` (everything in tests/js/ — the shell's primitives and
+the Console tab's overview — driven from here so one ``pytest`` run covers both languages). The DOM plumbing between them (click and popstate listeners,
 innerHTML writes) has no automated cover: per issue 138's standing decision there is no
 browser automation in this suite, so it is verified by driving a real browser by hand.
 
@@ -166,6 +166,52 @@ def test_pages_load_no_third_party_assets(client):
 def test_pages_never_hardcode_bundle_urls_or_snapshot_ids(client):
     for name, _ in TABS:
         assert "/bundle/" not in _page(client, name), name
+
+
+# --- the Console tab (issue 153) --------------------------------------------------------
+
+def test_the_console_tab_names_the_four_endpoints_it_reads(client):
+    # The tab's data dependencies, pinned like vendors.html's: the recent-activity feed
+    # (#144), the KPI row, the trend, and the top of the KEV ranking (#146). A rename on
+    # either side fails here rather than silently emptying a panel in a browser.
+    html = _page(client, "index.html")
+    for path in ("/activity/recent", "/stats/headline", "/aggregates/severity-trends",
+                 "/kev/deadlines?limit=5"):
+        assert path in html, path
+    for r in (client.get("/activity/recent"), client.get("/kev/deadlines?limit=5"),
+              client.get("/stats/headline"), client.get("/aggregates/severity-trends")):
+        assert r.status_code == 200
+
+
+def test_the_console_tab_charts_from_the_vendored_echarts(client):
+    # Map requirement 3: no chart may depend on a CDN at render time. This is the first
+    # console tab with a chart, so it is the first to load ECharts — same-origin (#145).
+    assert 'src="../vendor/echarts.min.js"' in _page(client, "index.html")
+    r = client.get("/dashboards/vendor/echarts.min.js")
+    assert r.status_code == 200 and "javascript" in r.headers["content-type"]
+
+
+def test_the_console_tab_ships_its_navigator_chrome_in_static_html(client):
+    # The strand switch and the filter chips are chrome, so like the tab bar and the banner
+    # they paint before any module runs (map requirement 2).
+    html = _page(client, "index.html")
+    assert 'data-strand="new"' in html and 'data-strand="active"' in html
+    assert 'data-severity="CRITICAL"' in html and "data-kev" in html
+
+
+def test_the_console_tab_and_its_modules_are_served(client):
+    for asset in ("index.html", "overview.js"):
+        r = client.get(f"/dashboards/console/{asset}")
+        assert r.status_code == 200, asset
+
+
+def test_the_overview_dashboard_the_console_tab_replaces_is_retired(client):
+    # Issue 153 folds the old /dashboards/index.html overview into this tab. The URL keeps
+    # answering as a forwarding address (tests/test_serve_dashboards.py pins that), but it
+    # is no longer a dashboard: it declares no datasets and draws nothing.
+    legacy = client.get("/dashboards/index.html").text
+    assert "console/index.html" in legacy
+    assert "echarts" not in legacy
 
 
 def test_the_shell_module_and_stylesheet_are_served(client):

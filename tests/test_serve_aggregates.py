@@ -32,7 +32,7 @@ from src.silver.kev import write_kev
 from src.silver.legacy_union import transform_legacy_records
 from src.silver.writer import write_silver
 
-from tests.test_load_warehouse import _CVE, _CPE, _CVSS, _CPE_DICT
+from tests.test_load_warehouse import _CVE, _CPE, _CVSS, _CPE_DICT, _cvss
 
 # KEV on all three CVEs: 0001 and 0003 due in 2020 (overdue as of any rebuild), 0002 due
 # 2999 (never overdue) — so the deadline endpoint serves both branches deterministically,
@@ -101,24 +101,73 @@ def _iso(d):
     return d.isoformat() + "T00:00:00"
 
 
+# The miniature of the real feed problem, sized so the two halves of the anomaly rule can
+# be told apart (issue 144). Against a catalog of 240 and a median of one modification a
+# day, the re-stamp day (60 CVEs, 25% of the catalog) trips both the relative and the
+# absolute test, while the busy day (11 CVEs, 4.6%) trips only the relative one — the
+# proportions of a real snapshot, where organic days peak near 0.3% of the catalog and a
+# reindex re-stamps ~96% of it.
+_ANOMALY_ROWS = 60
+_BUSY_ROWS = 11
+_CATALOG_SIZE = 240
+
+
+def _rec(cve_id, published_days_ago, modified_days_ago=None, description="x"):
+    today = date.today()
+    record = {"cve_id": cve_id, "descriptions": description,
+              "published": _iso(today - timedelta(days=published_days_ago)),
+              "vuln_status": "Analyzed", "source_identifier": "nvd@nist.gov",
+              "references": [], "cwe": []}
+    if modified_days_ago is not None:
+        record["last_modified"] = _iso(today - timedelta(days=modified_days_ago))
+        record["vuln_status"] = "Modified"
+    return record
+
+
+def _rec_kev(cve_id):
+    return {"cve_id": cve_id, "vendor_project": "V", "product": "P",
+            "vulnerability_name": f"{cve_id} flaw", "date_added": "2024-01-01",
+            "short_description": "d.", "required_action": "Patch.",
+            "due_date": "2030-01-01", "known_ransomware_use": False}
+
+
 @pytest.fixture(scope="module")
 def recent_client(tmp_path_factory):
-    """A snapshot whose CVEs straddle the trailing window, for the recent-activity feed."""
-    today = date.today()
+    """A snapshot shaped like the real feed problem (issue 144).
+
+    Straddles the trailing window, mixes dangerous and dull modifications, and re-stamps a
+    dozen CVEs on one day — the miniature of the mass-modify that made the raw mart useless.
+    """
     cves = [
-        # Published 2 days ago, never modified -> in the window as 'new'.
-        {"cve_id": "CVE-REC-NEW", "descriptions": "recent", "published": _iso(today - timedelta(days=2)),
-         "vuln_status": "Analyzed", "source_identifier": "nvd@nist.gov", "references": [], "cwe": []},
-        # Published far outside the window but modified 5 days ago -> in as 'modified'.
-        {"cve_id": "CVE-REC-MOD", "descriptions": "touched", "published": _iso(today - timedelta(days=100)),
-         "last_modified": _iso(today - timedelta(days=5)), "vuln_status": "Modified",
-         "source_identifier": "nvd@nist.gov", "references": [], "cwe": []},
-        # Both dates far outside the window -> excluded from the feed (but in the catalog).
-        {"cve_id": "CVE-REC-OLD", "descriptions": "stale", "published": _iso(today - timedelta(days=400)),
-         "last_modified": _iso(today - timedelta(days=300)), "vuln_status": "Analyzed",
-         "source_identifier": "nvd@nist.gov", "references": [], "cwe": []},
+        _rec("CVE-REC-NEW", 2, description="recent"),
+        _rec("CVE-REC-NEWKEV", 1, description="recent and exploited"),
+        # Published long ago, modified inside the window, and dangerous: the "old but
+        # crucial" catch the second strand exists for.
+        _rec("CVE-REC-MOD", 100, 5, description="touched and exploited"),
+        _rec("CVE-REC-CRIT", 100, 6, description="touched and critical"),
+        # Modified inside the window but carrying no danger signal at all -> not a strand.
+        _rec("CVE-REC-DULL", 100, 7, description="touched, uninteresting"),
+        # Both dates outside the window -> in the catalog, absent from the feed.
+        _rec("CVE-REC-OLD", 400, 300, description="stale"),
     ]
-    root = _publish(tmp_path_factory.mktemp("recent"), cves, [], [], [], [], [], [])
+    # The re-stamp day: a quarter of the catalog modified at once. Every row on it would
+    # qualify as dangerous-and-active — suppression is the only thing keeping them out.
+    cves += [_rec(f"CVE-REC-R{n:02d}", 200, 3, description="re-stamped")
+             for n in range(_ANOMALY_ROWS)]
+    # The busy day: well above the window's median, but nowhere near a catalog-wide event.
+    # These are real work and must survive.
+    cves += [_rec(f"CVE-REC-B{n:02d}", 200, 4, description="a busy day")
+             for n in range(_BUSY_ROWS)]
+    # Filler outside the window, so the catalog is much larger than any one day's activity
+    # — the proportion the absolute half of the rule is measured against.
+    cves += [_rec(f"CVE-REC-F{n:03d}", 400, description="old")
+             for n in range(_CATALOG_SIZE - len(cves))]
+    kev = [_rec_kev(c) for c in ["CVE-REC-NEWKEV", "CVE-REC-MOD"]
+           + [f"CVE-REC-R{n:02d}" for n in range(_ANOMALY_ROWS)]
+           + [f"CVE-REC-B{n:02d}" for n in range(_BUSY_ROWS)]]
+    cvss = [_cvss("CVE-REC-CRIT", "3.1", "Primary", "nvd@nist.gov", "CVSS:3.1/x", 9.1,
+                  "CRITICAL")]
+    root = _publish(tmp_path_factory.mktemp("recent"), cves, [], cvss, [], kev, [], [])
     with TestClient(create_app(root)) as c:
         yield c
 
@@ -267,17 +316,34 @@ def test_cwe_top25_limit_truncates_the_ranking(client):
 
 # --- KEV deadlines ----------------------------------------------------------------------
 
-def test_kev_deadlines_serves_the_worklist_in_due_date_order(client):
+def test_kev_deadlines_ranks_ransomware_first_not_the_deadline(client):
+    # Issue 146: the deadline is context, not the ranking — 99.6% of the real worklist is
+    # past due, so due-date order is three years of ties in id order. 0001 leads on
+    # ransomware use (the binary "weaponized now" signal) despite 0003 being the newer
+    # deadline; the two rows with nothing to rank on fall back to the id.
     items = _items(client, "/kev/deadlines")
-    # Ordered by due date: the two 2020 deadlines first, the 2999 one last.
     assert [i["cve_id"] for i in items] == [
-        "CVE-2024-0001", "CVE-2024-0003", "CVE-2024-0002"]
-    overdue, upcoming = items[0], items[2]
-    assert overdue["is_overdue"] is True and overdue["days_until_due"] < 0
+        "CVE-2024-0001", "CVE-2024-0002", "CVE-2024-0003"]
+    lead = items[0]
+    assert lead["known_ransomware_use"] is True
+    assert lead["epss_band"] == 3                  # 0.97531 -> the top band
+    # The deadline maths still rides along per row, for both branches.
+    assert lead["is_overdue"] is True and lead["days_until_due"] < 0
+    upcoming = next(i for i in items if i["cve_id"] == "CVE-2024-0002")
     assert upcoming["is_overdue"] is False and upcoming["days_until_due"] > 0
-    assert overdue["known_ransomware_use"] is True
-    assert overdue["vulnerability_name"] == "Apache Syncope RCE"
-    assert overdue["kev_due_date"] == "2020-01-01"   # dates serialize as ISO strings
+    assert lead["vulnerability_name"] == "Apache Syncope RCE"
+    assert lead["kev_due_date"] == "2020-01-01"    # dates serialize as ISO strings
+
+
+def test_kev_deadlines_limit_serves_the_top_of_the_ranking(client):
+    # What the Console tab's KEV teaser fetches (issue 153): the five most dangerous, not
+    # the whole worklist and not the five soonest due.
+    assert [i["cve_id"] for i in _items(client, "/kev/deadlines?limit=1")] == [
+        "CVE-2024-0001"]
+    # Omitted, the whole worklist is served — the KEV tab wants all of it.
+    assert len(_items(client, "/kev/deadlines")) == 3
+    assert client.get("/kev/deadlines?limit=0").status_code == 422
+    assert client.get("/kev/deadlines?limit=201").status_code == 422
 
 
 def test_kev_deadlines_null_signal_cohort_survives(client):
@@ -286,24 +352,107 @@ def test_kev_deadlines_null_signal_cohort_survives(client):
     assert row["base_severity"] is None
     assert row["base_score"] is None
     assert row["epss_score"] is None
+    # And no EPSS means no band: unscored is not "the lowest band" (issue 146).
+    assert row["epss_band"] is None
 
 
-# --- recent activity --------------------------------------------------------------------
+# --- recent activity: the two danger-ranked strands (issue 144) -------------------------
+# The one endpoint that aggregates at request time. NVD's mass-modifies (~337k CVEs
+# re-stamped in a day) make the raw mart unreadable as a feed, so the noise treatment is a
+# serve-layer reading of the data and the pipeline stays untouched.
 
-def test_recent_activity_serves_the_window_most_recent_first(recent_client):
-    items = _items(recent_client, "/activity/recent")
-    assert [(i["cve_id"], i["activity_kind"]) for i in items] == [
-        ("CVE-REC-NEW", "new"), ("CVE-REC-MOD", "modified")]
-    # Unenriched feed rows keep NULL signals (coverage gap visible, not dropped).
-    assert items[0]["base_severity"] is None
-    assert items[0]["is_kev"] is False
-    assert items[0]["epss_score"] is None
+def _feed(client, **params):
+    r = client.get("/activity/recent", params=params or None)
+    assert r.status_code == 200
+    return r.json()
+
+
+def test_recent_activity_splits_new_from_still_active(recent_client):
+    feed = _feed(recent_client)
+    # Strand one is what actually landed in the window, ranked by danger: the KEV CVE
+    # leads even though the other was published on the same side of the window.
+    assert [i["cve_id"] for i in feed["new"]] == ["CVE-REC-NEWKEV", "CVE-REC-NEW"]
+    assert {i["activity_kind"] for i in feed["new"]} == {"new"}
+    # Strand two is "old but crucial": modified in the window AND dangerous. CVE-REC-DULL
+    # was modified just as recently and is not in it — a modification is not a signal.
+    active = [i["cve_id"] for i in feed["active"]]
+    assert "CVE-REC-MOD" in active and "CVE-REC-CRIT" in active
+    assert "CVE-REC-DULL" not in active
+    assert "CVE-REC-OLD" not in active, "outside the window entirely"
+
+
+def test_recent_activity_qualifies_the_active_strand_by_danger_not_by_recency(recent_client):
+    active = {i["cve_id"]: i for i in _feed(recent_client)["active"]}
+    # Two different ways of being dangerous, both admitted: known-exploited, and a
+    # CRITICAL headline score. (EPSS >= the HIGH band is the third.)
+    assert active["CVE-REC-MOD"]["is_kev"] is True
+    assert active["CVE-REC-CRIT"]["base_severity"] == "CRITICAL"
+    assert "CVE-REC-DULL" not in active
+
+
+def test_recent_activity_collapses_a_mass_modify_day_and_says_so(recent_client):
+    # The whole point: 60 KEV CVEs re-stamped on one day are every bit as "dangerous and
+    # recently active" as CVE-REC-MOD, and a feed that lists them is reindex noise wearing
+    # a danger badge. They are dropped, and the day is reported so a page can state what it
+    # is not showing rather than silently swallowing it.
+    feed = _feed(recent_client, limit=200)
+    assert [i["day"] for i in feed["anomaly_days"]] == [
+        (date.today() - timedelta(days=3)).isoformat()]
+    assert feed["anomaly_days"][0]["modified_count"] == _ANOMALY_ROWS
+    restamped = [i["cve_id"] for i in feed["new"] + feed["active"]
+                 if i["cve_id"].startswith("CVE-REC-R")]
+    assert restamped == []
+
+
+def test_recent_activity_keeps_a_merely_busy_day(recent_client):
+    # The other half of the rule, and the one real data forced: on the 2026-07-21 snapshot
+    # the relative test alone flagged six ordinary days (402–1,195 modifications against a
+    # median of 36) and would have dropped a third of the window's activity as noise. A day
+    # is a re-stamp only if it ALSO covers a share of the catalog no curation process
+    # reaches — 11 of 240 here is far above the median and nowhere near that, so the rows
+    # on it are real work and stay.
+    feed = _feed(recent_client, limit=200)
+    assert (date.today() - timedelta(days=4)).isoformat() not in [
+        i["day"] for i in feed["anomaly_days"]]
+    busy = [i["cve_id"] for i in feed["active"] if i["cve_id"].startswith("CVE-REC-B")]
+    assert len(busy) == _BUSY_ROWS
+
+
+def test_recent_activity_dates_a_row_by_its_own_activity(recent_client):
+    # A row's activity day is the date of the thing that happened to it — publication for a
+    # newly-landed CVE, the modification for a re-touched one — never the later of the two.
+    # Dating a new CVE by a later re-stamp would sort it by, and suppress it with, an event
+    # that has nothing to do with its landing.
+    feed = _feed(recent_client, limit=200)
+    new = {i["cve_id"]: i for i in feed["new"]}
+    assert new["CVE-REC-NEW"]["activity_day"] == new["CVE-REC-NEW"]["published_date"]
+    active = {i["cve_id"]: i for i in feed["active"]}
+    assert active["CVE-REC-MOD"]["activity_day"] == active["CVE-REC-MOD"]["last_modified_date"]
+    assert active["CVE-REC-MOD"]["published_date"] < active["CVE-REC-MOD"]["activity_day"]
+
+
+def test_recent_activity_rows_carry_what_a_triage_row_shows(recent_client):
+    # The feed's rows and the /search rows the same list component renders must be the same
+    # shape, so the mart's columns are served with the catalog's folded in beside them.
+    row = next(i for i in _feed(recent_client)["active"] if i["cve_id"] == "CVE-REC-CRIT")
+    assert row["description"] == "touched and critical"
+    assert row["base_score"] == 9.1
+    assert row["known_ransomware_use"] is False
+    assert row["published_date"] and row["last_modified_date"]
+
+
+def test_recent_activity_strands_are_bounded_per_strand(recent_client):
+    feed = _feed(recent_client, limit=1)
+    assert [i["cve_id"] for i in feed["new"]] == ["CVE-REC-NEWKEV"]
+    assert len(feed["active"]) == 1
+    assert recent_client.get("/activity/recent?limit=0").status_code == 422
+    assert recent_client.get("/activity/recent?limit=201").status_code == 422
 
 
 def test_recent_activity_outside_window_is_an_empty_feed(client):
-    # The 2024-dated warehouse has nothing in any current trailing window: an empty feed,
-    # not an error and not stale rows.
-    assert _items(client, "/activity/recent") == []
+    # The 2024-dated warehouse has nothing in any current trailing window: empty strands,
+    # not an error and not stale rows — and no day can be anomalous in an empty window.
+    assert _feed(client) == {"anomaly_days": [], "new": [], "active": []}
 
 
 # --- headline stats ---------------------------------------------------------------------
@@ -317,6 +466,9 @@ def test_headline_stats_serves_the_single_kpi_row_as_an_object(client):
     assert stats["unscored_count"] == 2          # the NULL-severity bucket, explicit
     assert stats["kev_count"] == 3
     assert stats["kev_overdue_count"] == 2       # 0001 and 0003 are past due; 0002 is not
+    # Issue 146 promoted the movable backlog — KEV with no patch reference — over overdue,
+    # which is true of almost everything. Both are served; the console headlines this one.
+    assert stats["kev_unpatched_count"] == 2     # 0002 and 0003 carry no Patch reference
     assert stats["patch_reference_share"] == pytest.approx(0.3333)
     assert stats["scored_coverage_share"] == pytest.approx(0.3333)
     assert stats["max_published_date"] == "2024-03-01"
