@@ -196,7 +196,15 @@ test("the KPI tiles count ransomware off the rows and the rest off the KPI mart"
   assert.equal(by["No patch reference"], "3");
   // A NULL flag is unknown, never counted as a yes — the shell's rule, applied to a total.
   assert.equal(by["Ransomware-linked"], "2");
-  assert.equal(by["Past CISA due date"], "4");
+});
+
+test("overdue is not a tile — issue 146 retired it as a KPI, hint or no hint", () => {
+  // It is true of 99.6% of this catalog, so as a headline it cries wolf. A tile IS a
+  // headline whatever caption sits under it; the share belongs in the prose that explains
+  // why the deadline is not the ranking, and the Console tab's KPI row omits it too.
+  const tiles = kevKpiTiles({ kev_count: 4, kev_unpatched_count: 3, kev_overdue_count: 4 },
+                            [ROW]);
+  assert.equal(tiles.find((t) => /overdue|due date/i.test(t.label)), undefined);
 });
 
 test("the tiles wait for the mart rather than printing zeroes it never claimed", () => {
@@ -212,6 +220,14 @@ test("the ranking note derives the overdue share instead of hardcoding the wolf-
   assert.ok(rankingNote(null).includes("ransomware"),
             "the ranking is knowable without the mart; only the share is not");
   assert.ok(!rankingNote(null).includes("%"));
+});
+
+test("a share the mart never counted is not reported as zero percent", () => {
+  // `?? 0` here would print "0.0% of this catalog is already past due" — a claim about the
+  // KEV backlog that nothing in the snapshot supports.
+  const note = rankingNote({ kev_count: 1651, kev_overdue_count: null });
+  assert.ok(!note.includes("%"), note);
+  assert.ok(note.includes("almost every entry here is already past due"));
 });
 
 // -------------------------------------------------------------------------- the idle pane
@@ -236,6 +252,11 @@ test("the idle pane prints an absent measure as an absence, never as a zero", ()
                                       kev_overdue_count: null }, rows: [] });
   assert.ok(!html.includes("undefined") && !html.includes("null"));
   assert.ok(html.includes("—"));
-  assert.equal(html.includes("callout"), false,
-               "and the headline it cannot compute is not printed half-formed");
+});
+
+test("the idle pane does not repeat the headline the page prints above the list", () => {
+  // The header KPI lives in the strip over the worklist (#154 asked for it there). The same
+  // sentence again in the right pane is not twice as much information.
+  const stats = { kev_count: 1651, kev_unpatched_count: 986, kev_overdue_count: 1645 };
+  assert.ok(!kevIdleHTML({ stats, rows: [ROW] }).includes(kevHeadline(stats)));
 });

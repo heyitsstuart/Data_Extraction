@@ -21,7 +21,8 @@
  */
 
 import { esc } from "../common.js";
-import { DIMENSIONS, cveRowHTML, chipHTML, kpiRowHTML, num, pct } from "./shell.js";
+import { DIMENSIONS, cveRowHTML, chipHTML, kpiRowHTML, panelHTML, pendingHTML, num, pct }
+  from "./shell.js";
 
 /* The words for kev_deadline_mart's ordinal epss_band, most probable first. The cut points
  * are NOT here; they are in marts.sql, where the ordinal is computed once. */
@@ -55,7 +56,7 @@ export function epssPercentText(score) {
  * beside it in the row, exactly as the CVSS score rides beside the severity chip (#146). */
 const bandDimension = {
   key: "epss", slot: "epss",
-  read: (row) => (row.epss_band === undefined ? null : row.epss_band),
+  read: (row) => row.epss_band ?? null,
   chip: (band) => {
     const label = bandLabel(band);
     // No band chips nothing: "unscored" is not the bottom band, and the row still says so
@@ -104,10 +105,16 @@ export function dueText({ days_until_due: days } = {}) {
  */
 export function kevEvidenceHTML(row, chips = []) {
   const band = chips.filter((c) => c.slot === "epss").map(chipHTML).join("");
+  // The rounded percent is a reading, not the measurement: it is capped at 99% and floored
+  // at <1%, so the row carries the probability itself on the number's title — the same way
+  // the Console feed's meter does. Nothing the console shows is the only place a value can
+  // be read at full precision (the detail pane prints it to three decimals).
+  const exact = row.epss_score === null || row.epss_score === undefined
+    ? "" : ` title="EPSS ${row.epss_score.toFixed(5)}"`;
   // The literal word EPSS: this row already wears a severity chip, and "HIGH" has to say
   // which of the two scales it is speaking on.
   return `<span class="epssband"><span class="muted">EPSS</span>${band}` +
-    `<b class="num pctv">${epssPercentText(row.epss_score)}</b></span>` +
+    `<b class="num pctv"${exact}>${epssPercentText(row.epss_score)}</b></span>` +
     `<span class="due muted">${esc(dueText(row))}</span>`;
 }
 
@@ -177,6 +184,9 @@ export function kevKpiTiles(stats, rows) {
     { label: "No patch reference", value: num(stats.kev_unpatched_count),
       hint: "the movable backlog" },
   ];
+  // Deliberately no overdue tile. Issue 146 retired "overdue" AS A KPI — it is true of
+  // 99.6% of this catalog — and a tile is a KPI whatever its hint says. The share appears
+  // once, in the prose below that explains why the deadline is not the ranking.
   if (rows) {
     tiles.push({
       label: "Ransomware-linked",
@@ -184,30 +194,27 @@ export function kevKpiTiles(stats, rows) {
       hint: "weaponized now — ranked first",
     });
   }
-  tiles.push({ label: "Past CISA due date", value: num(stats.kev_overdue_count),
-               hint: "context, not a ranking" });
   return tiles;
 }
 
-/** Why the list is in this order, and why the deadline is not what puts it there. */
+/**
+ * Why the list is in this order, and why the deadline is not what puts it there.
+ *
+ * This is the one place the overdue count is stated (issue 146 retired it as a KPI), and
+ * only when the mart actually counted it: a missing measure leaves the sentence saying
+ * "almost every entry", never a `?? 0` that would report a catalog 0.0% past due.
+ */
 export function rankingNote(stats) {
   const order = "Ranked ransomware use first — the binary “weaponized right now” signal — " +
     "then the EPSS band, then the CVSS base score, then the CVE id.";
-  const share = stats && stats.kev_count
-    ? pct((stats.kev_overdue_count ?? 0) / stats.kev_count) : null;
-  if (share === null || share === "—") {
-    return `${order} The CISA deadline is deliberately not the ranking: almost every ` +
-      `entry here is already past due, so ordering by it buries whatever is being ` +
-      `exploited today under years of equally-late rows.`;
-  }
-  return `${order} The CISA deadline is deliberately not the ranking: ${share} of this ` +
-    `catalog is already past due, so ordering by it buries whatever is being exploited ` +
-    `today under years of equally-late rows.`;
+  const overdue = stats?.kev_overdue_count;
+  const subject = stats?.kev_count && overdue !== null && overdue !== undefined
+    ? `${pct(overdue / stats.kev_count)} of this catalog is`
+    : "almost every entry here is";
+  return `${order} The CISA deadline is deliberately not the ranking: ${subject} already ` +
+    `past due, so ordering by it buries whatever is being exploited today under years of ` +
+    `equally-late rows.`;
 }
-
-const panel = (title, sub, body) =>
-  `<div class="cpanel"><h2>${esc(title)}</h2>` +
-  (sub ? `<p class="sub">${esc(sub)}</p>` : "") + body + `</div>`;
 
 /**
  * The right pane while nothing is selected: what this worklist is, and how to read it.
@@ -215,16 +222,16 @@ const panel = (title, sub, body) =>
  * Same contract as the Console's overview — each slice paints as it lands, and a slice that
  * FAILED says so where its data would have been rather than showing an empty box that reads
  * as "no data" (the failure itself is on the shared banner, map requirement 2).
+ *
+ * kevHeadline() is deliberately NOT repeated here: the page paints it into the strip above
+ * the list, where the ticket's header KPI belongs, and the same sentence twice on one screen
+ * is not twice as much information.
  */
 export function kevIdleHTML({ stats = null, rows = null, failed = {} } = {}) {
-  const pending = (what, name) => failed[name]
-    ? `<div class="empty">${esc(what)} could not be loaded — see the banner above.</div>`
-    : `<div class="spinner">Loading ${esc(what)}…</div>`;
+  const pending = (what, name) => pendingHTML(what, failed[name]);
 
-  const headline = kevHeadline(stats);
   const kpis = stats
-    ? kpiRowHTML(kevKpiTiles(stats, rows)) +
-      (headline ? `<p class="callout">${esc(headline)}</p>` : "")
+    ? kpiRowHTML(kevKpiTiles(stats, rows))
     : pending("the KEV KPIs", "stats");
 
   const legend = rows
@@ -237,13 +244,14 @@ export function kevIdleHTML({ stats = null, rows = null, failed = {} } = {}) {
       `</tbody></table>`
     : pending("the worklist", "worklist");
 
-  return panel("KEV worklist", "CISA's known-exploited catalog, most dangerous first.", kpis) +
-    panel("How this list is ordered", "", `<p>${esc(rankingNote(stats))}</p>`) +
+  return panelHTML("KEV worklist", "CISA's known-exploited catalog, most dangerous first.",
+                   kpis) +
+    panelHTML("How this list is ordered", "", `<p>${esc(rankingNote(stats))}</p>`) +
     // The ranges are printed at the same whole percent the rows are, which is also why a
     // band's top and its successor's bottom can read as the same number: the cut is on the
     // probability, and two rows either side of it round to one displayed percent.
-    panel("EPSS bands",
-          "The band a row wears is the ordinal the warehouse bucketed it into; the range " +
-          "beside it is what that band spans in this worklist, at the whole percents the " +
-          "rows themselves show.", legend);
+    panelHTML("EPSS bands",
+              "The band a row wears is the ordinal the warehouse bucketed it into; the " +
+              "range beside it is what that band spans in this worklist, at the whole " +
+              "percents the rows themselves show.", legend);
 }

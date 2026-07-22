@@ -15,7 +15,8 @@
  */
 
 import { esc, SEVERITIES } from "../common.js";
-import { cveListHTML, cveWideRowHTML, kpiRowHTML, num, pct } from "./shell.js";
+import { cveListHTML, cveWideRowHTML, kpiRowHTML, panelHTML, pendingHTML, num, pct }
+  from "./shell.js";
 
 /* The trend's series, in reading order: the severity ramp from most to least severe, then
  * the labelled absence. `key` is the palette role and the mart's own value ("Unscored"
@@ -143,10 +144,6 @@ export function anomalyNote(anomalyDays) {
     `and their own detail pages.`;
 }
 
-const panel = (title, sub, body) =>
-  `<div class="cpanel"><h2>${esc(title)}</h2>` +
-  (sub ? `<p class="sub">${esc(sub)}</p>` : "") + body + `</div>`;
-
 /**
  * The whole idle pane.
  *
@@ -157,9 +154,7 @@ const panel = (title, sub, body) =>
  * unavailable, never an empty box that reads as "no data".
  */
 export function overviewHTML({ stats = null, kev = null, trend = null, failed = {} } = {}) {
-  const pending = (what, name) => failed[name]
-    ? `<div class="empty">${esc(what)} could not be loaded — see the banner above.</div>`
-    : `<div class="spinner">Loading ${esc(what)}…</div>`;
+  const pending = (what, name) => pendingHTML(what, failed[name]);
 
   const unscored = unscoredNote(stats);
   const tiles = stats
@@ -190,10 +185,10 @@ export function overviewHTML({ stats = null, kev = null, trend = null, failed = 
       `<p class="more"><a href="kev.html">Open the KEV worklist →</a></p>`
     : pending("the KEV teaser", "kev");
 
-  return panel("Catalog", "Every CVE in the published snapshot.", tiles) +
-    panel("Severity trend",
+  return panelHTML("Catalog", "Every CVE in the published snapshot.", tiles) +
+    panelHTML("Severity trend",
           `CVEs published per month by headline severity, last ${TREND_MONTHS} months.`,
           chart) +
-    panel("Most dangerous known-exploited CVEs",
+    panelHTML("Most dangerous known-exploited CVEs",
           "Ransomware use first, then EPSS band, then CVSS base score.", teaser);
 }

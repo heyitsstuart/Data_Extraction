@@ -51,14 +51,22 @@
 </main>
 
 <script type="module">
-import { boot, showBanner } from "../common.js";
-import { mountWorkbench, filterRows, num } from "./shell.js";
+import { boot } from "../common.js";
+import { mountWorkbench, filterRows, sliceLoader, num } from "./shell.js";
 import { KEV_DIMENSIONS, kevRow, kevHeadline, kevIdleHTML } from "./kev.js";
 
 /* The KEV worklist tab. Every rule lives in kev.js and shell.js as tested pure functions;
    what is here is the plumbing — two fetches, the filter listener, and the DOM writes. */
 
 const el = (id) => document.getElementById(id);
+
+// Which flag on `filters` each narrowing chip toggles, so the mapping is stated once rather
+// than as a cascade the click handler and the repaint each have to get right — and so a
+// chip added to the HTML without an entry here does nothing, instead of silently toggling
+// whichever flag the cascade happened to end on.
+const FLAG_CHIPS = { ransomware: "ransomware", nopatch: "noPatch" };
+const flagOf = (button) =>
+  FLAG_CHIPS[Object.keys(button.dataset).find((key) => key in FLAG_CHIPS)];
 
 // The whole worklist as served, plus the pressed chips. The list arrives whole (~1.6k rows,
 // one row per KEV CVE) and small, so the chips are a predicate over the rows already shown
@@ -69,9 +77,13 @@ const list = {
   filters: { ransomware: false, noPatch: false, severities: new Set() },
 };
 
-// What the right pane shows while nothing is selected; `failed` marks a call that raised
-// the banner, so its panel says so rather than reading as an empty box.
-const idle = { stats: null, rows: null, failed: {} };
+// Which calls raised the banner. The page's record, not the pane's: the list says "could
+// not be loaded" off the same fact the right pane's panel does, so the two can never
+// disagree about whether the worklist arrived.
+const failed = {};
+
+// What the right pane shows while nothing is selected.
+const idle = { stats: null, rows: null, failed };
 
 boot(async ({ api }) => {
   const view = mountWorkbench({
@@ -94,31 +106,29 @@ boot(async ({ api }) => {
     const button = event.target.closest("button");
     if (!button) return;
     const severity = button.dataset.severity;
+    const flag = flagOf(button);
     if (severity) {
       if (list.filters.severities.has(severity)) list.filters.severities.delete(severity);
       else list.filters.severities.add(severity);
-    } else if ("ransomware" in button.dataset) {
-      list.filters.ransomware = !list.filters.ransomware;
-    } else {
-      list.filters.noPatch = !list.filters.noPatch;
+    } else if (flag) {
+      list.filters[flag] = !list.filters[flag];
     }
     paintList(view);
   });
 
   /* The two calls land independently: a slow or failing KPI row must not hold the worklist
-     itself blank, and vice versa. refreshIdle() is a no-op once a CVE is selected, so a
+     itself blank, and vice versa. The list is repainted whichever way the worklist call went
+     — that is what makes its "could not be loaded" state reachable rather than leaving it
+     saying "Loading…" forever — and refreshIdle() is a no-op once a CVE is selected, so a
      deep-linked ?cve= is never overwritten by a late arrival. */
-  const slice = async (key, what, path, apply) => {
-    try {
-      apply(await api(path));
-    } catch (err) {
-      // Two places, one failure: the banner says what went wrong (map requirement 2) and
-      // the panel with no data says so where the data would have been.
-      idle.failed[key] = true;
-      showBanner(`Could not load ${what}: ${err.message}`);
-    }
-    view.refreshIdle();
-  };
+  const slice = sliceLoader({
+    api,
+    failed,
+    after: (key) => {
+      if (key === "worklist") paintList(view);
+      view.refreshIdle();
+    },
+  });
 
   await Promise.all([
     // No ?limit=: the mart is one row per KEV CVE and the worklist page wants all of it.
@@ -126,7 +136,6 @@ boot(async ({ api }) => {
       list.rows = items ?? [];
       list.loaded = true;
       idle.rows = list.rows;
-      paintList(view);
     }),
     slice("stats", "the KEV KPIs", "/stats/headline", (stats) => {
       idle.stats = stats;
@@ -143,8 +152,7 @@ function paintList(view) {
   for (const button of el("filters").querySelectorAll("button")) {
     button.setAttribute("aria-pressed", String(
       button.dataset.severity ? list.filters.severities.has(button.dataset.severity)
-        : "ransomware" in button.dataset ? list.filters.ransomware
-          : list.filters.noPatch));
+        : list.filters[flagOf(button)] === true));
   }
 }
 
@@ -152,7 +160,7 @@ function paintList(view) {
    and a snapshot with no KEV at all are four different things to say — and an empty list is
    a claim about the catalog that must not be made before the catalog arrives. */
 function emptyText(filtering) {
-  if (idle.failed.worklist) return "The KEV worklist could not be loaded.";
+  if (failed.worklist) return "The KEV worklist could not be loaded.";
   if (!list.loaded) return "Loading the KEV worklist…";
   if (filtering && list.rows.length) return "No KEV CVEs match the pressed filters.";
   return "This snapshot carries no known-exploited CVEs.";

@@ -16,7 +16,8 @@ import assert from "node:assert/strict";
 
 import {
   DIMENSIONS, relativeChips, chipHTML, scoreText, epssMeterHTML,
-  cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, kpiRowHTML, cveDetailHTML,
+  cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, cveDetailHTML,
+  kpiRowHTML, panelHTML, pendingHTML, sliceLoader,
   selectionFromUrl, urlWithSelection,
 } from "../../src/serve/dashboards/console/shell.js";
 
@@ -281,6 +282,55 @@ test("the KPI row is markup only — the tiles' values arrive already formatted"
 test("KPI labels and hints are escaped like every other string the shell prints", () => {
   assert.ok(!kpiRowHTML([{ label: "<b>x</b>", value: "<i>1</i>", hint: "<u>y</u>" }])
     .match(/<[biu]>/));
+});
+
+// ---------------------------------------------------------------------- the idle pane
+
+test("a panel drops its sub-heading rather than drawing an empty one", () => {
+  assert.ok(panelHTML("KEV worklist", "", "<p>x</p>").includes("<p>x</p>"));
+  assert.doesNotMatch(panelHTML("KEV worklist", "", "<p>x</p>"), /class="sub"/);
+  assert.match(panelHTML("KEV worklist", "most dangerous first", ""), /class="sub"/);
+  assert.ok(!panelHTML("<b>t</b>", "<i>s</i>", "").match(/<[bi]>/), "and both are escaped");
+});
+
+test("a panel with no data distinguishes still-loading from could-not-load", () => {
+  // Two different things to say. An empty box would claim the third — that there is no
+  // data — which is a statement about the snapshot, not about the request.
+  assert.match(pendingHTML("the KEV KPIs"), /spinner/);
+  assert.match(pendingHTML("the KEV KPIs", true), /class="empty"/);
+  assert.ok(pendingHTML("the KEV KPIs", true).includes("see the banner above"),
+            "and it points at where the reason is");
+});
+
+test("a failing slice records itself, banners, and still lets its siblings finish", async () => {
+  // The tabs load their panes through Promise.all over several slices; one rejecting would
+  // abandon the rest, so the loader must swallow the failure after recording it.
+  //
+  // The banner it raises is common.js's, which writes to the page's one .banner element —
+  // the only DOM this file needs, stubbed here so the loader's own contract (what it
+  // records, what it re-runs) is testable without a browser.
+  const banner = { textContent: "", classList: { add() {} } };
+  globalThis.document = { querySelector: () => banner };
+
+  const failed = {};
+  const seen = [];
+  const load = sliceLoader({
+    api: async (path) => { if (path === "/bad") throw new Error("boom"); return { path }; },
+    failed,
+    after: (key) => seen.push(key),
+  });
+  try {
+    await Promise.all([
+      load("good", "the good one", "/good", (data) => seen.push(data.path)),
+      load("bad", "the bad one", "/bad", () => assert.fail("apply must not run")),
+    ]);
+    assert.deepEqual(failed, { bad: true }, "only the failure is recorded");
+    assert.deepEqual([...seen].sort(), ["/good", "bad", "good"].sort(),
+                     "and every slice reports back, failed or not");
+    assert.ok(banner.textContent.includes("boom"), "with the reason on the banner");
+  } finally {
+    delete globalThis.document;
+  }
 });
 
 // ------------------------------------------------------------------------ the detail

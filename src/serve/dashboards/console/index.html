@@ -59,7 +59,7 @@
 
 <script type="module">
 import { boot, showBanner, baseOption, makeChart, renderTable, palette } from "../common.js";
-import { mountWorkbench, filterRows } from "./shell.js";
+import { mountWorkbench, filterRows, sliceLoader } from "./shell.js";
 import { overviewHTML, trendSeries, trendOption, anomalyNote } from "./overview.js";
 
 /* The Console tab: the shell's split-pane workbench with the recent-activity feed on the
@@ -170,17 +170,9 @@ boot(async ({ api }) => {
   /* Each slice repaints as it lands — that is what makes the pane fill in rather than
      stay blank until the slowest of the four returns. refreshIdle() is a no-op once a CVE
      is selected, so a deep-linked ?cve= is never overwritten by late-arriving KPIs. */
-  const slice = async (key, what, path, apply) => {
-    try {
-      apply(await api(path));
-    } catch (err) {
-      // Two places, one failure: the banner says what went wrong (map requirement 2) and
-      // the panel that has no data says so where the data would have been.
-      overview.failed[key] = true;
-      showBanner(`Could not load ${what}: ${err.message}`);
-    }
-    view.refreshIdle();
-  };
+  const slice = sliceLoader({
+    api, failed: overview.failed, after: () => view.refreshIdle(),
+  });
 
   await Promise.all([
     slice("feed", "the recent-activity feed", "/activity/recent", (feed) => {

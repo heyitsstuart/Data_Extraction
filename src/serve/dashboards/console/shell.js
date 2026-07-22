@@ -9,6 +9,8 @@
  *   cveRowHTML()        design D's two-line row, for the 470px navigator
  *   cveWideRowHTML()    B's full-width row, for a list that has the whole pane
  *   filterRows()      the severity/KEV chip filters, as a predicate over rows
+ *   panelHTML()       an idle pane's panel, its pendingHTML() no-data state, and the
+ *   sliceLoader()       loader that fills them one landing call at a time
  *   kpiRowHTML()      the tile row an idle pane opens with (the tiles are each tab's own)
  *   cveDetailHTML()   the shared /cves/{id} detail, rendered in the workbench's right pane
  *   urlWithSelection()/selectionFromUrl()  selection <-> ?cve= (map requirement 1)
@@ -235,6 +237,57 @@ export function filterRows(rows, {
     (!ransomware || row.known_ransomware_use === true) &&
     (!noPatch || row.has_patch_ref === false) &&
     (!wanted.size || wanted.has(row.base_severity)));
+}
+
+/* ------------------------------------------------------------------- the idle pane
+ *
+ * A tab's right pane while nothing is selected is a stack of panels that fill in slice by
+ * slice as its calls land — the pane paints immediately rather than staying blank until the
+ * slowest response returns. The three pieces of that pattern live here because Console and
+ * KEV already share them and the tabs still to come (#155–#157) will too.
+ */
+
+/** One panel of an idle pane: a heading, an optional statement under it, and its body. */
+export function panelHTML(title, sub, body) {
+  return `<div class="cpanel"><h2>${esc(title)}</h2>` +
+    (sub ? `<p class="sub">${esc(sub)}</p>` : "") + body + `</div>`;
+}
+
+/**
+ * What a panel says while it has no data.
+ *
+ * Two states, never conflated: still loading, and could not be loaded. A failed call has
+ * already raised the shared banner (map requirement 2) — this is the second half of that,
+ * saying so *where the data would have been*, because an empty box reads as "no data".
+ */
+export function pendingHTML(what, failed = false) {
+  return failed
+    ? `<div class="empty">${esc(what)} could not be loaded — see the banner above.</div>`
+    : `<div class="spinner">Loading ${esc(what)}…</div>`;
+}
+
+/**
+ * A loader for one slice of a tab's data, on the console's shared failure contract.
+ *
+ * Each call lands independently: a slow or failing one must not hold the rest of the tab
+ * blank. A failure is recorded in `failed` (so the panel with no data can say so) and
+ * raised on the banner, and never rejects — the tab's `Promise.all` over its slices must
+ * not be abandoned because one of them failed.
+ *
+ * @param {object} options.failed the record of which slices failed, keyed as passed to load
+ * @param {function} options.after run after every slice, failed or not, with its key —
+ *   where a tab repaints whatever the new data belongs to
+ */
+export function sliceLoader({ api, failed, after }) {
+  return async function load(key, what, path, apply) {
+    try {
+      apply(await api(path));
+    } catch (err) {
+      failed[key] = true;
+      showBanner(`Could not load ${what}: ${err.message}`);
+    }
+    after?.(key);
+  };
 }
 
 /* --------------------------------------------------------------------------- the KPIs
