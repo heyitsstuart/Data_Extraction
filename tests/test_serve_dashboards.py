@@ -35,13 +35,13 @@ from tests.test_serve_products import serve_root  # noqa: F401  (pytest fixture)
 # statement of the site's information architecture (issue 138's six pages); the pages'
 # meta tags must agree with the downloads index, and this keeps the page set explicit.
 #
-# index.html is NOT here: the overview is retired (issue 153) and that file is now a
-# forwarding address into the console, carrying no datasets and no charts of its own. The
-# remaining five retire the same way, tab by tab, in #154-#157.
+# index.html and remediation.html are NOT here: the overview (issue 153) and the KEV
+# worklist (issue 154) are retired and those files are now forwarding addresses into the
+# console, carrying no datasets and no charts of their own. The remaining three retire the
+# same way, tab by tab, in #155-#157.
 PAGES = {
     "severity-trends.html": {"severity_trends_mart"},
     "weaknesses.html": {"weakness_mart"},
-    "remediation.html": {"remediation_mart", "kev_deadline_mart"},
     # vendors.html declares NO bundle datasets (issue 151): its top-20 comes from the
     # bounded /aggregates/vendors JSON endpoint, not an in-browser scan of the 120k-row
     # vendor_risk_mart Parquet. The empty declaration is the page's statement that it
@@ -81,20 +81,29 @@ def _page(client, name):
     return r.text
 
 
-def test_dashboards_root_forwards_to_the_console(client):
-    # Issue 153 retired the overview dashboard into the console's Console tab. /dashboards/
-    # is a URL people already have (and the five legacy pages still link to it as
-    # "Overview"), so it keeps answering — as a forwarding address, not a dead page.
-    for path in ("/dashboards/", "/dashboards/index.html"):
+# The legacy pages retired into console tabs, and the tab each one forwards to. Their URLs
+# are ones people already have — and the pages still standing link to them in their own nav
+# — so they keep answering, as forwarding addresses rather than dead pages.
+RETIRED = {
+    "/dashboards/": "console/index.html",          # the overview (issue 153)
+    "/dashboards/index.html": "console/index.html",
+    "/dashboards/remediation.html": "console/kev.html",   # Remediation & KEV (issue 154)
+}
+
+
+def test_retired_dashboards_forward_to_the_console(client):
+    for path, target in RETIRED.items():
         r = client.get(path)
         assert r.status_code == 200, path
         assert r.headers["content-type"].startswith("text/html"), path
-        assert "console/index.html" in r.text, path
+        assert target in r.text, path
         # A static redirect, so it still works when this directory is dropped onto a
         # static host with no API in front of it.
         assert 'http-equiv="refresh"' in r.text, path
-        # And it is a forwarding address, not a second overview: no charts, no datasets.
+        # And it is a forwarding address, not a second copy of the page: no charts, no
+        # datasets, nothing left to drift from the tab that replaced it.
         assert _META_DATASETS.search(r.text) is None, path
+        assert "echarts" not in r.text, path
 
 
 def test_every_dashboard_page_is_served(client):

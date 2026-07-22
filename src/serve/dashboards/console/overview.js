@@ -15,7 +15,7 @@
  */
 
 import { esc, SEVERITIES } from "../common.js";
-import { cveListHTML, cveWideRowHTML, num, pct } from "./shell.js";
+import { cveListHTML, cveWideRowHTML, kpiRowHTML, num, pct } from "./shell.js";
 
 /* The trend's series, in reading order: the severity ramp from most to least severe, then
  * the labelled absence. `key` is the palette role and the mart's own value ("Unscored"
@@ -163,11 +163,8 @@ export function overviewHTML({ stats = null, kev = null, trend = null, failed = 
 
   const unscored = unscoredNote(stats);
   const tiles = stats
-    ? `<div class="kpis">` + kpiTiles(stats).map((t) =>
-        `<div class="tile"><div class="k">${esc(t.label)}</div>` +
-        `<div class="v num">${esc(t.value)}</div>` +
-        (t.hint ? `<div class="hint">${esc(t.hint)}</div>` : "") + `</div>`).join("") +
-      `</div>` + (unscored ? `<p class="callout">${esc(unscored)}</p>` : "")
+    ? kpiRowHTML(kpiTiles(stats)) +
+      (unscored ? `<p class="callout">${esc(unscored)}</p>` : "")
     : pending("the catalog KPIs", "stats");
 
   // The chart's container is emitted only once there is something to draw: ECharts
