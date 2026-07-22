@@ -267,6 +267,43 @@ def test_the_remediation_dashboard_the_kev_tab_replaces_is_retired(client):
     assert "echarts" not in legacy
 
 
+# --- the Products tab (issue 155) -------------------------------------------------------
+
+def test_the_products_tab_names_the_two_endpoints_it_reads(client):
+    # The autocomplete and the lookup itself. A rename on either side fails here rather than
+    # silently leaving the tab unable to answer the site's most common question.
+    html = _page(client, "products.html")
+    for path in ("/products/suggest", "/products/lookup"):
+        assert path in html, path
+    assert client.get("/products/suggest", params={"q": "alpha"}).status_code == 200
+    assert client.get("/products/lookup",
+                      params={"vendor": "acme", "product": "alpha"}).status_code == 200
+
+
+def test_the_products_tab_ships_its_search_chrome_in_static_html(client):
+    # Like the tab bar and the banner, both boxes and the suggestion list paint before any
+    # module runs (map requirement 2).
+    html = _page(client, "products.html")
+    assert 'id="product-q"' in html and 'id="version-q"' in html
+    assert 'id="suggest"' in html
+
+
+def test_the_products_tab_leaves_the_version_optional(client):
+    # The two questions the tab answers — "what has ever affected this product" and "what
+    # covers what I am running" — differ only by whether that box is filled, so requiring it
+    # would delete one of them. The endpoint treats a blank version as no version.
+    version_input = re.search(r'<input id="version-q"[^>]*>', _page(client, "products.html"))
+    assert version_input, "the products tab has no version box"
+    assert "required" not in version_input.group(0)
+    assert "optional" in version_input.group(0).lower()
+
+
+def test_the_products_tab_and_its_module_are_served(client):
+    for asset in ("products.html", "products.js"):
+        r = client.get(f"/dashboards/console/{asset}")
+        assert r.status_code == 200, asset
+
+
 def test_the_shell_module_and_stylesheet_are_served(client):
     for asset in ("shell.js", "console.css"):
         r = client.get(f"/dashboards/console/{asset}")

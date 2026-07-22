@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No bundle datasets (issue 151's pattern): a lookup is two small JSON calls over the
+     product marts, so this tab never pays the 35 MB DuckDB-WASM load. -->
 <meta name="datasets" content="">
 <title>Products — CVE security console</title>
 <link rel="icon" href="data:,">
@@ -22,12 +24,30 @@
 </header>
 <div class="banner"></div>
 
-<!-- Archetype A (split-pane workbench). Issue #155 fills the left pane with
-     /products/suggest autocomplete plus an optional version, and the affected-CVE list
-     with each row's version window. -->
+<!-- Archetype A (split-pane workbench), issue 155 over the shell's skeleton (#152): the
+     product search and its affected-CVE list on the left, the shared CVE detail on the
+     right — in-tab, so answering "is my version affected?" never leaves this tab. -->
 <main class="split">
   <section class="left" aria-label="Product lookup">
-    <div class="lcount"><span id="list-count">0 rows</span><span>affected CVEs</span></div>
+    <!-- The search chrome is static HTML like the tab bar and the banner, so it paints even
+         if the module never loads (map requirement 2). The version box is optional by
+         design: blank asks "what has ever affected this product", filled asks "what covers
+         what I am running". -->
+    <div class="lsearch">
+      <input id="product-q" type="search" autocomplete="off" spellcheck="false"
+             role="combobox" aria-expanded="false" aria-controls="suggest"
+             aria-autocomplete="list" aria-label="Product or vendor"
+             placeholder="Product or vendor — e.g. http server">
+      <input id="version-q" type="text" autocomplete="off" spellcheck="false"
+             aria-label="Installed version (optional)"
+             placeholder="Installed version (optional) — e.g. 2.4.1">
+      <div class="suggest" id="suggest" role="listbox" aria-label="Product suggestions"
+           hidden></div>
+    </div>
+    <!-- What the lookup answered, in words: a count with no statement of which of the two
+         questions it answers is a number an operator can act wrongly on. -->
+    <div class="lkpi" id="lookup-summary"></div>
+    <div class="lcount"><span id="list-count">0 rows</span><span>kev · epss · cvss</span></div>
     <div class="lhead" id="list-header"></div>
     <div class="list" id="list" role="listbox" aria-label="Affected CVEs"></div>
   </section>
@@ -35,22 +55,250 @@
 </main>
 
 <script type="module">
-import { boot } from "../common.js";
-import { mountWorkbench } from "./shell.js";
+import { boot, showBanner } from "../common.js";
+import { mountWorkbench, sliceLoader, num } from "./shell.js";
+import { PRODUCT_DIMENSIONS, productRow, affectedRows, lookupSummary, suggestListHTML,
+         queryFromUrl, urlWithQuery, productIdleHTML } from "./products.js";
 
-const IDLE = `
-  <div class="cpanel">
-    <h2>Product lookup</h2>
-    <p class="sub">"Is my version of product X affected?" — /products/suggest for the
-      product, an optional version, and the affected-CVE list with its version window per
-      row. Lands with issue #155; the workbench shell around it is live.</p>
-  </div>`;
+/* The Products tab. Every rule lives in products.js and shell.js as tested pure functions;
+   what is here is the plumbing — the two fetches, the autocomplete's keyboard and timing,
+   and the DOM writes. */
+
+const el = (id) => document.getElementById(id);
+
+// How long a pause in typing means "they have stopped". /products/suggest is a small mart
+// built for keystroke cadence (#138), but a request per keystroke would still queue four
+// responses to throw away for a four-letter word.
+const SUGGEST_DEBOUNCE_MS = 150;
+const SUGGEST_LIMIT = 10;
+
+// The lookup this tab is showing. `query` is the URL's, always — the address bar is the
+// single source of truth for which product is being looked at (map requirement 1), and the
+// two input boxes are re-synced from it rather than being a second copy of the state.
+const state = { query: queryFromUrl(location.search), rows: [], loaded: false };
+
+// Which calls raised the banner, shared with the right pane so the list and the panel say
+// "could not be loaded" off the same fact.
+const failed = {};
+
+const idle = { query: state.query, rows: null, failed };
+
+// The autocomplete's own state. `seq` discards a slow response that lands after a faster
+// later one — otherwise the list would flick back to an older query's suggestions.
+const suggest = { items: [], active: -1, timer: null, seq: 0 };
 
 boot(async ({ api }) => {
-  const view = mountWorkbench({ api, idle: IDLE });
-  view.show([], { empty: "Pick a product to see the CVEs affecting it." });
+  const view = mountWorkbench({
+    api,
+    // This tab's list: the shell's dimensions minus ransomware (no such column in the
+    // lookup mart), the shell's row with the version window as its evidence line, and a
+    // count in CVEs — the fold means a row is a CVE, however many windows it matched.
+    dimensions: PRODUCT_DIMENSIONS,
+    row: productRow,
+    countText: (n) => `${num(n)} ${n === 1 ? "CVE" : "CVEs"}`,
+    idle: () => productIdleHTML(idle),
+  });
+
+  syncInputs();
+  paintList(view);
+  // The ?cve= deep link opens before the lookup lands: a shared link to one CVE must not
+  // wait on a product query that link may not even carry.
   await view.start();
+
+  wireSearch(view, api);
+
+  // Back and Forward move the product query too, not only the selection — the shell's own
+  // popstate listener restores ?cve=, and this one restores the other three parameters.
+  addEventListener("popstate", () => {
+    state.query = queryFromUrl(location.search);
+    idle.query = state.query;
+    syncInputs();
+    runLookup(view, api);
+  });
+
+  await runLookup(view, api);
 });
+
+/* ------------------------------------------------------------------------- the lookup */
+
+/** Run (or clear) the lookup the URL currently names, and repaint everything it feeds. */
+async function runLookup(view, api) {
+  const { vendor, product, version } = state.query;
+  state.rows = [];
+  state.loaded = false;
+  failed.lookup = false;
+  idle.rows = null;
+  el("lookup-summary").innerHTML = "";
+  paintList(view);
+  view.refreshIdle();
+  if (!vendor || !product) return;
+
+  const slice = sliceLoader({
+    api,
+    failed,
+    after: () => {
+      paintList(view);
+      view.refreshIdle();
+    },
+  });
+  // No ?limit=: the mart is product-scoped, so a lookup returns one product's rows and the
+  // page wants all of them — a truncated answer to "is my version affected" is a wrong one.
+  const path = "/products/lookup" +
+    `?vendor=${encodeURIComponent(vendor)}&product=${encodeURIComponent(product)}` +
+    (version ? `&version=${encodeURIComponent(version)}` : "");
+  await slice("lookup", "the affected-CVE list", path, ({ items }) => {
+    // The mart's grain is one row per version window; the fold makes it one row per CVE.
+    state.rows = affectedRows(items);
+    state.loaded = true;
+    idle.rows = state.rows;
+  });
+  if (!failed.lookup) {
+    el("lookup-summary").innerHTML = lookupSummary(state.query, state.rows);
+  }
+}
+
+/**
+ * Move to a new product query.
+ *
+ * One history entry, not two: select(null) is the shell's own way of clearing the selection
+ * (the new product's list may not contain the old CVE at all), and it has already pushed an
+ * entry — so the three parameters this tab owns are folded into that same entry rather than
+ * pushed as a second one nobody navigated to.
+ */
+function apply(view, api, query) {
+  state.query = query;
+  idle.query = query;
+  view.select(null);
+  history.replaceState({ cve: null }, "", urlWithQuery(location.href, query));
+  syncInputs();
+  return runLookup(view, api);
+}
+
+/** Push the current rows into the shell's navigator. */
+function paintList(view) {
+  view.show(state.rows, { empty: emptyText() });
+}
+
+/* Why the list is empty is not one state: no product chosen yet, still looking up, the
+   lookup failed, and a product this snapshot has no CVEs for are four different things to
+   say — and the last one is a claim about the catalog that must not be made before the
+   answer arrives. */
+function emptyText() {
+  if (failed.lookup) return "The affected-CVE list could not be loaded.";
+  if (!state.query.vendor || !state.query.product) {
+    return "Search for a product to see the CVEs affecting it.";
+  }
+  if (!state.loaded) return "Looking up affected CVEs…";
+  return state.query.version
+    ? `No CVE in this snapshot affects ${state.query.product} at version ` +
+      `${state.query.version}.`
+    : `No CVE in this snapshot affects ${state.query.product} at any version.`;
+}
+
+/* ------------------------------------------------------------------- the search boxes */
+
+/* Re-fill both boxes from the URL's query — the canonical (vendor, product) pair, not the
+   text that was typed to find it, so what the box shows is what was actually looked up. */
+function syncInputs() {
+  const { vendor, product, version } = state.query;
+  el("product-q").value = vendor && product ? `${vendor} / ${product}` : "";
+  el("version-q").value = version ?? "";
+}
+
+function wireSearch(view, api) {
+  const box = el("product-q");
+
+  box.addEventListener("input", () => {
+    clearTimeout(suggest.timer);
+    suggest.timer = setTimeout(() => fetchSuggestions(api, box.value), SUGGEST_DEBOUNCE_MS);
+  });
+
+  box.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") return closeSuggestions();
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!suggest.items.length) return;
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const count = suggest.items.length;
+      // From nothing, Down enters at the top and Up at the bottom; from a row, it wraps.
+      suggest.active = suggest.active === -1
+        ? (step === 1 ? 0 : count - 1)
+        : (suggest.active + step + count) % count;
+      return paintSuggestions();
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    // Enter with nothing walked to takes the top suggestion — the endpoint already ranked
+    // the one the user probably means first (#138), so the common case needs no arrow keys.
+    const item = suggest.items[suggest.active === -1 ? 0 : suggest.active];
+    if (item) choose(view, api, item.vendor, item.product);
+  });
+
+  el("suggest").addEventListener("click", (event) => {
+    const row = event.target.closest(".srow[data-vendor]");
+    if (row) choose(view, api, row.dataset.vendor, row.dataset.product);
+  });
+
+  // A version typed against the product already chosen re-asks the narrower question. On
+  // `change` as well as Enter, so tabbing out of the box is not a silently-ignored edit.
+  const applyVersion = () => {
+    if (!state.query.vendor || !state.query.product) return;
+    const version = el("version-q").value.trim() || null;
+    if (version !== state.query.version) apply(view, api, { ...state.query, version });
+  };
+  el("version-q").addEventListener("change", applyVersion);
+  el("version-q").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") applyVersion();
+  });
+
+  // Clicking anywhere else dismisses the list; without this it would sit over the rows.
+  document.addEventListener("click", (event) => {
+    if (event.target !== box && !el("suggest").contains(event.target)) closeSuggestions();
+  });
+}
+
+/** Take a suggestion: the canonical pair /products/lookup is keyed by, plus any version. */
+function choose(view, api, vendor, product) {
+  closeSuggestions();
+  return apply(view, api,
+               { vendor, product, version: el("version-q").value.trim() || null });
+}
+
+async function fetchSuggestions(api, text) {
+  const q = text.trim();
+  if (!q) return closeSuggestions();
+  const seq = (suggest.seq += 1);
+  try {
+    const { items } = await api(
+      `/products/suggest?q=${encodeURIComponent(q)}&limit=${SUGGEST_LIMIT}`);
+    // A response overtaken by a later query is stale: showing it would put suggestions for
+    // text the box no longer contains under the cursor.
+    if (seq !== suggest.seq) return;
+    suggest.items = items ?? [];
+    suggest.active = -1;
+    paintSuggestions();
+  } catch (err) {
+    // The one error surface, as everywhere else — and the list closes rather than sitting
+    // there showing an older query's answers as if they were this one's.
+    closeSuggestions();
+    showBanner(`Could not load product suggestions: ${err.message}`);
+  }
+}
+
+function paintSuggestions() {
+  el("suggest").innerHTML = suggestListHTML(suggest.items, { active: suggest.active });
+  el("suggest").hidden = false;
+  el("product-q").setAttribute("aria-expanded", "true");
+}
+
+function closeSuggestions() {
+  clearTimeout(suggest.timer);
+  suggest.items = [];
+  suggest.active = -1;
+  el("suggest").hidden = true;
+  el("suggest").innerHTML = "";
+  el("product-q").setAttribute("aria-expanded", "false");
+}
 </script>
 </body>
 </html>
