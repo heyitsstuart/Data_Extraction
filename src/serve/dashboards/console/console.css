@@ -229,7 +229,14 @@ button { font: inherit; cursor: pointer; }
   padding: 14px 18px 40px;
 }
 
-.lsearch { flex: none; padding: 8px; border-bottom: 1px solid var(--border); }
+/* Positioned, because the Products tab's suggestion list (#155) hangs off it as an overlay:
+   in the flow it would push the row count and the list down on every keystroke. */
+.lsearch {
+  flex: none;
+  position: relative;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
 
 .lsearch input {
   width: 100%;
@@ -243,6 +250,61 @@ button { font: inherit; cursor: pointer; }
 }
 
 .lsearch input:focus { outline: 2px solid var(--series-1); outline-offset: -1px; }
+
+.lsearch input + input { margin-top: 6px; }
+
+/* The product autocomplete (issue 155). An overlay over the list rather than a panel above
+   it, so the rows underneath keep their place while the user is still choosing. */
+.suggest {
+  position: absolute;
+  z-index: 5;
+  left: 8px;
+  right: 8px;
+  top: calc(100% - 4px);
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+}
+
+.srow {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 9px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--grid);
+}
+
+.srow:last-child { border-bottom: none; }
+.srow:hover, .srow[aria-selected="true"] { background: var(--surface-1); }
+.srow[aria-selected="true"] { box-shadow: inset 2px 0 0 var(--series-1); }
+
+.srow .sname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+/* The vendor rides under the product name because two vendors ship a "server": the product
+   alone is not the identity, and the pair is what the lookup is keyed by. */
+.srow .svendor {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.srow .scount {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
 
 .lcount {
   display: flex;
@@ -392,6 +454,41 @@ button { font: inherit; cursor: pointer; }
 }
 
 .crow .evidence .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A row whose mart carries no description (the Products tab's, #155) must not pay the flex
+   gap for a span with nothing in it. */
+.crow .evidence .txt:empty { display: none; }
+
+/* The Products tab's evidence line (#155): the affected-version windows, in the place the
+   Console feed puts its description. Monospace because they are read as bounds, not prose —
+   and a row matching several windows shows the first few, with the rest counted. */
+/* Clipped, not overflowing: without this the chips ran under the EPSS meter beside them
+   (seen in a real browser on apache / http server, whose rows carry up to 117 windows). */
+.crow .vwins {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.crow .vwin {
+  padding: 1px 5px;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+  /* A bound too long for the row is ellipsised rather than cut, so a truncated window
+     reads as truncated instead of as a different, narrower window. */
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  border: 1px solid var(--grid);
+  border-radius: 3px;
+}
+
+.crow .vmore { white-space: nowrap; color: var(--text-muted); }
 
 /* The KEV worklist's evidence line (#154): the band that the ranking is built on, in the
    place the Console feed puts its meter, and the CISA deadline as plain muted context —
