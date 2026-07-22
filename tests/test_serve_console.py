@@ -5,7 +5,8 @@ five deep-linkable tabs over two layout archetypes, sharing one CVE-detail compo
 row component, one filter-relative chip helper and one error surface. Its *pure* primitives
 — the chips, the row, the detail, and the selection/URL mapping the deep links ride on —
 are unit-tested under ``node --test`` (everything in tests/js/ — the shell's primitives and
-the Console tab's overview — driven from here so one ``pytest`` run covers both languages). The DOM plumbing between them (click and popstate listeners,
+the Console tab's overview and the KEV worklist's own rules — driven from here so one
+``pytest`` run covers both languages). The DOM plumbing between them (click and popstate listeners,
 innerHTML writes) has no automated cover: per issue 138's standing decision there is no
 browser automation in this suite, so it is verified by driving a real browser by hand.
 
@@ -77,7 +78,10 @@ def _page(client, name):
     r = client.get(f"/dashboards/console/{name}")
     assert r.status_code == 200, name
     assert r.headers["content-type"].startswith("text/html"), name
-    return r.text
+    # Line endings are not content. These are static files served straight off disk, and a
+    # working copy where one page checked out CRLF and its siblings LF must not read as five
+    # pages whose shared tab bar has drifted apart.
+    return r.text.replace("\r\n", "\n")
 
 
 def test_every_tab_is_a_served_page(client):
@@ -211,6 +215,55 @@ def test_the_overview_dashboard_the_console_tab_replaces_is_retired(client):
     # is no longer a dashboard: it declares no datasets and draws nothing.
     legacy = client.get("/dashboards/index.html").text
     assert "console/index.html" in legacy
+    assert "echarts" not in legacy
+
+
+# --- the KEV worklist tab (issue 154) ---------------------------------------------------
+
+def test_the_kev_tab_names_the_two_endpoints_it_reads(client):
+    # The whole worklist (no ?limit= — the mart is one row per KEV CVE) plus the KPI row the
+    # unpatched-KEV headline comes off. A rename on either side fails here rather than
+    # silently emptying the tab in a browser.
+    html = _page(client, "kev.html")
+    for path in ("/kev/deadlines", "/stats/headline"):
+        assert path in html, path
+    for r in (client.get("/kev/deadlines"), client.get("/stats/headline")):
+        assert r.status_code == 200
+
+
+def test_the_kev_tab_ships_its_navigator_chrome_in_static_html(client):
+    # Like the tab bar and the banner, the filter chips and the headline strip paint before
+    # any module runs (map requirement 2).
+    html = _page(client, "kev.html")
+    assert "data-ransomware" in html and "data-nopatch" in html
+    assert 'data-severity="CRITICAL"' in html
+    assert 'id="kev-headline"' in html
+
+
+def test_the_kev_tab_offers_no_way_to_filter_by_the_deadline(client):
+    # Issue 146 demoted "overdue" from a KPI to per-row context: it is true of 99.6% of the
+    # catalog, so as a headline it cries wolf. A filter chip for it would promote the
+    # deadline straight back into being the thing the worklist is organised around.
+    filters = re.search(r'<div class="lfilters".*?</div>', _page(client, "kev.html"),
+                        re.DOTALL)
+    assert filters, "the KEV tab has no filter row"
+    labels = re.findall(r'aria-pressed="false">([^<]+)</button>', filters.group(0))
+    assert labels == ["RANSOM", "no patch", "CRITICAL", "HIGH", "MEDIUM", "LOW"]
+    assert "overdue" not in filters.group(0).lower()
+
+
+def test_the_kev_tab_and_its_module_are_served(client):
+    for asset in ("kev.html", "kev.js"):
+        r = client.get(f"/dashboards/console/{asset}")
+        assert r.status_code == 200, asset
+
+
+def test_the_remediation_dashboard_the_kev_tab_replaces_is_retired(client):
+    # Issue 154 folds remediation.html's KEV deadline worklist into this tab. The URL keeps
+    # answering as a forwarding address (tests/test_serve_dashboards.py pins that), but it
+    # is no longer a dashboard: it declares no datasets and draws nothing.
+    legacy = client.get("/dashboards/remediation.html").text
+    assert "console/kev.html" in legacy
     assert "echarts" not in legacy
 
 

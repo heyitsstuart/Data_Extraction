@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No bundle datasets (issue 151's pattern): the worklist is one JSON call over ~1.6k mart
+     rows, so this tab never pays the 35 MB DuckDB-WASM load. -->
 <meta name="datasets" content="">
 <title>KEV worklist — CVE security console</title>
 <link rel="icon" href="data:,">
@@ -22,11 +24,25 @@
 </header>
 <div class="banner"></div>
 
-<!-- Archetype A (split-pane workbench). The skeleton and the shared row/detail/chip
-     primitives are the shell's (#152); issue #154 fills the list with /kev/deadlines under
-     #146's ransomware-first ranking and adds the filter row. -->
+<!-- Archetype A (split-pane workbench), issue 154 over the shell's skeleton (#152): the
+     ransomware-first ranking of #146 on the left, the shared CVE detail on the right. -->
 <main class="split">
   <section class="left" aria-label="KEV worklist">
+    <!-- The header KPI: the backlog that can actually move. Filled once /stats/headline
+         lands; empty until then, and CSS collapses an empty strip. -->
+    <div class="lkpi" id="kev-headline"></div>
+    <!-- The narrowing chips, static HTML like the tab bar so the chrome paints even if the
+         module never loads. There is deliberately no "overdue" chip: issue 146 demoted the
+         deadline to per-row context precisely because it is true of almost every row, and a
+         filter for it would promote it straight back into a ranking. -->
+    <div class="lfilters" id="filters" aria-label="Narrow this worklist">
+      <button type="button" class="chip ransom" data-ransomware aria-pressed="false">RANSOM</button>
+      <button type="button" class="chip none" data-nopatch aria-pressed="false">no patch</button>
+      <button type="button" class="chip critical" data-severity="CRITICAL" aria-pressed="false">CRITICAL</button>
+      <button type="button" class="chip high" data-severity="HIGH" aria-pressed="false">HIGH</button>
+      <button type="button" class="chip medium" data-severity="MEDIUM" aria-pressed="false">MEDIUM</button>
+      <button type="button" class="chip low" data-severity="LOW" aria-pressed="false">LOW</button>
+    </div>
     <div class="lcount"><span id="list-count">0 rows</span><span>ransomware · epss · cvss</span></div>
     <div class="lhead" id="list-header"></div>
     <div class="list" id="list" role="listbox" aria-label="Known exploited CVEs"></div>
@@ -36,21 +52,119 @@
 
 <script type="module">
 import { boot } from "../common.js";
-import { mountWorkbench } from "./shell.js";
+import { mountWorkbench, filterRows, sliceLoader, num } from "./shell.js";
+import { KEV_DIMENSIONS, kevRow, kevHeadline, kevIdleHTML } from "./kev.js";
 
-const IDLE = `
-  <div class="cpanel">
-    <h2>KEV worklist</h2>
-    <p class="sub">CISA's known-exploited catalog, ranked ransomware-first (#146). The
-      ranked list and its filters land with issue #154; the workbench shell around them —
-      selection, the shared detail, deep links — is live.</p>
-  </div>`;
+/* The KEV worklist tab. Every rule lives in kev.js and shell.js as tested pure functions;
+   what is here is the plumbing — two fetches, the filter listener, and the DOM writes. */
+
+const el = (id) => document.getElementById(id);
+
+// Which flag on `filters` each narrowing chip toggles, so the mapping is stated once rather
+// than as a cascade the click handler and the repaint each have to get right — and so a
+// chip added to the HTML without an entry here does nothing, instead of silently toggling
+// whichever flag the cascade happened to end on.
+const FLAG_CHIPS = { ransomware: "ransomware", nopatch: "noPatch" };
+const flagOf = (button) =>
+  FLAG_CHIPS[Object.keys(button.dataset).find((key) => key in FLAG_CHIPS)];
+
+// The whole worklist as served, plus the pressed chips. The list arrives whole (~1.6k rows,
+// one row per KEV CVE) and small, so the chips are a predicate over the rows already shown
+// rather than a query parameter: un-pressing one must not cost a round trip.
+const list = {
+  loaded: false,
+  rows: [],
+  filters: { ransomware: false, noPatch: false, severities: new Set() },
+};
+
+// Which calls raised the banner. The page's record, not the pane's: the list says "could
+// not be loaded" off the same fact the right pane's panel does, so the two can never
+// disagree about whether the worklist arrived.
+const failed = {};
+
+// What the right pane shows while nothing is selected.
+const idle = { stats: null, rows: null, failed };
 
 boot(async ({ api }) => {
-  const view = mountWorkbench({ api, idle: IDLE });
-  view.show([], { empty: "The ranked KEV worklist lands with issue #154." });
+  const view = mountWorkbench({
+    api,
+    // This tab's list: the shell's dimensions minus KEV plus the EPSS band, the shell's row
+    // with the band as its evidence, and a count that carries the demoted KEV dimension —
+    // every row here is known-exploited, so the list says it once instead of 1,651 times.
+    dimensions: KEV_DIMENSIONS,
+    row: kevRow,
+    countText: (n) => `${num(n)} known-exploited`,
+    idle: () => kevIdleHTML(idle),
+  });
+
+  paintList(view);
   await view.start();
+
+  // Bound before the fetches: controls that are dead until the last response lands look
+  // broken for as long as the network is slow.
+  el("filters").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const severity = button.dataset.severity;
+    const flag = flagOf(button);
+    if (severity) {
+      if (list.filters.severities.has(severity)) list.filters.severities.delete(severity);
+      else list.filters.severities.add(severity);
+    } else if (flag) {
+      list.filters[flag] = !list.filters[flag];
+    }
+    paintList(view);
+  });
+
+  /* The two calls land independently: a slow or failing KPI row must not hold the worklist
+     itself blank, and vice versa. The list is repainted whichever way the worklist call went
+     — that is what makes its "could not be loaded" state reachable rather than leaving it
+     saying "Loading…" forever — and refreshIdle() is a no-op once a CVE is selected, so a
+     deep-linked ?cve= is never overwritten by a late arrival. */
+  const slice = sliceLoader({
+    api,
+    failed,
+    after: (key) => {
+      if (key === "worklist") paintList(view);
+      view.refreshIdle();
+    },
+  });
+
+  await Promise.all([
+    // No ?limit=: the mart is one row per KEV CVE and the worklist page wants all of it.
+    slice("worklist", "the KEV worklist", "/kev/deadlines", ({ items }) => {
+      list.rows = items ?? [];
+      list.loaded = true;
+      idle.rows = list.rows;
+    }),
+    slice("stats", "the KEV KPIs", "/stats/headline", (stats) => {
+      idle.stats = stats;
+      el("kev-headline").textContent = kevHeadline(stats);
+    }),
+  ]);
 });
+
+/** Push the current filter state into the shell's navigator and its chrome. */
+function paintList(view) {
+  const filtering = list.filters.ransomware || list.filters.noPatch ||
+    list.filters.severities.size;
+  view.show(filterRows(list.rows, list.filters), { empty: emptyText(filtering) });
+  for (const button of el("filters").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(
+      button.dataset.severity ? list.filters.severities.has(button.dataset.severity)
+        : list.filters[flagOf(button)] === true));
+  }
+}
+
+/* Why the list is empty is not one state: still loading, failed, nothing matched the chips,
+   and a snapshot with no KEV at all are four different things to say — and an empty list is
+   a claim about the catalog that must not be made before the catalog arrives. */
+function emptyText(filtering) {
+  if (failed.worklist) return "The KEV worklist could not be loaded.";
+  if (!list.loaded) return "Loading the KEV worklist…";
+  if (filtering && list.rows.length) return "No KEV CVEs match the pressed filters.";
+  return "This snapshot carries no known-exploited CVEs.";
+}
 </script>
 </body>
 </html>

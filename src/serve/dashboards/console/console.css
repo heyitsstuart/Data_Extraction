@@ -105,6 +105,14 @@ button { font: inherit; cursor: pointer; }
                  font-weight: 700; }
 .chip.ransom   { border-color: var(--status-serious);  color: var(--status-serious); }
 
+/* The EPSS band chip (#154, bands decided in #146). Its ordinal is carried by the WORD it
+   prints and by the percent beside it, so its emphasis here is ink weight and never a hue:
+   the row's colour budget is already spent on severity and ransomware, and a second ordinal
+   ramp on the same line would read as a second opinion about severity. No new colours. */
+.chip.band     { border-color: var(--border); color: var(--text-muted); }
+.chip.band.b2  { color: var(--text-secondary); }
+.chip.band.b3  { border-color: var(--border-strong); color: var(--text-primary); }
+
 /* EPSS meter: the bar is magnitude, the number beside it is the value. */
 .meter { display: inline-flex; align-items: center; gap: 6px; }
 .meter .track {
@@ -298,6 +306,18 @@ button { font: inherit; cursor: pointer; }
 }
 .lnote:empty { display: none; }
 
+/* The worklist's headline KPI (#154), stated where the list it is about is rather than in
+   the right pane, which belongs to the selected CVE the moment one is picked. */
+.lkpi {
+  flex: none;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.lkpi:empty { display: none; }
+
 /* Where a dimension constant across the whole list is stated once, having been demoted
    out of the rows (#148 finding 4). Sits above the scroll container so it stays put. */
 .lhead {
@@ -329,6 +349,17 @@ button { font: inherit; cursor: pointer; }
   padding: 7px 9px;
   border-bottom: 1px solid var(--grid);
   cursor: pointer;
+  /* The KEV worklist is the first list long enough for this to matter (#154): all 1,651
+     rows arrive at once, and laying out 1,651 nested grids froze the tab for 6.4s on load
+     and again on every filter press — measured in a real browser over the 350k snapshot,
+     where it timed out the screenshot tool. Skipping layout and paint for rows outside the
+     scroll port takes that to ~200ms without virtualising the list, which would have put a
+     scroll-position state machine between the shell's tested row functions and the DOM.
+     The intrinsic size is the row's real CONTENT height (the border box is ~58px, less the
+     15px of padding and border that `* { box-sizing: border-box }` excludes here), so the
+     scrollbar starts within 1% of true and `auto` corrects each row once it is seen. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 43px;
 }
 
 .crow:hover { background: var(--surface-2); }
@@ -361,6 +392,13 @@ button { font: inherit; cursor: pointer; }
 }
 
 .crow .evidence .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The KEV worklist's evidence line (#154): the band that the ranking is built on, in the
+   place the Console feed puts its meter, and the CISA deadline as plain muted context —
+   never an alert colour, because being past due is true of 99.6% of that catalog. */
+.crow .epssband { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.crow .epssband .pctv { font-size: 12px; color: var(--text-secondary); }
+.crow .due { white-space: nowrap; }
 
 /* ---------------------------------------------- archetype B: full-width document */
 

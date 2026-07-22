@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import {
   DIMENSIONS, relativeChips, chipHTML, scoreText, epssMeterHTML,
   cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, cveDetailHTML,
+  kpiRowHTML, panelHTML, pendingHTML, sliceLoader,
   selectionFromUrl, urlWithSelection,
 } from "../../src/serve/dashboards/console/shell.js";
 
@@ -154,6 +155,18 @@ test("a CVE NVD never scored is labelled Unscored, not left blank", () => {
   assert.ok(list.includes("—"), "and its missing CVSS score reads as an em dash");
 });
 
+test("a tab may replace the evidence line, but never the line that identifies the CVE", () => {
+  // The seam #154 uses: the KEV worklist shows the EPSS band its ranking is built on where
+  // the Console feed shows the raw meter. What must not vary with it is line one — rank,
+  // id, signals, severity + CVSS — because that is the part three tabs are read against.
+  const html = cveRowHTML(ROW, { rank: 1, chips: [], evidence: "<i>band</i>" });
+  assert.ok(html.includes("<i>band</i>"));
+  assert.doesNotMatch(html, /class="meter"/, "the default evidence is replaced, not joined");
+  for (const fragment of ["01", "CVE-2021-44228", "10.0", "Log4j JNDI lookup"]) {
+    assert.ok(html.includes(fragment), fragment);
+  }
+});
+
 test("row text from the feeds is escaped, never injected", () => {
   const html = cveRowHTML(
     { cve_id: "CVE-2024-0001", description: '<script>alert(1)</script>' },
@@ -236,6 +249,88 @@ test("a severity filter never claims an unscored CVE", () => {
                 { cve_id: "B" }];
   assert.deepEqual(filterRows(rows, { severities: ["CRITICAL"] }), []);
   assert.deepEqual(filterRows(rows, { kev: true }).map((r) => r.cve_id), ["A"]);
+});
+
+test("the ransomware and no-patch filters accuse no row the snapshot is silent about", () => {
+  // The worklist's own chips (#154). `!row.has_patch_ref` would sweep in every row whose
+  // flag is simply absent — the same unknown-is-not-false rule the row chips keep, applied
+  // to the filter that hides everything else.
+  const rows = [
+    { cve_id: "A", known_ransomware_use: true, has_patch_ref: false },
+    { cve_id: "B", known_ransomware_use: false, has_patch_ref: true },
+    { cve_id: "C" },
+  ];
+  const ids = (f) => filterRows(rows, f).map((r) => r.cve_id);
+  assert.deepEqual(ids({ ransomware: true }), ["A"]);
+  assert.deepEqual(ids({ noPatch: true }), ["A"]);
+  assert.deepEqual(ids({ ransomware: true, noPatch: true }), ["A"], "chips narrow together");
+  assert.deepEqual(ids({}), ["A", "B", "C"]);
+});
+
+// --------------------------------------------------------------------------- the KPIs
+
+test("the KPI row is markup only — the tiles' values arrive already formatted", () => {
+  // Shared so two tabs headline different measures without rendering them as two
+  // different-looking objects; the em dash a tile carries is the mart's NULL, preserved
+  // by whoever formatted it rather than coerced to a zero here.
+  const html = kpiRowHTML([{ label: "No patch reference", value: "986", hint: "movable" },
+                           { label: "Overdue", value: "—" }]);
+  assert.ok(html.includes("986") && html.includes("—") && html.includes("movable"));
+  assert.equal(kpiRowHTML([]), "", "no tiles draws no empty grid");
+});
+
+test("KPI labels and hints are escaped like every other string the shell prints", () => {
+  assert.ok(!kpiRowHTML([{ label: "<b>x</b>", value: "<i>1</i>", hint: "<u>y</u>" }])
+    .match(/<[biu]>/));
+});
+
+// ---------------------------------------------------------------------- the idle pane
+
+test("a panel drops its sub-heading rather than drawing an empty one", () => {
+  assert.ok(panelHTML("KEV worklist", "", "<p>x</p>").includes("<p>x</p>"));
+  assert.doesNotMatch(panelHTML("KEV worklist", "", "<p>x</p>"), /class="sub"/);
+  assert.match(panelHTML("KEV worklist", "most dangerous first", ""), /class="sub"/);
+  assert.ok(!panelHTML("<b>t</b>", "<i>s</i>", "").match(/<[bi]>/), "and both are escaped");
+});
+
+test("a panel with no data distinguishes still-loading from could-not-load", () => {
+  // Two different things to say. An empty box would claim the third — that there is no
+  // data — which is a statement about the snapshot, not about the request.
+  assert.match(pendingHTML("the KEV KPIs"), /spinner/);
+  assert.match(pendingHTML("the KEV KPIs", true), /class="empty"/);
+  assert.ok(pendingHTML("the KEV KPIs", true).includes("see the banner above"),
+            "and it points at where the reason is");
+});
+
+test("a failing slice records itself, banners, and still lets its siblings finish", async () => {
+  // The tabs load their panes through Promise.all over several slices; one rejecting would
+  // abandon the rest, so the loader must swallow the failure after recording it.
+  //
+  // The banner it raises is common.js's, which writes to the page's one .banner element —
+  // the only DOM this file needs, stubbed here so the loader's own contract (what it
+  // records, what it re-runs) is testable without a browser.
+  const banner = { textContent: "", classList: { add() {} } };
+  globalThis.document = { querySelector: () => banner };
+
+  const failed = {};
+  const seen = [];
+  const load = sliceLoader({
+    api: async (path) => { if (path === "/bad") throw new Error("boom"); return { path }; },
+    failed,
+    after: (key) => seen.push(key),
+  });
+  try {
+    await Promise.all([
+      load("good", "the good one", "/good", (data) => seen.push(data.path)),
+      load("bad", "the bad one", "/bad", () => assert.fail("apply must not run")),
+    ]);
+    assert.deepEqual(failed, { bad: true }, "only the failure is recorded");
+    assert.deepEqual([...seen].sort(), ["/good", "bad", "good"].sort(),
+                     "and every slice reports back, failed or not");
+    assert.ok(banner.textContent.includes("boom"), "with the reason on the banner");
+  } finally {
+    delete globalThis.document;
+  }
 });
 
 // ------------------------------------------------------------------------ the detail

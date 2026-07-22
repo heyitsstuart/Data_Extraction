@@ -9,6 +9,9 @@
  *   cveRowHTML()        design D's two-line row, for the 470px navigator
  *   cveWideRowHTML()    B's full-width row, for a list that has the whole pane
  *   filterRows()      the severity/KEV chip filters, as a predicate over rows
+ *   panelHTML()       an idle pane's panel, its pendingHTML() no-data state, and the
+ *   sliceLoader()       loader that fills them one landing call at a time
+ *   kpiRowHTML()      the tile row an idle pane opens with (the tiles are each tab's own)
  *   cveDetailHTML()   the shared /cves/{id} detail, rendered in the workbench's right pane
  *   urlWithSelection()/selectionFromUrl()  selection <-> ?cve= (map requirement 1)
  *   workbench()       the split pane's list -> detail wiring over those two
@@ -129,8 +132,16 @@ export function relativeChips(rows, dimensions = DIMENSIONS) {
  * it fits the 470px navigator without truncating anything to uselessness. Line one is the
  * identity and the verdict (rank, id, varying signals, severity + CVSS score); line two is
  * the evidence (EPSS meter, description).
+ *
+ * `evidence` lets a tab replace what that second line shows *before* the description while
+ * keeping line one — the part that says which CVE this is and how bad it is — identical
+ * everywhere. It is the seam the KEV worklist uses (#154) to show the EPSS band that its
+ * ranking is built on where the Console feed shows the raw meter, rather than growing a
+ * third row form whose identity line could drift from these two.
  */
-export function cveRowHTML(row, { rank, chips = [], selected = false } = {}) {
+export function cveRowHTML(row, {
+  rank, chips = [], selected = false, evidence = epssMeterHTML(row.epss_score),
+} = {}) {
   const signals = chips.filter((c) => c.slot === "signal").map(chipHTML).join("");
   const severity = chips.filter((c) => c.slot === "severity").map(chipHTML).join("");
   return `<div class="crow" role="option" data-cve-id="${esc(row.cve_id ?? "")}" ` +
@@ -139,7 +150,7 @@ export function cveRowHTML(row, { rank, chips = [], selected = false } = {}) {
     `<span class="cve-id">${esc(row.cve_id ?? "")}</span>` +
     `<span class="signals">${signals}</span>` +
     `<span class="sev">${severity}<b class="score num">${scoreText(row.base_score)}</b></span>` +
-    `<span class="evidence">${epssMeterHTML(row.epss_score)}` +
+    `<span class="evidence">${evidence}` +
     `<span class="txt">${esc(row.description ?? row.short_description ?? "")}</span>` +
     `</span></div>`;
 }
@@ -205,18 +216,96 @@ export function cveListHTML(rows, {
  * The rows a set of pressed filter chips leaves showing.
  *
  * Severities are OR-ed with each other (nobody means "CRITICAL *and* HIGH" of one CVE) and
- * AND-ed with KEV. A row whose severity the snapshot never scored is excluded by any
- * severity filter — "unscored" is not a severity, and letting it match would be claiming
- * knowledge the pipeline does not have.
+ * AND-ed with every other pressed chip. A row whose severity the snapshot never scored is
+ * excluded by any severity filter — "unscored" is not a severity, and letting it match
+ * would be claiming knowledge the pipeline does not have.
+ *
+ * Every flag test is `=== true` / `=== false` rather than truthiness, for the shell's
+ * standing reason: a field the API did not send is unknown, and a "no patch reference"
+ * filter must not sweep in rows nobody ever checked.
  *
  * @param {object[]} rows
- * @param {{kev?: boolean, severities?: Iterable<string>}} filters
+ * @param {{kev?: boolean, severities?: Iterable<string>, ransomware?: boolean,
+ *          noPatch?: boolean}} filters
  */
-export function filterRows(rows, { kev = false, severities = [] } = {}) {
+export function filterRows(rows, {
+  kev = false, severities = [], ransomware = false, noPatch = false,
+} = {}) {
   const wanted = new Set(severities);
   return rows.filter((row) =>
     (!kev || row.is_kev === true) &&
+    (!ransomware || row.known_ransomware_use === true) &&
+    (!noPatch || row.has_patch_ref === false) &&
     (!wanted.size || wanted.has(row.base_severity)));
+}
+
+/* ------------------------------------------------------------------- the idle pane
+ *
+ * A tab's right pane while nothing is selected is a stack of panels that fill in slice by
+ * slice as its calls land — the pane paints immediately rather than staying blank until the
+ * slowest response returns. The three pieces of that pattern live here because Console and
+ * KEV already share them and the tabs still to come (#155–#157) will too.
+ */
+
+/** One panel of an idle pane: a heading, an optional statement under it, and its body. */
+export function panelHTML(title, sub, body) {
+  return `<div class="cpanel"><h2>${esc(title)}</h2>` +
+    (sub ? `<p class="sub">${esc(sub)}</p>` : "") + body + `</div>`;
+}
+
+/**
+ * What a panel says while it has no data.
+ *
+ * Two states, never conflated: still loading, and could not be loaded. A failed call has
+ * already raised the shared banner (map requirement 2) — this is the second half of that,
+ * saying so *where the data would have been*, because an empty box reads as "no data".
+ */
+export function pendingHTML(what, failed = false) {
+  return failed
+    ? `<div class="empty">${esc(what)} could not be loaded — see the banner above.</div>`
+    : `<div class="spinner">Loading ${esc(what)}…</div>`;
+}
+
+/**
+ * A loader for one slice of a tab's data, on the console's shared failure contract.
+ *
+ * Each call lands independently: a slow or failing one must not hold the rest of the tab
+ * blank. A failure is recorded in `failed` (so the panel with no data can say so) and
+ * raised on the banner, and never rejects — the tab's `Promise.all` over its slices must
+ * not be abandoned because one of them failed.
+ *
+ * @param {object} options.failed the record of which slices failed, keyed as passed to load
+ * @param {function} options.after run after every slice, failed or not, with its key —
+ *   where a tab repaints whatever the new data belongs to
+ */
+export function sliceLoader({ api, failed, after }) {
+  return async function load(key, what, path, apply) {
+    try {
+      apply(await api(path));
+    } catch (err) {
+      failed[key] = true;
+      showBanner(`Could not load ${what}: ${err.message}`);
+    }
+    after?.(key);
+  };
+}
+
+/* --------------------------------------------------------------------------- the KPIs
+ *
+ * The tile row every tab's idle pane opens with: label, value, and an optional hint that
+ * owns whatever the measure is a proxy for. The tiles themselves — which measures, and how
+ * they are worded — belong to each tab; only their markup is shared, so two tabs can
+ * headline different numbers but never render them as two different-looking objects.
+ * Values arrive already formatted (num()/pct()), so a NULL the mart left unset reaches the
+ * page as an em dash rather than as a zero.
+ */
+export function kpiRowHTML(tiles) {
+  if (!tiles.length) return "";
+  return `<div class="kpis">` + tiles.map((t) =>
+    `<div class="tile"><div class="k">${esc(t.label)}</div>` +
+    `<div class="v num">${esc(t.value)}</div>` +
+    (t.hint ? `<div class="hint">${esc(t.hint)}</div>` : "") + `</div>`).join("") +
+    `</div>`;
 }
 
 /* ---------------------------------------------------------------------- the detail
@@ -328,16 +417,28 @@ export function urlWithSelection(href, cveId) {
  *
  * Every failure inside here lands on the shared banner rather than an empty right pane.
  */
-export function workbench({ header, list, detail, count, api, idle, onIdle }) {
+export function workbench({
+  header, list, detail, count, api, idle, onIdle,
+  /* How this tab's list reads its rows. The defaults are the Console's — the shared signal
+   * dimensions, the folded row, and a plain row count — and a tab overrides them where its
+   * list means something the default cannot say: the KEV worklist chips the EPSS band its
+   * ranking is built on (#154) and counts in "known-exploited" rather than in rows, which
+   * is where its constant KEV dimension is demoted to (#148 finding 4). */
+  dimensions = DIMENSIONS,
+  row: rowHTML = cveRowHTML,
+  countText = (n) => `${n} ${n === 1 ? "row" : "rows"}`,
+}) {
   let rows = [];
   let empty;
   let selected = null;
 
   const paint = () => {
-    const rendered = cveListHTML(rows, { selected, ...(empty ? { empty } : {}) });
+    const rendered = cveListHTML(rows, {
+      dimensions, row: rowHTML, selected, ...(empty ? { empty } : {}),
+    });
     if (header) header.innerHTML = rendered.header;
     list.innerHTML = rendered.list;
-    if (count) count.textContent = `${rows.length} ${rows.length === 1 ? "row" : "rows"}`;
+    if (count) count.textContent = countText(rows.length);
   };
 
   const markSelection = () => {
@@ -431,14 +532,12 @@ export function workbench({ header, list, detail, count, api, idle, onIdle }) {
  * console/index.html, kev.html, products.html). The element ids are the skeleton's own
  * contract — pinned by tests/test_serve_console.py — so the three tabs name them once
  * here rather than repeating the same four lookups each. */
-export function mountWorkbench({ api, idle, onIdle }) {
+export function mountWorkbench(options) {
   return workbench({
+    ...options,
     header: document.getElementById("list-header"),
     list: document.getElementById("list"),
     count: document.getElementById("list-count"),
     detail: document.getElementById("detail"),
-    api,
-    idle,
-    onIdle,
   });
 }
