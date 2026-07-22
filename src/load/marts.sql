@@ -325,6 +325,19 @@ ORDER BY vendor, product;
 -- with no due date keeps NULL days_until_due / is_overdue (null-not-sentinel); with the KEV
 -- catalog empty this mart is simply empty.
 --
+-- epss_band (issue 146) buckets the EPSS probability into four near-equal ORDINAL bands cut
+-- at 0.90 / 0.50 / 0.10 — 3 (top) down to 0 — because the raw probability ranks nothing at
+-- the top of this worklist: ~180 KEV CVEs share a score of 1.000. It is built here rather
+-- than derived per request because it is time-invariant (a score and its band change
+-- together, at rebuild), and it is a NUMBER rather than a label so `ORDER BY epss_band DESC`
+-- IS the ranking: the boundaries live here once, the words for them live in the frontend
+-- once, and neither layer restates the other. A KEV CVE with no EPSS keeps a NULL band —
+-- unscored is not "the lowest band".
+--
+-- The mart's own order mirrors the serve layer's ranking (issue 146: ransomware first —
+-- the binary "weaponized now" signal — then band, then score), so a consumer reading the
+-- Parquet directly sees the same worklist the API serves.
+--
 -- This is a GOLD-tier mart: is_kev / kev_due_date / kev_dim exist only on the silver star.
 CREATE OR REPLACE TABLE kev_deadline_mart AS
 SELECT
@@ -337,6 +350,11 @@ SELECT
     f.base_severity,
     f.base_score,
     f.epss_score,
+    CASE WHEN f.epss_score IS NULL THEN NULL
+         WHEN f.epss_score >= 0.90 THEN 3
+         WHEN f.epss_score >= 0.50 THEN 2
+         WHEN f.epss_score >= 0.10 THEN 1
+         ELSE 0 END::INTEGER                 AS epss_band,
     f.has_patch_ref,
     k.vulnerability_name,
     k.short_description,
@@ -344,7 +362,10 @@ SELECT
 FROM cve_fact f
 LEFT JOIN kev_dim k USING (cve_id)
 WHERE f.is_kev
-ORDER BY f.kev_due_date NULLS LAST, f.cve_id;
+ORDER BY f.known_ransomware_use DESC NULLS LAST,
+         epss_band DESC NULLS LAST,
+         f.base_score DESC NULLS LAST,
+         f.cve_id;
 
 -- recent_activity_mart (issue 120): the homepage "what's new and dangerous" feed. One row
 -- per CVE whose published OR last-modified date falls in a trailing window (default 30 days),
@@ -387,6 +408,13 @@ ORDER BY greatest(pub.full_date, COALESCE(lm.full_date, pub.full_date)) DESC, f.
 -- no EPSS is loaded — null-not-sentinel). kev_overdue_count mirrors the KEV overdue notion
 -- (in KEV, past the CISA due date as of CURRENT_DATE).
 --
+-- kev_unpatched_count (issue 146) is the KEV backlog that can actually move: KEV CVEs with
+-- no patch reference. It exists because "KEV overdue" is true for 99.6% of the real catalog
+-- and so headlines nothing; overdue stays here as per-row context, only the promotion
+-- changed. `NOT has_patch_ref` counts only CVEs KNOWN to lack one — a NULL flag is unknown,
+-- never an accusation — and the measure is a proxy (absence of a *reference*), which the
+-- KPI's label owns.
+--
 -- This is a GOLD-tier mart: the KEV/EPSS signals it counts exist only on the silver star.
 CREATE OR REPLACE TABLE headline_stats_mart AS
 SELECT
@@ -398,6 +426,7 @@ SELECT
     count(*) FILTER (WHERE f.base_severity IS NULL)                    AS unscored_count,
     count(*) FILTER (WHERE f.is_kev)                                   AS kev_count,
     count(*) FILTER (WHERE f.is_kev AND f.kev_due_date < CURRENT_DATE) AS kev_overdue_count,
+    count(*) FILTER (WHERE f.is_kev AND NOT f.has_patch_ref)           AS kev_unpatched_count,
     round(avg(CASE WHEN f.has_patch_ref THEN 1.0 ELSE 0.0 END), 4)     AS patch_reference_share,
     round(count(f.base_score)::DOUBLE / count(*), 4)                   AS scored_coverage_share,
     max(pub.full_date)                                                 AS max_published_date,

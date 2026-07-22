@@ -34,8 +34,11 @@ from tests.test_serve_products import serve_root  # noqa: F401  (pytest fixture)
 # Every dashboard page and the mart datasets it declares. This list is the test's own
 # statement of the site's information architecture (issue 138's six pages); the pages'
 # meta tags must agree with the downloads index, and this keeps the page set explicit.
+#
+# index.html is NOT here: the overview is retired (issue 153) and that file is now a
+# forwarding address into the console, carrying no datasets and no charts of its own. The
+# remaining five retire the same way, tab by tab, in #154-#157.
 PAGES = {
-    "index.html": {"headline_stats_mart", "recent_activity_mart"},
     "severity-trends.html": {"severity_trends_mart"},
     "weaknesses.html": {"weakness_mart"},
     "remediation.html": {"remediation_mart", "kev_deadline_mart"},
@@ -78,10 +81,20 @@ def _page(client, name):
     return r.text
 
 
-def test_dashboards_root_serves_the_overview(client):
-    r = client.get("/dashboards/")
-    assert r.status_code == 200
-    assert r.headers["content-type"].startswith("text/html")
+def test_dashboards_root_forwards_to_the_console(client):
+    # Issue 153 retired the overview dashboard into the console's Console tab. /dashboards/
+    # is a URL people already have (and the five legacy pages still link to it as
+    # "Overview"), so it keeps answering — as a forwarding address, not a dead page.
+    for path in ("/dashboards/", "/dashboards/index.html"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert r.headers["content-type"].startswith("text/html"), path
+        assert "console/index.html" in r.text, path
+        # A static redirect, so it still works when this directory is dropped onto a
+        # static host with no API in front of it.
+        assert 'http-equiv="refresh"' in r.text, path
+        # And it is a forwarding address, not a second overview: no charts, no datasets.
+        assert _META_DATASETS.search(r.text) is None, path
 
 
 def test_every_dashboard_page_is_served(client):
@@ -212,5 +225,5 @@ def test_pages_are_served_even_before_a_snapshot_is_published(tmp_path):
     # The pages are static files: they must load (and show their own empty state at
     # runtime) even when nothing is published yet, rather than 503ing like data routes.
     with TestClient(create_app(str(tmp_path / "empty"))) as c:
-        r = c.get("/dashboards/index.html")
+        r = c.get("/dashboards/severity-trends.html")
         assert r.status_code == 200

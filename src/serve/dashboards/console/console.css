@@ -247,6 +247,57 @@ button { font: inherit; cursor: pointer; }
   border-bottom: 1px solid var(--border);
 }
 
+/* The strand switch (issue 144): the feed is two lists — what landed, and what moved and
+   matters — and only one is shown at a time, so they are tabs over the same navigator
+   rather than two scroll regions competing for the same 470px. */
+.lstrands { display: flex; flex: none; border-bottom: 1px solid var(--border); }
+
+.lstrands button {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+}
+
+.lstrands button:hover { color: var(--text-secondary); }
+
+.lstrands button[aria-selected="true"] {
+  color: var(--text-primary);
+  font-weight: 600;
+  border-bottom-color: var(--series-1);
+}
+
+.lstrands .n { font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
+
+/* Filter chips: pressable versions of the row chips, so a pressed filter and the thing it
+   filters on look like the same object. Unpressed is an outline, pressed is filled. */
+.lfilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: none;
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lfilters .chip { background: none; }
+.lfilters .chip[aria-pressed="true"] { background: var(--surface-2); color: var(--text-primary); }
+.lfilters .chip:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+
+/* What the list is not showing, stated where the list is (issue 144's anomaly days). */
+.lnote {
+  flex: none;
+  padding: 6px 9px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+}
+.lnote:empty { display: none; }
+
 /* Where a dimension constant across the whole list is stated once, having been demoted
    out of the rows (#148 finding 4). Sits above the scroll container so it stays put. */
 .lhead {
@@ -341,6 +392,97 @@ button { font: inherit; cursor: pointer; }
 
 .cpanel h2 { margin: 0 0 2px; font-size: 13px; font-weight: 650; }
 .cpanel .sub { margin: 0 0 10px; font-size: 11.5px; color: var(--text-muted); }
+
+/* ---------------------------------------------------- the overview's furniture (#153)
+ *
+ * KPI tiles, the chart frame, the data table and the full-width row: introduced by the
+ * Console tab, which is the first to need them, and left here for the tabs that follow
+ * (#154–#157) rather than duplicated per page.
+ */
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 8px;
+}
+
+.kpis .tile {
+  padding: 8px 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.kpis .tile .k {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.kpis .tile .v { font-size: 20px; font-weight: 650; }
+.kpis .tile .hint { font-size: 11px; color: var(--text-secondary); }
+
+/* A statement about what a chart or a number means, at a reading measure beside it. */
+.callout {
+  max-width: 78ch;
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.chart { width: 100%; height: 300px; }
+
+/* The always-available non-colour reading of every chart (common.js's renderTable). */
+details.data-table { margin-top: 8px; font-size: 12.5px; }
+details.data-table summary { color: var(--text-muted); cursor: pointer; }
+details.data-table .scroll { overflow-x: auto; }
+
+table.data {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+table.data th, table.data td {
+  padding: 3px 10px 3px 0;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--grid);
+}
+
+table.data th { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+
+/* Design B's full-width row: the same information as the navigator's folded row, on one
+   line, for a list that has the whole pane (the KEV teaser). */
+.wrow {
+  display: grid;
+  grid-template-columns: 22px auto auto auto auto 1fr;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 2px;
+  border-bottom: 1px solid var(--grid);
+  cursor: pointer;
+}
+
+.wrow:hover { background: var(--surface-2); }
+.wrow:focus-visible { outline: 2px solid var(--series-1); outline-offset: -2px; }
+.wrow .rank { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
+.wrow .sev { display: flex; align-items: center; gap: 5px; }
+.wrow .score { min-width: 30px; text-align: right; font-size: 12.5px; font-weight: 650; }
+.wrow .signals { display: flex; gap: 4px; }
+
+.wrow .txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.cpanel .more { margin: 10px 0 0; font-size: 12px; }
 
 /* --------------------------------------------------------------- the shared detail */
 
