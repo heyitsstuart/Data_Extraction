@@ -304,6 +304,89 @@ def test_the_products_tab_and_its_module_are_served(client):
         assert r.status_code == 200, asset
 
 
+# --- the Methodology tab (issue 156) ----------------------------------------------------
+
+def test_the_methodology_tab_names_the_endpoints_it_reads(client):
+    # Five calls, each behind one statement the page makes: the manifest (provenance), the
+    # catalog totals, the CVSS scoring composition, NVD's analysis coverage, and the feed's
+    # own suppression rule. A rename on either side fails here rather than silently leaving
+    # the provenance page unable to state its provenance.
+    html = _page(client, "methodology.html")
+    for path in ("/health", "/stats/headline", "/aggregates/methodology",
+                 "/aggregates/exploitability", "/activity/recent?limit=1"):
+        assert path in html, path
+        assert client.get(path).status_code == 200, path
+
+
+def test_the_methodology_tab_reads_every_freshness_mark_the_snapshot_publishes(client):
+    # The drift check across the language seam. The manifest's high-water marks are produced
+    # in src/publish/snapshot.py and displayed by console/methodology.js, which names each
+    # one it reads; a mark added to the manifest without a source row here would simply
+    # never be shown, and this page would be quietly incomplete about staleness.
+    marks = client.get("/downloads").json()["freshness"]
+    assert marks, "the snapshot publishes no freshness marks at all"
+    module = client.get("/dashboards/console/methodology.js").text
+    for key in marks:
+        assert f'"{key}"' in module, f"methodology.js reads no source for the {key} mark"
+
+
+def test_the_methodology_tab_writes_no_provenance_into_the_page(client):
+    # The tab's whole discipline (#156): a hosted page that states its own freshness from a
+    # figure baked into the file keeps stating it long after it stopped being true. So no
+    # value this snapshot is currently serving as provenance may appear as a literal in
+    # either the page or its module — the snapshot id, the build timestamp, or any freshness
+    # mark. (A *historical* date may: the module names the mass-reindex event its
+    # suppression rule exists for, which is history and cannot go stale.)
+    health = client.get("/health").json()
+    served = [health["snapshot_id"], health["build_timestamp"],
+              *(v for v in health["high_water_marks"].values() if v)]
+    assert len(served) > 2, "the snapshot advertises almost no provenance to check against"
+    for path in ("methodology.html", "methodology.js"):
+        text = client.get(f"/dashboards/console/{path}").text
+        for value in served:
+            assert value not in text, f"{path} hardcodes the served value {value!r}"
+
+
+def test_the_methodology_tabs_limitations_name_slices_the_page_actually_loads(client):
+    # The two halves of this tab meet at a string: methodology.html registers each call with
+    # sliceLoader under a key, and each limitation in methodology.js names the keys whose
+    # figures it carries so it can say when they could not be loaded. A rename on one side
+    # would silently leave a caveat unable to report its own failure — on the one page whose
+    # subject is telling "not measured" apart from "not loaded".
+    registered = set(re.findall(r'slice\("(\w+)"', _page(client, "methodology.html")))
+    module = client.get("/dashboards/console/methodology.js").text
+    needed = set(re.findall(r'"(\w+)"',
+                            " ".join(re.findall(r"needs:\s*\[([^\]]*)\]", module))))
+    assert registered, "the methodology page registers no slices"
+    assert needed, "no limitation names the calls it reads"
+    assert needed <= registered, f"limitations read calls the page never loads: {needed - registered}"
+
+
+def test_the_methodology_tab_says_what_it_is_in_static_html(client):
+    # Like the tab bar and the banner: the document's own heading paints even if the module
+    # never loads, so the page is never a blank slab under a banner (map requirement 2).
+    html = _page(client, "methodology.html")
+    assert "<h2>Methodology</h2>" in html
+    assert 'id="doc"' in html
+
+
+def test_the_methodology_tab_and_its_module_are_served(client):
+    for asset in ("methodology.html", "methodology.js"):
+        r = client.get(f"/dashboards/console/{asset}")
+        assert r.status_code == 200, asset
+
+
+def test_the_methodology_dashboard_the_tab_replaces_is_retired(client):
+    # Issue 156 folds the old methodology.html into this tab, carrying its CVSS scoring
+    # composition (as a table — documents state, Analytics draws) and leaving its
+    # attack-vector distribution to Analytics (#157). The URL keeps answering as a
+    # forwarding address (tests/test_serve_dashboards.py pins that), but it is no longer a
+    # dashboard: it declares no datasets and draws nothing.
+    legacy = client.get("/dashboards/methodology.html").text
+    assert "console/methodology.html" in legacy
+    assert "echarts" not in legacy
+
+
 def test_the_shell_module_and_stylesheet_are_served(client):
     for asset in ("shell.js", "console.css"):
         r = client.get(f"/dashboards/console/{asset}")

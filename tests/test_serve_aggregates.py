@@ -452,7 +452,26 @@ def test_recent_activity_strands_are_bounded_per_strand(recent_client):
 def test_recent_activity_outside_window_is_an_empty_feed(client):
     # The 2024-dated warehouse has nothing in any current trailing window: empty strands,
     # not an error and not stale rows — and no day can be anomalous in an empty window.
-    assert _feed(client) == {"anomaly_days": [], "new": [], "active": []}
+    feed = _feed(client)
+    assert {k: v for k, v in feed.items() if k != "anomaly_rule"} == {
+        "anomaly_days": [], "new": [], "active": []}
+
+
+def test_recent_activity_reports_the_rule_that_produced_its_anomaly_days(
+        recent_client, client):
+    # The suppression is documented on the Methodology tab (issue 156), which prints these
+    # two thresholds. Serving them is what keeps the rule in ONE place: a frontend that
+    # restated "10x the median, 5% of the catalog" would be a second copy of it, wrong the
+    # day this one is tuned. Reported by BOTH clients — the rule is what the endpoint
+    # applied, not what it happened to find, so an empty window still states it.
+    rule = _feed(recent_client)["anomaly_rule"]
+    assert set(rule) == {"median_factor", "catalog_share"}
+    assert _feed(client)["anomaly_rule"] == rule
+    # And it is the rule that was actually applied here, not a decorative constant: the
+    # fixture's re-stamp day covers 60 of 240 CVEs and was suppressed, its merely-busy day
+    # covers 11 and was not, so the reported share has to fall between them.
+    assert _BUSY_ROWS / _CATALOG_SIZE < rule["catalog_share"] <= _ANOMALY_ROWS / _CATALOG_SIZE
+    assert rule["median_factor"] > 1
 
 
 # --- headline stats ---------------------------------------------------------------------

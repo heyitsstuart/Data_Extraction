@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No bundle datasets (issue 151's pattern): every figure on this page is a small JSON
+     call, so the tab that documents the data never pays the 35 MB DuckDB-WASM load. -->
 <meta name="datasets" content="">
 <title>Methodology — CVE security console</title>
 <link rel="icon" href="data:,">
@@ -22,22 +24,76 @@
 </header>
 <div class="banner"></div>
 
-<!-- Archetype B (full-width document). Issue #156 fills this with live provenance (the
-     snapshot's own freshness marks and dataset manifest) and the known limitations the
-     rest of the console owns in passing — NVD's scoring backlog, the has_patch_ref proxy,
-     the mass-modify anomaly days. -->
+<!-- Archetype B (full-width document), issue 156 over the shell's chrome (#152). The one
+     tab whose subject is the data rather than the CVEs: live provenance, then the known
+     limitations of every reading the other four tabs show.
+
+     The heading below is static like the tab bar and the banner, so the page still says
+     what it is if the module never loads (map requirement 2). Everything under it is
+     written by methodology.js from what the API served. -->
 <main class="doc">
   <div class="cpanel">
     <h2>Methodology</h2>
-    <p class="sub">Where this data comes from, how each measure is derived, and what it
-      cannot tell you. Lands with issue #156.</p>
+    <p class="sub">Where this data comes from, how fresh each source is, and what it cannot
+      tell you. Read live from the API on every load — nothing on this page is written into
+      the page.</p>
   </div>
+  <div id="doc"></div>
 </main>
 
 <script type="module">
 import { boot } from "../common.js";
+import { sliceLoader } from "./shell.js";
+import { documentHTML } from "./methodology.js";
 
-boot(async () => {});
+/* The Methodology tab. Every rule lives in methodology.js as tested pure functions; what is
+   here is the plumbing — five independent calls and one repaint.
+
+   The downloads index is not among them: boot() has already fetched it (it is how any page
+   discovers the snapshot), so it arrives with the render context. Its failure is boot's own
+   banner, and this document is then never painted at all — which is the correct outcome for
+   a provenance page that could not reach the provenance. */
+
+const state = {
+  index: null, health: null, stats: null, methodology: null, exploitability: null,
+  activity: null, failed: {},
+};
+
+boot(async ({ api, index }) => {
+  state.index = index;
+
+  // `now` is resolved at paint time, not at load: the snapshot's age is the one figure here
+  // read off the reader's own clock, and the absolute build timestamp rides beside it on the
+  // tile so a page left open all night can still be checked against it.
+  const paint = () => {
+    document.getElementById("doc").innerHTML =
+      documentHTML({ ...state, now: new Date() });
+  };
+  paint();
+
+  // Each call lands independently on the shared failure contract (#152): a slice that fails
+  // raises the banner and says so where its data would have been, and never stops the rest
+  // of the document from being written.
+  const slice = sliceLoader({ api, failed: state.failed, after: paint });
+  await Promise.all([
+    slice("health", "the snapshot manifest", "/health",
+          (data) => { state.health = data; }),
+    slice("stats", "the catalog totals", "/stats/headline",
+          (data) => { state.stats = data; }),
+    slice("methodology", "the CVSS scoring coverage", "/aggregates/methodology",
+          ({ items }) => { state.methodology = items; }),
+    // Keyed by the state it fills, like every other slice: the limitations name the calls
+    // they read by that key, so a mismatch here would silently stop one of them saying it
+    // could not be loaded.
+    slice("exploitability", "the NVD analysis coverage", "/aggregates/exploitability",
+          ({ items }) => { state.exploitability = items; }),
+    // limit=1 deliberately: this page wants the feed's anomaly days and the rule that found
+    // them, both computed over the whole window regardless of how many rows each strand
+    // serves. Asking for one row is the cheapest way to read a window-wide answer.
+    slice("activity", "the activity-feed suppression rule", "/activity/recent?limit=1",
+          (data) => { state.activity = data; }),
+  ]);
+});
 </script>
 </body>
 </html>
