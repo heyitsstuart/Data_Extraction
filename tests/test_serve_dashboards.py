@@ -35,10 +35,10 @@ from tests.test_serve_products import serve_root  # noqa: F401  (pytest fixture)
 # statement of the site's information architecture (issue 138's six pages); the pages'
 # meta tags must agree with the downloads index, and this keeps the page set explicit.
 #
-# index.html and remediation.html are NOT here: the overview (issue 153) and the KEV
-# worklist (issue 154) are retired and those files are now forwarding addresses into the
-# console, carrying no datasets and no charts of their own. The remaining three retire the
-# same way, tab by tab, in #155-#157.
+# index.html, remediation.html and methodology.html are NOT here: the overview (issue 153),
+# the KEV worklist (issue 154) and Methodology (issue 156) are retired and those files are
+# now forwarding addresses into the console, carrying no datasets and no charts of their own.
+# The remaining three retire the same way in #157, which folds them into Analytics.
 PAGES = {
     "severity-trends.html": {"severity_trends_mart"},
     "weaknesses.html": {"weakness_mart"},
@@ -47,7 +47,6 @@ PAGES = {
     # vendor_risk_mart Parquet. The empty declaration is the page's statement that it
     # boots without DuckDB-WASM.
     "vendors.html": set(),
-    "methodology.html": {"cvss_methodology_mart", "exploitability_mart"},
 }
 
 _META_DATASETS = re.compile(
@@ -88,6 +87,7 @@ RETIRED = {
     "/dashboards/": "console/index.html",          # the overview (issue 153)
     "/dashboards/index.html": "console/index.html",
     "/dashboards/remediation.html": "console/kev.html",   # Remediation & KEV (issue 154)
+    "/dashboards/methodology.html": "console/methodology.html",   # Methodology (issue 156)
 }
 
 

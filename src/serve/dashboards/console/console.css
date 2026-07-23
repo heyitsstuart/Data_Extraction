@@ -509,6 +509,42 @@ button { font: inherit; cursor: pointer; }
 /* Prose in a document reads at a measure; charts and tables still span the page. */
 .doc p, .doc li { max-width: 78ch; }
 
+/* The Methodology tab (#156) is the first document made mostly OF prose, so the paragraph
+   inside a panel gets the same treatment the detail pane's description has. */
+.doc .cpanel p { margin: 0 0 9px; font-size: 13px; line-height: 1.55;
+                 color: var(--text-secondary); }
+.doc .cpanel p:last-child { margin-bottom: 0; }
+.doc .cpanel p.callout { font-size: 12px; }
+
+/* Where in the console a documented limitation is visible — orientation, above the prose
+   that explains it, so a reader who arrived from a number can find their way back to it. */
+.doc .lwhere { margin: 0 0 8px; font-size: 11.5px; color: var(--text-muted); }
+
+/* The one thing on the Methodology tab that is a warning rather than a statement: the two
+   provenance calls landed on different snapshots because a publish happened mid-load. */
+.doc .docnote {
+  max-width: 78ch;
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--status-warning) 12%, var(--surface-2));
+  border: 1px solid var(--status-warning);
+  border-radius: 5px;
+}
+
+/* A document's tables are reference tables — one column of them is prose — so they wrap
+   rather than forcing the horizontal scroll a chart's data table wants. Ids, dates and
+   counts are read as single tokens and stay unwrapped inside them. */
+.doc table.data td { white-space: normal; vertical-align: top; }
+.doc table.data td .mono, .doc table.data td .num { white-space: nowrap; }
+.doc table.data td:first-child { color: var(--text-primary); }
+
+/* Three labelled facts rather than a column to scan, so the pair sits at its own width
+   instead of leaving a chasm across a full-width table. */
+.doc table.data.kv { width: auto; }
+.doc table.data.kv td { padding-right: 26px; }
+
 /* ------------------------------------------------------- panels shared by both
  *
  * The panel is the only content furniture the shell owns, because it is the only one

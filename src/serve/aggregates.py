@@ -286,6 +286,10 @@ def recent_activity(
     * **anomaly_days** — the re-stamp days excluded from *active*: days both unlike the
       rest of the window and covering a share of the catalog no curation process reaches.
       Reported rather than silently dropped, so a page can say what it is not showing.
+    * **anomaly_rule** — the two thresholds that test produced them. Served because the
+      Methodology tab (issue 156) documents the suppression, and a page that restated the
+      numbers would be a second copy of them: the rule lives here, in one place, and the
+      description reads it off this response.
 
     Accepted limit: a genuine edit made *on* an anomaly day is collateral-dropped from this
     one windowed feed. It stays present everywhere else — the severity counts, search, the
@@ -328,6 +332,8 @@ def recent_activity(
 
     return {
         "anomaly_days": anomalies,
+        "anomaly_rule": {"median_factor": _ANOMALY_FACTOR,
+                         "catalog_share": _ANOMALY_CATALOG_SHARE},
         "new": strand("r.activity_kind = 'new'", []),
         # The anomaly days reach the query as a parameter, not as an interpolated list:
         # they are data, and data is never spliced into SQL text here.
