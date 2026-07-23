@@ -18,7 +18,7 @@ import {
   DIMENSIONS, relativeChips, chipHTML, scoreText, epssMeterHTML,
   cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, cveDetailHTML,
   kpiRowHTML, panelHTML, pendingHTML, sliceLoader,
-  TREND_SERIES, trendSeries, trendOption, unscoredNote,
+  TREND_SERIES, trendSeries, trendOption, unscoredNote, seriesTable,
   selectionFromUrl, urlWithSelection,
 } from "../../src/serve/dashboards/console/shell.js";
 
@@ -502,4 +502,29 @@ test("identity is carried beyond colour: a legend and an end label per line", ()
   assert.deepEqual(option.legend.data,
                    ["Critical", "High", "Medium", "Low", "Unscored by NVD"]);
   for (const s of option.series) assert.equal(s.endLabel.show, true);
+});
+
+test("seriesTable projects a fold to one row per label, a column per series", () => {
+  // The always-available non-colour reading, shared by the Console trend, the Analytics
+  // trend and the Analytics patch bars — one row per label (month/year), the label column
+  // named by keyName, then a value per series.
+  const fold = {
+    labels: ["2024", "2025"],
+    series: [{ key: "with", name: "With patch reference", data: [13, 0] },
+             { key: "without", name: "No patch reference", data: [5, 7] }],
+  };
+  const { columns, rows } = seriesTable("year", fold);
+  assert.deepEqual(columns, ["year", "With patch reference", "No patch reference"]);
+  assert.deepEqual(rows, [
+    { year: "2024", "With patch reference": 13, "No patch reference": 5 },
+    { year: "2025", "With patch reference": 0, "No patch reference": 7 },
+  ]);
+});
+
+test("seriesTable of an empty fold is the header alone, no rows", () => {
+  // A chart whose data has not landed still has a table to render into; it must be empty,
+  // not a row of undefineds.
+  assert.deepEqual(seriesTable("month", { labels: [], series: [] }),
+                   { columns: ["month"], rows: [] });
+  assert.deepEqual(seriesTable("month"), { columns: ["month"], rows: [] });
 });

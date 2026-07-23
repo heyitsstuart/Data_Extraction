@@ -59,7 +59,8 @@
 
 <script type="module">
 import { boot, showBanner, baseOption, makeChart, renderTable, palette } from "../common.js";
-import { mountWorkbench, filterRows, sliceLoader, trendSeries, trendOption } from "./shell.js";
+import { mountWorkbench, filterRows, sliceLoader, trendSeries, trendOption, seriesTable }
+  from "./shell.js";
 import { overviewHTML, anomalyNote, TREND_MONTHS } from "./overview.js";
 
 /* The Console tab: the shell's split-pane workbench with the recent-activity feed on the
@@ -249,13 +250,10 @@ function paintTrend(pane) {
     overview.trend, { base: baseOption(), colors: p.severity, ink: p.ink }));
   // The non-colour reading, always available beside the chart: the severity ramp is
   // ordinal, so adjacent lines are close by construction and colour alone cannot be the
-  // only way to read this.
-  renderTable(pane.querySelector("#sev-table"),
-              ["month", ...overview.trend.series.map((s) => s.name)],
-              overview.trend.labels.map((month, i) => Object.fromEntries([
-                ["month", month],
-                ...overview.trend.series.map((s) => [s.name, s.data[i]]),
-              ])),
+  // only way to read this. Same {labels, series} → table projection the Analytics tab
+  // uses, so it comes from the one shared seriesTable.
+  const table = seriesTable("month", overview.trend);
+  renderTable(pane.querySelector("#sev-table"), table.columns, table.rows,
               { summary: "View the trend as a table" });
 }
 </script>

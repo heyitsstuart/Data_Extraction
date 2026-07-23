@@ -51,7 +51,7 @@
 
 <script type="module">
 import { boot, baseOption, makeChart, renderTable, palette } from "../common.js";
-import { sliceLoader, trendSeries, trendOption } from "./shell.js";
+import { sliceLoader, trendSeries, trendOption, seriesTable } from "./shell.js";
 import { documentHTML, trendYears, cweRanking, productRanking, vectorRanking,
          patchByYear, rankingOption, patchOption } from "./analytics.js";
 
@@ -129,44 +129,38 @@ boot(async ({ api, index }) => {
    has landed (analytics.js), so this needs no second opinion about what is ready. */
 function draw() {
   const p = palette();
-  const ink = p.ink;
 
+  // The severity trend and the patch bars are both {labels, series} folds, so both hand
+  // their table to seriesTable (the shell) rather than projecting the same shape inline.
   chart("trend-chart", () => trendOption(state.trend,
-        { base: baseOption(), colors: p.severity, ink }),
+        { base: baseOption(), colors: p.severity, ink: p.ink }),
         // The always-available non-colour reading: the severity ramp is ordinal, so
         // adjacent lines are close by construction and colour alone cannot be the only way
         // to read this.
-        ["month", ...(state.trend?.series ?? []).map((s) => s.name)],
-        () => state.trend.labels.map((month, i) => Object.fromEntries([
-          ["month", month],
-          ...state.trend.series.map((s) => [s.name, s.data[i]]),
-        ])),
+        () => seriesTable("month", state.trend ?? { labels: [], series: [] }),
         "View the trend as a table");
 
-  ranking("cwe-chart", () => cweRanking(state.cwe?.items),
+  ranking(p, "cwe-chart", () => cweRanking(state.cwe?.items),
           ["cwe_id", "cwe_name", "cve_count", "kev_share", "avg_epss_score",
            "avg_base_score"],
-          () => state.cwe?.items ?? [], "View the ranking as a table", p);
+          () => state.cwe?.items ?? [], "View the ranking as a table");
 
-  ranking("product-chart", () => productRanking(state.vendors),
+  ranking(p, "product-chart", () => productRanking(state.vendors),
           ["vendor", "product", "cve_count", "avg_base_score", "max_base_score",
            "ranged_cve_count"],
-          () => state.vendors ?? [], "View the ranking as a table", p);
+          () => state.vendors ?? [], "View the ranking as a table");
 
   const patch = patchByYear(state.remediation);
   chart("patch-chart", () => patchOption(patch,
-        { base: baseOption(), ink, colors: { with: p.patched, without: p.unpatched,
-                                             unknown: p.severity.Unscored } }),
-        ["year", ...patch.series.map((s) => s.name)],
-        () => patch.labels.map((year, i) => Object.fromEntries([
-          ["year", year], ...patch.series.map((s) => [s.name, s.data[i]]),
-        ])),
+        { base: baseOption(), ink: p.ink, colors: { with: p.patched, without: p.unpatched,
+                                                    unknown: p.severity.Unscored } }),
+        () => seriesTable("year", patch),
         "View patch availability as a table");
 
-  ranking("vector-chart", () => vectorRanking(state.exploitability),
+  ranking(p, "vector-chart", () => vectorRanking(state.exploitability),
           ["attack_vector", "is_analyzed", "has_exploit_ref", "has_patch_ref", "cve_count",
            "avg_base_score"],
-          () => state.exploitability ?? [], "View the cohorts as a table", p,
+          () => state.exploitability ?? [], "View the cohorts as a table",
           // One word each ("NETWORK", "ADJACENT_NETWORK"), so this ranking gives its labels
           // a fraction of the gutter the two named ones need and its bars the rest.
           { labelWidth: 150 });
@@ -175,21 +169,26 @@ function draw() {
 /* One ranked bar chart, with its table. The three rankings differ only in the fold, the
    table's columns and how much room their labels need — the colour roles and the chart's
    shape are the same object every time, which is what keeps them one system rather than
-   three lookalikes. */
-function ranking(id, fold, columns, rows, summary, p, options = {}) {
+   three lookalikes. The palette leads because it is what makes the shape shared: every
+   ranking wears the same series colour and the same reserved neutral. */
+function ranking(p, id, fold, columns, rowsFn, summary, options = {}) {
   chart(id, () => rankingOption(fold(), {
     base: baseOption(), ink: p.ink, color: p.series1,
     // The absence cohort's neutral: labelled, and never a series hue.
     neutral: p.severity.Unscored, ...options,
-  }), columns, rows, summary);
+  }), () => ({ columns, rows: rowsFn() }), summary);
 }
 
-/** Init one chart into the frame the document painted, and hang its data table beside it. */
-function chart(id, option, columns, rows, summary) {
+/* Init one chart into the frame the document painted, and hang its data table beside it.
+   `option` and `table` are thunks so nothing is computed for a slice that has not landed —
+   the frame is absent and this returns before touching either. `table` is the shell's
+   seriesTable shape, {columns, rows}. */
+function chart(id, option, table, summary) {
   const target = document.getElementById(id);
   if (!target) return;                       // no frame: that slice has not landed
   charts.push(makeChart(target, option()));
-  renderTable(document.getElementById(`${id}-table`), columns, rows(), { summary });
+  const { columns, rows } = table();
+  renderTable(document.getElementById(`${id}-table`), columns, rows, { summary });
 }
 </script>
 </body>

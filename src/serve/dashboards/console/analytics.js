@@ -422,7 +422,7 @@ function patchPanelHTML({ remediation, failed = {} }) {
   return panelHTML(
     "Patch-reference availability by publication year",
     "How much of each year's catalog carries a reference NVD tagged as a patch. Stacked, " +
-    "because the two bands are parts of one whole — every published CVE is in exactly one.",
+    "because these bands are parts of one whole — every published CVE is in exactly one.",
     chartSlot("patch-chart", {
       ready: remediation, count: remediation?.length, failed: failed.remediation,
       what: "patch-reference availability",

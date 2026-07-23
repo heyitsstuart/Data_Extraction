@@ -405,6 +405,27 @@ export function trendOption(trend, { base = {}, colors = {}, ink = {} } = {}) {
   };
 }
 
+/**
+ * A `{labels, series}` fold as the columns and rows of its data table.
+ *
+ * The always-available non-colour reading beside a multi-series chart is the chart's own
+ * data, one row per label with a column per series. Both this shape's producers —
+ * `trendSeries` here and the Analytics tab's `patchByYear` — are drawn the same way and so
+ * are read the same way; without this the projection was inlined at all three call sites
+ * (the Console overview's trend, and Analytics' trend and patch), differing only in the
+ * name of the label column. `keyName` is that column's header ("month", "year").
+ *
+ * @returns {{columns: string[], rows: object[]}} ready for common.js's renderTable
+ */
+export function seriesTable(keyName, { labels, series } = { labels: [], series: [] }) {
+  return {
+    columns: [keyName, ...series.map((s) => s.name)],
+    rows: labels.map((label, i) => Object.fromEntries([
+      [keyName, label], ...series.map((s) => [s.name, s.data[i]]),
+    ])),
+  };
+}
+
 /** The trend's backlog callout: what the "Unscored by NVD" line actually means. */
 export function unscoredNote(stats) {
   if (!stats || !stats.total_cves || stats.unscored_count === null ||
