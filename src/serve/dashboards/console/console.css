@@ -510,10 +510,13 @@ button { font: inherit; cursor: pointer; }
 .doc p, .doc li { max-width: 78ch; }
 
 /* The Methodology tab (#156) is the first document made mostly OF prose, so the paragraph
-   inside a panel gets the same treatment the detail pane's description has. */
-.doc .cpanel p { margin: 0 0 9px; font-size: 13px; line-height: 1.55;
-                 color: var(--text-secondary); }
-.doc .cpanel p:last-child { margin-bottom: 0; }
+   inside a panel gets the same treatment the detail pane's description has.
+   `:not(.sub)` because a panel's subtitle is a <p> too, and these rules out-specify the
+   `.cpanel .sub` above — without it every panel heading on a document page would quietly
+   change size and colour, including on the Analytics tab that is still to be built. */
+.doc .cpanel p:not(.sub) { margin: 0 0 9px; font-size: 13px; line-height: 1.55;
+                           color: var(--text-secondary); }
+.doc .cpanel p:not(.sub):last-child { margin-bottom: 0; }
 .doc .cpanel p.callout { font-size: 12px; }
 
 /* Where in the console a documented limitation is visible — orientation, above the prose

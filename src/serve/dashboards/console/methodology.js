@@ -59,6 +59,12 @@ export function snapshotAgeText(buildTimestamp, now = new Date()) {
   return `${Math.floor(elapsed / MS_PER_DAY)} days ago`;
 }
 
+/* The build timestamp, from whichever provenance call landed. Both carry it — the manifest
+ * and the downloads index are two views of one snapshot — so a failed /health still leaves
+ * every date on this page measured in the same frame. */
+const buildTimestampOf = ({ health, index } = {}) =>
+  health?.build_timestamp ?? index?.build_timestamp ?? null;
+
 /* ------------------------------------------------------------------------- the sources
  *
  * Which feeds this warehouse is built from, and which manifest freshness mark (if any)
@@ -169,7 +175,7 @@ export function snapshotMismatchNote(index, health) {
 
 /** The three numbers a reader checks first: how old, how much, how much of it is public. */
 export function provenanceTiles({ health, stats, index } = {}, now = new Date()) {
-  const built = health?.build_timestamp ?? index?.build_timestamp ?? null;
+  const built = buildTimestampOf({ health, index });
   return [
     { label: "Snapshot built", value: snapshotAgeText(built, now),
       hint: built ?? "no build timestamp" },
@@ -202,6 +208,20 @@ export function secondaryScoredCves(rows) {
     .map((r) => r.cve_count)
     .filter((n) => n !== null && n !== undefined);
   return counts.length ? Math.max(...counts) : null;
+}
+
+/**
+ * A share as a whole percent, or null when there is no number to render.
+ *
+ * Whole, not `pct()`'s one decimal, because the only shares printed this way are rule
+ * *thresholds* — "5%" is the cut, and "5.0%" would suggest a precision the threshold does
+ * not have. Null rather than "NaN%" when the field is absent, so the caller can fall back
+ * to saying the rule without its numbers instead of printing a broken one.
+ */
+function wholePercentText(share) {
+  return typeof share === "number" && Number.isFinite(share)
+    ? `${Math.round(share * 100)}%`
+    : null;
 }
 
 /* What the two scorer types are, in the words a reader outside NVD's vocabulary needs. */
@@ -238,9 +258,13 @@ export function unanalyzedCves(rows) {
   let unanalyzed = 0;
   let total = 0;
   for (const row of rows) {
-    const count = row.cve_count ?? 0;
-    total += count;
-    if (row.is_analyzed === false) unanalyzed += count;
+    // A group whose count did not arrive makes BOTH figures wrong — silently smaller —
+    // and a share understated by an unknown amount is worse than no share at all. So the
+    // whole reading is withheld rather than defaulted to zero, and the sentence that would
+    // have carried it is simply not written (the null-not-sentinel rule, applied to a sum).
+    if (row.cve_count === null || row.cve_count === undefined) return null;
+    total += row.cve_count;
+    if (row.is_analyzed === false) unanalyzed += row.cve_count;
   }
   return { unanalyzed, total };
 }
@@ -262,6 +286,7 @@ export const LIMITATIONS = [
     id: "unscored",
     title: "“Unscored by NVD” does not mean unscored",
     where: { label: "every severity chip, and the Console severity trend", href: "index.html" },
+    needs: ["stats", "methodology"],
     text: ({ stats, methodology } = {}) => {
       const paragraphs = [
         "The headline severity and CVSS base score on every row of this console are NVD's " +
@@ -292,6 +317,7 @@ export const LIMITATIONS = [
     id: "patch",
     title: "“No patch reference” is a proxy, not a verdict",
     where: { label: "the KEV worklist's backlog headline", href: "kev.html" },
+    needs: ["stats", "exploitability"],
     text: ({ stats, exploitability } = {}) => {
       const paragraphs = [
         "It means this CVE carries no reference that NVD tagged as a patch — never that no " +
@@ -333,8 +359,8 @@ export const LIMITATIONS = [
     id: "restamps",
     title: "Mass re-stamp days are suppressed from the activity feed",
     where: { label: "the Console feed's “Active & dangerous” strand", href: "index.html" },
+    needs: ["activity"],
     text: ({ activity } = {}) => {
-      const rule = activity?.anomaly_rule;
       const paragraphs = [
         "NVD periodically re-stamps most of the catalog at once. Left in, a single such day " +
         "buries every genuinely-active CVE under hundreds of thousands of untouched ones, " +
@@ -342,16 +368,26 @@ export const LIMITATIONS = [
         "in search, in the KEV worklist, in the severity counts and on their own detail. " +
         "The window the feed looks back over is a trailing one, measured when the warehouse " +
         "was last rebuilt rather than when you opened this page.",
+        // The event the rule exists for, stated whether or not it is still inside the
+        // window. It is history — it cannot stop being true the way a freshness mark can —
+        // and without it "no day is being suppressed" reads as a rule with no cause.
+        "The rule exists because of a real event: on 2026-06-16 and 17 NVD re-stamped " +
+        "roughly 96% of the catalog across two days, which made a feed of recently-modified " +
+        "CVEs unreadable. Those two days have since fallen out of the trailing window — the " +
+        "rule stays because the event is the kind that recurs, and it is written to " +
+        "recognise the shape rather than those dates.",
       ];
-      if (rule) {
-        // Printed off the endpoint's own response, so the two thresholds exist in one place
-        // (src/serve/aggregates.py) and this description cannot drift from the rule applied.
+      // Printed off the endpoint's own response, so the two thresholds exist in one place
+      // (src/serve/aggregates.py) and this description cannot drift from the rule applied.
+      // Both halves have to be readable for the sentence to be worth writing: a rule stated
+      // with one number missing describes a test nobody applies.
+      const share = wholePercentText(activity?.anomaly_rule?.catalog_share);
+      const factor = activity?.anomaly_rule?.median_factor;
+      if (share !== null && factor !== null && factor !== undefined) {
         paragraphs.push(`A day qualifies only when it passes both tests: more than ` +
-          `${num(rule.median_factor)}× the window's median daily modification count — ` +
-          `unlike the rest of the window — and at least ` +
-          `${Math.round(rule.catalog_share * 100)}% of the whole catalog, a scale no amount ` +
-          `of individual curation reaches. One test alone would call a busy Tuesday a ` +
-          `reindex.`);
+          `${num(factor)}× the window's median daily modification count — unlike the rest ` +
+          `of the window — and at least ${share} of the whole catalog, a scale no amount of ` +
+          `individual curation reaches. One test alone would call a busy Tuesday a reindex.`);
       } else {
         paragraphs.push("A day qualifies only when it is both unlike the rest of the " +
           "window and large against the whole catalog; the two thresholds belong to the " +
@@ -404,7 +440,7 @@ export const LIMITATIONS = [
 
 /* ------------------------------------------------------------------------ the rendering */
 
-const rows = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+const trHTML = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
 
 /** A table, with a head row when the columns are worth naming; cells arrive as markup. */
 function tableHTML(headings, bodyRows, extraClass = "") {
@@ -412,11 +448,11 @@ function tableHTML(headings, bodyRows, extraClass = "") {
     ? `<thead><tr>${headings.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>`
     : "";
   return `<table class="data${extraClass ? ` ${extraClass}` : ""}">` +
-    `${head}<tbody>${bodyRows.map(rows).join("")}</tbody></table>`;
+    `${head}<tbody>${bodyRows.map(trHTML).join("")}</tbody></table>`;
 }
 
 /** A panel's body, or what it says while it has none (still loading vs could not load). */
-const slice = (value, what, failed, render) =>
+const bodyOrPending = (value, what, failed, render) =>
   value ? render(value) : pendingHTML(what, failed);
 
 function snapshotPanelHTML({ health, stats, index, failed = {}, now }) {
@@ -428,9 +464,12 @@ function snapshotPanelHTML({ health, stats, index, failed = {}, now }) {
     ["Built", `<span class="mono">${esc(health.build_timestamp ?? "—")}</span>`],
     ["API status", esc(health.status ?? "—")],
   ], "kv");
+  // The tiles always paint (a value nobody sent is an em dash), so a call that FAILED has
+  // to say so beside them — otherwise "—" reads as a measure the snapshot does not carry.
   const body = (mismatch ? `<p class="docnote">${esc(mismatch)}</p>` : "") +
     kpiRowHTML(provenanceTiles({ health, stats, index }, now)) +
-    slice(health, "the snapshot manifest", failed.health, identity);
+    (failed.stats ? pendingHTML("the catalog totals", true) : "") +
+    bodyOrPending(health, "the snapshot manifest", failed.health, identity);
   return panelHTML(
     "This snapshot",
     "Every figure on this page is read from the API when the page loads — none of it is " +
@@ -442,8 +481,8 @@ function sourcesPanelHTML({ health, index, failed = {} }) {
   // The manifest is the primary reading; the downloads index carries the same marks, so a
   // failed /health still leaves the table dated rather than blank.
   const freshness = health?.high_water_marks ?? index?.freshness ?? null;
-  const built = health?.build_timestamp ?? index?.build_timestamp ?? null;
-  const body = slice(freshness, "the freshness marks", failed.health, () =>
+  const built = buildTimestampOf({ health, index });
+  const body = bodyOrPending(freshness, "the freshness marks", failed.health, () =>
     tableHTML(["Source", "What it contributes", "Newest record", "Age in this snapshot"],
               sourceRows(freshness, built).map((source) => [
                 esc(source.name),
@@ -493,7 +532,7 @@ const scoringPanelHTML = ({ methodology, failed = {} }) => panelHTML(
   "record, preferring the newest CVSS version a CVE carries. Secondary records — a CNA's " +
   "or a vendor's own score — are stored, and are shown here, but are never promoted to the " +
   "headline.",
-  slice(methodology, "the CVSS scoring coverage", failed.methodology, () =>
+  bodyOrPending(methodology, "the CVSS scoring coverage", failed.methodology, () =>
     tableHTML(["CVSS version", "Scorer", "CVEs", "Score records", "Average base score"],
               scoringRows(methodology).map((row) => [
                 `<span class="mono">${esc(row.cvss_version ?? "—")}</span>`,
@@ -506,9 +545,14 @@ const scoringPanelHTML = ({ methodology, failed = {} }) => panelHTML(
     `two CVSS versions is counted once in each of its rows, and one scored by nobody ` +
     `appears in none of them.</p>`));
 
-function bundlePanelHTML({ health, index, failed = {} }) {
+/* No failure key: the downloads index is boot()'s own fetch — the one every console page
+ * makes before it renders anything — so it cannot fail *while this document exists*. If it
+ * does, boot raises the banner and never calls the page's render at all, which is the right
+ * outcome for a provenance document that could not reach the provenance. The pending state
+ * below is therefore only the moment before the first paint. */
+function bundlePanelHTML({ health, index }) {
   const apiOnly = apiOnlyDatasets(health, index);
-  const body = slice(index, "the downloads index", failed.bundle, () =>
+  const body = bodyOrPending(index, "the downloads index", false, () =>
     tableHTML(["Dataset", "Rows", "Download"],
               bundleRows(index).map((row) => [
                 `<span class="mono">${esc(row.name)}</span>`,
@@ -530,13 +574,28 @@ function bundlePanelHTML({ health, index, failed = {} }) {
     body);
 }
 
-/** The known-limitations section: one panel each, prose first and the figure as evidence. */
+/**
+ * The known-limitations section: one panel each, prose first and the figure as evidence.
+ *
+ * `needs` is what makes a missing figure legible. Without it a limitation that could not
+ * load its measure reads exactly like one nothing measures — and this is the page where
+ * that distinction is the whole point — so a slice that failed is named here, once, under
+ * the prose that would have carried it (the shared failure contract, #152: the banner says
+ * what went wrong and the place the data belonged says what is missing).
+ */
 export function limitationsHTML(data = {}) {
-  return LIMITATIONS.map((item) =>
-    panelHTML(item.title, "",
+  const failed = data.failed ?? {};
+  return LIMITATIONS.map((item) => {
+    const missing = (item.needs ?? []).filter((key) => failed[key]);
+    const note = missing.length
+      ? `<p class="lwhere">The figures under this one could not be loaded — see the ` +
+        `banner above. What it says still holds.</p>`
+      : "";
+    return panelHTML(item.title, "",
       `<p class="lwhere">Seen on <a href="${esc(item.where.href)}">` +
       `${esc(item.where.label)}</a>.</p>` +
-      item.text(data).map((paragraph) => `<p>${esc(paragraph)}</p>`).join(""))).join("");
+      item.text(data).map((paragraph) => `<p>${esc(paragraph)}</p>`).join("") + note);
+  }).join("");
 }
 
 /**

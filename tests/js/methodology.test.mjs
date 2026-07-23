@@ -253,6 +253,21 @@ test("un-analysed CVEs are summed, because those mart groups are disjoint", () =
   assert.equal(unanalyzedCves(null), null);
 });
 
+test("a group with no count withholds the share rather than shrinking the total", () => {
+  // A `?? 0` here would understate BOTH figures by an unknown amount and say so nowhere —
+  // the same lie as a missing measure rendered as a zero. The whole reading is withheld,
+  // and the sentence that would have carried it is simply not written.
+  assert.equal(unanalyzedCves([...EXPLOITABILITY,
+                               { is_analyzed: true, cve_count: null }]), null);
+  const text = textOf("patch", {
+    ...ALL, exploitability: [...EXPLOITABILITY, { is_analyzed: false }],
+  });
+  assert.ok(!text.includes("has not been analysed by NVD"));
+  // And the rest of the limitation is untouched — one missing mart figure is not a reason
+  // to drop the caveat or the KPI mart's own count.
+  assert.match(text, /986 of 1,651/);
+});
+
 // -------------------------------------------------------------------- the limitations
 
 test("every limitation names where in the console it is visible", () => {
@@ -293,17 +308,28 @@ test("the patch proxy states both ways it breaks, one of them measured", () => {
 
 test("the suppression rule is printed off the endpoint that applied it", () => {
   const text = textOf("restamps", ALL);
-  assert.match(text, /10/);
-  assert.match(text, /5%/);
-  assert.match(text, /2026-06-16/);
-  assert.match(text, /213,000/);
+  assert.match(text, /10×/);
+  assert.match(text, /at least 5%/);
+  assert.match(text, /2026-06-16 \(213,000 CVEs re-stamped\)/);
 });
 
-test("a window with no re-stamp day says nothing is suppressed", () => {
-  const text = textOf("restamps",
-                      { ...ALL, activity: { ...ACTIVITY, anomaly_days: [] } });
-  assert.match(text, /No day/);
-  assert.ok(!text.includes("2026-06-16"));
+test("a rule missing half of itself is described without numbers, not with a broken one", () => {
+  for (const rule of [{ median_factor: 10 }, { catalog_share: 0.05 }, {}, undefined]) {
+    const text = textOf("restamps", { ...ALL, activity: { ...ACTIVITY, anomaly_rule: rule } });
+    assert.ok(!/NaN|undefined/.test(text), `broken rule text for ${JSON.stringify(rule)}`);
+    assert.match(text, /the two thresholds belong to the endpoint/);
+  }
+});
+
+test("the event the rule exists for is documented whether or not it is still in the window", () => {
+  // #156 asks for "the 06-16/17 mass-reindex anomaly handling" to be documented. The days
+  // themselves fall out of the trailing window within weeks, and once they have, a page that
+  // only lists what it is currently suppressing describes a rule with no cause. The event is
+  // history — unlike a freshness mark it cannot stop being true — so it is stated outright.
+  const quiet = textOf("restamps", { ...ALL, activity: { ...ACTIVITY, anomaly_days: [] } });
+  assert.match(quiet, /No day in this snapshot's window/);
+  assert.match(quiet, /2026-06-16 and 17/);
+  assert.ok(!quiet.includes("213,000"), "nothing is claimed to be suppressed");
 });
 
 test("a limitation whose figures failed to load still states its rule", () => {
@@ -356,4 +382,31 @@ test("the limitations render as panels with their where-line linked", () => {
   const html = limitationsHTML(ALL);
   assert.match(html, /<a href="kev\.html"/);
   assert.match(html, /<a href="index\.html"/);
+});
+
+test("every limitation that reads a call names the slice key that fills it", () => {
+  // The keys the page registers with sliceLoader. A limitation naming one the page does not
+  // load — or the page renaming a key from under it — would silently stop that limitation
+  // ever saying its figures could not be loaded, which is the one thing this page must not
+  // get wrong about itself.
+  const keys = new Set(["health", "stats", "methodology", "exploitability", "activity"]);
+  for (const item of LIMITATIONS) {
+    for (const key of item.needs ?? []) {
+      assert.ok(keys.has(key), `${item.id} needs an unknown slice "${key}"`);
+    }
+  }
+});
+
+test("a limitation whose call failed says so, and keeps saying what it says", () => {
+  // Without this, a caveat that could not load its measure reads exactly like one nothing
+  // measures — and telling those two apart is the entire subject of this page.
+  const html = limitationsHTML({ ...ALL, stats: null, exploitability: null,
+                                 failed: { stats: true, exploitability: true } });
+  assert.match(html, /could not be loaded/);
+  assert.match(html, /What it says still holds/);
+  assert.match(html, /no reference that NVD tagged as a patch/);
+  // A limitation with nothing to load never claims a failure it cannot have.
+  const clean = limitationsHTML({ ...ALL, failed: { stats: true } });
+  const bands = clean.slice(clean.indexOf("An EPSS band is coarser"));
+  assert.ok(!bands.includes("could not be loaded"));
 });

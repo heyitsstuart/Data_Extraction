@@ -82,7 +82,10 @@ boot(async ({ api, index }) => {
           (data) => { state.stats = data; }),
     slice("methodology", "the CVSS scoring coverage", "/aggregates/methodology",
           ({ items }) => { state.methodology = items; }),
-    slice("analysis", "the NVD analysis coverage", "/aggregates/exploitability",
+    // Keyed by the state it fills, like every other slice: the limitations name the calls
+    // they read by that key, so a mismatch here would silently stop one of them saying it
+    // could not be loaded.
+    slice("exploitability", "the NVD analysis coverage", "/aggregates/exploitability",
           ({ items }) => { state.exploitability = items; }),
     // limit=1 deliberately: this page wants the feed's anomaly days and the rule that found
     // them, both computed over the whole window regardless of how many rows each strand
