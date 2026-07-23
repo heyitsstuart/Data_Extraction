@@ -3,10 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No bundle datasets (issue 151's pattern): every chart on this page is a small JSON call
+     over a mart rollup — the biggest is the severity trend at a few hundred rows, and the
+     product ranking is the bounded top-N — so the charting tab never pays the 35 MB
+     DuckDB-WASM load either. -->
 <meta name="datasets" content="">
 <title>Analytics — CVE security console</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="console.css">
+<!-- ECharts, vendored same-origin (issue 145): a CDN unreachable at load time was the
+     whole blank-dashboards bug, and map requirement 3 forbids one at render time. -->
+<script src="../vendor/echarts.min.js"></script>
 </head>
 <body class="console">
 <header class="chead">
@@ -22,25 +29,168 @@
 </header>
 <div class="banner"></div>
 
-<!-- Archetype B (full-width document). Issue #157 folds severity-trends + weaknesses +
-     vendors in here: the multi-line trend (unscored as its own labelled line, #148
-     finding 3), the Top-25 CWE, and the Top-20 products off the bounded /aggregates/vendors
-     endpoint (#151). Its charts must use the vendored ECharts under ../vendor/, never a
-     CDN (map requirement 3). -->
+<!-- Archetype B (full-width document), issue 157 over the shell's chrome (#152). The tab
+     that draws: its sibling document (Methodology) states numbers in tables, and this one
+     folds the three retired charting dashboards — severity trends, weaknesses, vendors —
+     plus the two readings the KEV worklist (#154) and Methodology (#156) carried here
+     rather than dropped.
+
+     The heading below is static like the tab bar and the banner, so the page still says
+     what it is if the module never loads (map requirement 2). Everything under it is
+     written by analytics.js from what the API served. -->
 <main class="doc">
   <div class="cpanel">
     <h2>Analytics</h2>
-    <p class="sub">The severity trend, the Top-25 weaknesses and the Top-20 affected
-      products, as one document. Lands with issue #157.</p>
+    <p class="sub">Five readings of the published snapshot: how severity volume moves, which
+      weakness classes and products carry the most CVEs, how much of each year has a patch
+      reference, and how those CVEs are reached. Each chart carries a data table and states
+      what it cannot tell you.</p>
   </div>
+  <div id="doc"></div>
 </main>
 
 <script type="module">
-import { boot } from "../common.js";
+import { boot, baseOption, makeChart, renderTable, palette } from "../common.js";
+import { sliceLoader, trendSeries, trendOption } from "./shell.js";
+import { documentHTML, trendYears, cweRanking, productRanking, vectorRanking,
+         patchByYear, rankingOption, patchOption } from "./analytics.js";
 
-// Nothing to render yet; boot() still runs so the freshness mark in the tab bar is live
-// and any failure reaching this page paints the shared banner rather than nothing.
-boot(async () => {});
+/* The Analytics tab. Every rule lives in analytics.js (and the severity trend in shell.js,
+   shared with the Console overview) as tested pure functions; what is here is the plumbing
+   — six independent calls, one repaint, and the ECharts init that needs a live element. */
+
+const state = {
+  stats: null, trend: null, cwe: null, vendors: null, remediation: null,
+  exploitability: null, years: [], maxPublishedDate: null, failed: {},
+};
+
+/* Every live chart, so a repaint can dispose the instances it is about to orphan: the
+   document is re-rendered whole whenever a call lands, which replaces the elements the
+   previous charts (and their resize observers) were attached to. */
+let charts = [];
+
+boot(async ({ api, index }) => {
+  // The manifest boot() already fetched carries the newest CVE publication date in this
+  // snapshot — the only honest basis for saying whether the ranked year is still filling up.
+  state.maxPublishedDate = index?.freshness?.max_published_date ?? null;
+
+  const paint = () => {
+    for (const chart of charts) chart.dispose();
+    charts = [];
+    document.getElementById("doc").innerHTML = documentHTML(state);
+    draw();
+  };
+  paint();
+
+  // Each call lands independently on the shared failure contract (#152): a slice that fails
+  // raises the banner and says so where its chart would have been, and never stops the rest
+  // of the document from being drawn.
+  const slice = sliceLoader({ api, failed: state.failed, after: paint });
+
+  /* The year picker is inside the repainted document, so its listener is delegated from the
+     container that survives: re-rendering the panel would detach a listener bound to the
+     <select> itself. Changing the year re-fetches only that one ranking. */
+  document.getElementById("doc").addEventListener("change", async (event) => {
+    if (event.target.id !== "cwe-year") return;
+    const year = event.target.value;
+    state.cwe = null;                       // the panel says "loading" while the cut changes
+    state.failed.cwe = false;
+    paint();
+    await slice("cwe", "the weakness ranking",
+                `/aggregates/cwe-top-25?year=${encodeURIComponent(year)}`,
+                (data) => { state.cwe = data; });
+  });
+
+  await Promise.all([
+    slice("stats", "the catalog totals", "/stats/headline",
+          (data) => { state.stats = data; }),
+    // The whole series, unwindowed: the Console overview shows the trailing five years in
+    // half a pane, and the reading this tab adds is all of it at document width. The years
+    // the CWE picker offers come off these same rows rather than a second call.
+    slice("trend", "the severity trend", "/aggregates/severity-trends", ({ items }) => {
+      state.trend = trendSeries(items ?? []);
+      state.years = trendYears(items ?? []);
+    }),
+    // No ?year=: the endpoint defaults to the newest year the weakness mart carries and
+    // reports back which one it ranked, so the page never has to guess at a default.
+    slice("cwe", "the weakness ranking", "/aggregates/cwe-top-25",
+          (data) => { state.cwe = data; }),
+    // The bounded top-N (#151): ~20 rows, not the 120k-row vendor mart.
+    slice("vendors", "the product ranking", "/aggregates/vendors",
+          ({ items }) => { state.vendors = items ?? []; }),
+    slice("remediation", "patch-reference availability", "/aggregates/remediation",
+          ({ items }) => { state.remediation = items ?? []; }),
+    slice("exploitability", "the attack-vector distribution", "/aggregates/exploitability",
+          ({ items }) => { state.exploitability = items ?? []; }),
+  ]);
+});
+
+/* Draw whatever the document just painted a frame for. A frame exists only where its data
+   has landed (analytics.js), so this needs no second opinion about what is ready. */
+function draw() {
+  const p = palette();
+  const ink = p.ink;
+
+  chart("trend-chart", () => trendOption(state.trend,
+        { base: baseOption(), colors: p.severity, ink }),
+        // The always-available non-colour reading: the severity ramp is ordinal, so
+        // adjacent lines are close by construction and colour alone cannot be the only way
+        // to read this.
+        ["month", ...(state.trend?.series ?? []).map((s) => s.name)],
+        () => state.trend.labels.map((month, i) => Object.fromEntries([
+          ["month", month],
+          ...state.trend.series.map((s) => [s.name, s.data[i]]),
+        ])),
+        "View the trend as a table");
+
+  ranking("cwe-chart", () => cweRanking(state.cwe?.items),
+          ["cwe_id", "cwe_name", "cve_count", "kev_share", "avg_epss_score",
+           "avg_base_score"],
+          () => state.cwe?.items ?? [], "View the ranking as a table", p);
+
+  ranking("product-chart", () => productRanking(state.vendors),
+          ["vendor", "product", "cve_count", "avg_base_score", "max_base_score",
+           "ranged_cve_count"],
+          () => state.vendors ?? [], "View the ranking as a table", p);
+
+  const patch = patchByYear(state.remediation);
+  chart("patch-chart", () => patchOption(patch,
+        { base: baseOption(), ink, colors: { with: p.patched, without: p.unpatched,
+                                             unknown: p.severity.Unscored } }),
+        ["year", ...patch.series.map((s) => s.name)],
+        () => patch.labels.map((year, i) => Object.fromEntries([
+          ["year", year], ...patch.series.map((s) => [s.name, s.data[i]]),
+        ])),
+        "View patch availability as a table");
+
+  ranking("vector-chart", () => vectorRanking(state.exploitability),
+          ["attack_vector", "is_analyzed", "has_exploit_ref", "has_patch_ref", "cve_count",
+           "avg_base_score"],
+          () => state.exploitability ?? [], "View the cohorts as a table", p,
+          // One word each ("NETWORK", "ADJACENT_NETWORK"), so this ranking gives its labels
+          // a fraction of the gutter the two named ones need and its bars the rest.
+          { labelWidth: 150 });
+}
+
+/* One ranked bar chart, with its table. The three rankings differ only in the fold, the
+   table's columns and how much room their labels need — the colour roles and the chart's
+   shape are the same object every time, which is what keeps them one system rather than
+   three lookalikes. */
+function ranking(id, fold, columns, rows, summary, p, options = {}) {
+  chart(id, () => rankingOption(fold(), {
+    base: baseOption(), ink: p.ink, color: p.series1,
+    // The absence cohort's neutral: labelled, and never a series hue.
+    neutral: p.severity.Unscored, ...options,
+  }), columns, rows, summary);
+}
+
+/** Init one chart into the frame the document painted, and hang its data table beside it. */
+function chart(id, option, columns, rows, summary) {
+  const target = document.getElementById(id);
+  if (!target) return;                       // no frame: that slice has not landed
+  charts.push(makeChart(target, option()));
+  renderTable(document.getElementById(`${id}-table`), columns, rows(), { summary });
+}
 </script>
 </body>
 </html>

@@ -247,9 +247,15 @@ export function filterRows(rows, {
  * KEV already share them and the tabs still to come (#155–#157) will too.
  */
 
-/** One panel of an idle pane: a heading, an optional statement under it, and its body. */
-export function panelHTML(title, sub, body) {
-  return `<div class="cpanel"><h2>${esc(title)}</h2>` +
+/**
+ * One panel of an idle pane: a heading, an optional statement under it, and its body.
+ *
+ * `id` makes a panel linkable from elsewhere in the console — the Analytics tab's caveats
+ * point at the Methodology limitation that owns each one (#157), and a cross-tab link to a
+ * document as long as that one has to land on the paragraph, not the top of the page.
+ */
+export function panelHTML(title, sub, body, { id = null } = {}) {
+  return `<div class="cpanel"${id ? ` id="${esc(id)}"` : ""}><h2>${esc(title)}</h2>` +
     (sub ? `<p class="sub">${esc(sub)}</p>` : "") + body + `</div>`;
 }
 
@@ -306,6 +312,109 @@ export function kpiRowHTML(tiles) {
     `<div class="v num">${esc(t.value)}</div>` +
     (t.hint ? `<div class="hint">${esc(t.hint)}</div>` : "") + `</div>`).join("") +
     `</div>`;
+}
+
+/* -------------------------------------------------------------- the severity trend
+ *
+ * CVEs published per month by headline severity, as a MULTI-LINE chart — deliberately not a
+ * stack (#148 finding 3): CVEs NVD has not scored outnumber every scored band, so stacking
+ * buries the four that carry meaning under the one that carries none. Unscored gets its own
+ * line, labelled "Unscored by NVD" — it is a coverage gap, not a severity — and the neutral
+ * the palette reserves for absence.
+ *
+ * Shared by the Console overview (#153, trailing five years in a half-pane) and the
+ * Analytics tab (#157, the whole series at document width). They differ only in how many
+ * months they show, so the fold takes the window as a parameter and the rules — which
+ * series exist, what a missing month means, what the chart's shape is — exist once.
+ */
+
+/* The trend's series, in reading order: the severity ramp from most to least severe, then
+ * the labelled absence. `key` is the palette role and the mart's own value ("Unscored"
+ * standing for SQL NULL); `name` is what a reader sees. */
+export const TREND_SERIES = [
+  ...SEVERITIES.map((s) => ({ key: s, name: s[0] + s.slice(1).toLowerCase() })),
+  { key: "Unscored", name: "Unscored by NVD" },
+];
+
+/**
+ * Fold `severity_trends_mart` rows into one line per severity over the trailing months.
+ *
+ * A (month, severity) pair the mart does not carry is a real zero — the mart groups
+ * observed CVEs, so its absence means none were published — which is why the gaps are
+ * filled rather than left null: a line that skips a month would read as missing data.
+ *
+ * `months` is the trailing window, and `null` (the default) means every month the mart
+ * carries: the fold has no opinion about how much history is worth showing, because that
+ * is a property of the pane it is drawn in, not of the data.
+ *
+ * @returns {{labels: string[], series: {key: string, name: string, data: number[]}[]}}
+ */
+export function trendSeries(rows, { months = null } = {}) {
+  const label = (row) => `${row.year}-${String(row.month).padStart(2, "0")}`;
+  const every = [...new Set((rows ?? []).map(label))].sort();
+  const labels = months ? every.slice(-months) : every;
+  const shown = new Set(labels);
+  const counts = new Map();          // "YYYY-MM|KEY" -> count
+  for (const row of rows ?? []) {
+    if (!shown.has(label(row))) continue;
+    // SQL NULL is the unscored cohort; it is a value here, not a missing row.
+    counts.set(`${label(row)}|${row.base_severity ?? "Unscored"}`, row.cve_count ?? 0);
+  }
+  return {
+    labels,
+    series: TREND_SERIES.map(({ key, name }) => ({
+      key, name, data: labels.map((l) => counts.get(`${l}|${key}`) ?? 0),
+    })),
+  };
+}
+
+/**
+ * The ECharts option for that trend.
+ *
+ * Colour comes in as a parameter (the page reads it off the stylesheet's custom properties
+ * through common.js's palette()) so this module states the chart's *shape* and never
+ * invents a hue. Identity is carried three ways over and above colour, because the ordinal
+ * severity ramp's adjacent steps are close by construction: the legend, an end label on
+ * each line, and the axis tooltip that names every series at the hovered month. The page
+ * additionally ships the <details> data table, the always-available non-colour reading.
+ */
+export function trendOption(trend, { base = {}, colors = {}, ink = {} } = {}) {
+  return {
+    ...base,
+    color: trend.series.map((s) => colors[s.key]),
+    // Room on the right for the end labels, which sit outside the plot.
+    grid: { ...base.grid, right: 108 },
+    legend: { ...base.legend, data: trend.series.map((s) => s.name) },
+    xAxis: { ...base.xAxis, type: "category", data: trend.labels, boundaryGap: false },
+    yAxis: { ...base.yAxis, type: "value", name: "CVEs published", nameTextStyle: { color: ink.muted } },
+    series: trend.series.map((s) => ({
+      name: s.name,
+      type: "line",
+      data: s.data,
+      // Not stacked: the four scored bands are read against each other, not summed with a
+      // cohort that has no score to sum (#148 finding 3).
+      showSymbol: false,
+      symbol: "circle",
+      symbolSize: 8,
+      lineStyle: { width: 2 },
+      emphasis: { focus: "series" },
+      // Text wears text ink, never the series colour — the line beside it carries identity.
+      endLabel: { show: true, formatter: "{a}", color: ink.secondary, fontSize: 11 },
+      labelLayout: { moveOverlap: "shiftY" },
+    })),
+  };
+}
+
+/** The trend's backlog callout: what the "Unscored by NVD" line actually means. */
+export function unscoredNote(stats) {
+  if (!stats || !stats.total_cves || stats.unscored_count === null ||
+      stats.unscored_count === undefined) {
+    return "";
+  }
+  const share = pct(stats.unscored_count / stats.total_cves);
+  return `${share} of the catalog (${num(stats.unscored_count)} CVEs) carries no NVD ` +
+    `CVSS score. That line is a coverage backlog, not a low-severity one — a CVE may ` +
+    `still carry a vendor's own score the pipeline does not ingest.`;
 }
 
 /* ---------------------------------------------------------------------- the detail

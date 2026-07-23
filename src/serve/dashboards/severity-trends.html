@@ -3,91 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="datasets" content="severity_trends_mart">
-<title>Severity trends — CVE warehouse</title>
+<!-- The Severity trends dashboard is retired (issue 157): it is now the first section of
+     the console's Analytics tab, where the whole series is drawn at document width and the
+     unscored cohort is its own labelled line rather than a dashed afterthought (#148
+     finding 3). The trailing five years of the same chart also open the Console tab. This
+     file stays as the forwarding address; it is a URL people already have, and the redirect
+     is static HTML rather than an HTTP route so it travels with this directory onto any
+     static host.
+
+     This page's time-range buttons do not come along. The console shows two windows on
+     purpose — five years in the Console overview's half pane, all of it on Analytics — so a
+     range control would be a third answer to a question two tabs already answer between
+     them. severity_trends_mart and /aggregates/severity-trends are untouched. -->
+<meta http-equiv="refresh" content="0; url=console/analytics.html">
+<title>Moved to the console — CVE warehouse</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
-<script src="vendor/echarts.min.js"></script>
 </head>
 <body>
-<header class="site">
-  <h1>CVE warehouse dashboards</h1>
-  <div class="freshness">Loading snapshot…</div>
-  <nav class="pages">
-    <a href="index.html">Overview</a>
-    <a href="severity-trends.html" aria-current="page">Severity trends</a>
-    <a href="weaknesses.html">Weaknesses</a>
-    <a href="remediation.html">Remediation &amp; KEV</a>
-    <a href="vendors.html">Vendors</a>
-    <a href="methodology.html">Methodology</a>
-  </nav>
-</header>
 <main>
-  <div class="banner"></div>
-
   <section class="card">
-    <h2>CVEs published per month, by headline severity</h2>
-    <p class="sub">Severity is an ordered scale: darker means more severe (light mode) —
-      the unscored cohort is the gray dashed line, kept visible rather than dropped.</p>
-    <div class="filters" id="range" role="group" aria-label="Time range">
-      <button type="button" data-years="0" aria-pressed="false">All</button>
-      <button type="button" data-years="10" aria-pressed="false">Last 10y</button>
-      <button type="button" data-years="5" aria-pressed="true">Last 5y</button>
-      <button type="button" data-years="1" aria-pressed="false">Last 1y</button>
-    </div>
-    <div class="chart" id="trend-chart"></div>
-    <div id="trend-table"></div>
+    <h2>Severity trends has moved</h2>
+    <p class="sub">This dashboard is now the severity trend on the <strong>Analytics</strong>
+      tab of the security-ops console, drawn over the catalog's whole history. If you are not
+      redirected, follow the link.</p>
+    <p><a href="console/analytics.html">Open Analytics →</a></p>
   </section>
 </main>
-<footer class="site">
-  Static pages over the published snapshot bundle ·
-  <a href="/downloads">downloads index</a> · <a href="/health">health</a>
-</footer>
-
-<script type="module">
-import { boot, baseOption, makeChart, renderTable, palette, SEVERITIES } from "./common.js";
-
-boot(async ({ query }) => {
-  // sums are cast to BIGINT: DuckDB's SUM(BIGINT) yields HUGEINT (int128), which
-  // duckdb-wasm surfaces as a value JS arithmetic can't mix with numbers.
-  const rows = await query(
-    "SELECT year, month, COALESCE(base_severity, 'Unscored') AS severity, " +
-    "sum(cve_count)::BIGINT AS cve_count FROM severity_trends_mart " +
-    "GROUP BY year, month, severity ORDER BY year, month");
-  const maxYear = Math.max(...rows.map((r) => r.year));
-  const p = palette();
-  const names = [...SEVERITIES, "Unscored"];
-  const chart = makeChart(document.getElementById("trend-chart"), {});
-
-  function draw(years) {
-    const kept = years ? rows.filter((r) => r.year > maxYear - years) : rows;
-    const months = [...new Set(kept.map((r) => `${r.year}-${String(r.month).padStart(2, "0")}`))];
-    const byKey = new Map(kept.map((r) =>
-      [`${r.year}-${String(r.month).padStart(2, "0")}|${r.severity}`, r.cve_count]));
-    chart.setOption({
-      ...baseOption(),
-      color: names.map((n) => p.severity[n]),
-      tooltip: { ...baseOption().tooltip, axisPointer: { type: "cross" } },
-      xAxis: { ...baseOption().xAxis, type: "category", data: months },
-      series: names.map((name) => ({
-        name, type: "line", showSymbol: false, symbolSize: 8,
-        lineStyle: { width: 2, type: name === "Unscored" ? "dashed" : "solid" },
-        emphasis: { focus: "series" },
-        data: months.map((m) => byKey.get(`${m}|${name}`) ?? 0),
-      })),
-    }, true);
-  }
-
-  const buttons = document.querySelectorAll("#range button");
-  buttons.forEach((b) => b.addEventListener("click", () => {
-    buttons.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-    draw(Number(b.dataset.years));
-  }));
-  draw(5);
-
-  renderTable(document.getElementById("trend-table"),
-    ["year", "month", "severity", "cve_count"], rows);
-});
-</script>
 </body>
 </html>

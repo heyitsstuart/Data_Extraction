@@ -7,29 +7,19 @@
  * shape, and all of it is value-in / value-out: this module never touches the document.
  * The page mounts what it returns and hands the chart option to ECharts (index.html).
  *
- * The chart is a MULTI-LINE trend, deliberately not a stack (#148 finding 3): CVEs NVD has
- * not scored outnumber every scored band, so stacking buries the four that carry meaning
- * under the one that carries none. Unscored gets its own line, labelled "Unscored by NVD"
- * — it is a coverage gap, not a severity — and the neutral (never a series hue) that the
- * palette reserves for absence.
+ * The severity trend it shows is the shell's (#157 gave Analytics the same chart at
+ * document width, so its rules moved there); what belongs to this pane is only how much
+ * history half a split pane is worth showing.
  */
 
-import { esc, SEVERITIES } from "../common.js";
-import { cveListHTML, cveWideRowHTML, kpiRowHTML, panelHTML, pendingHTML, num, pct }
-  from "./shell.js";
-
-/* The trend's series, in reading order: the severity ramp from most to least severe, then
- * the labelled absence. `key` is the palette role and the mart's own value ("Unscored"
- * standing for SQL NULL); `name` is what a reader sees. */
-export const TREND_SERIES = [
-  ...SEVERITIES.map((s) => ({ key: s, name: s[0] + s.slice(1).toLowerCase() })),
-  { key: "Unscored", name: "Unscored by NVD" },
-];
+import { esc } from "../common.js";
+import { cveListHTML, cveWideRowHTML, kpiRowHTML, panelHTML, pendingHTML, num, pct,
+         unscoredNote } from "./shell.js";
 
 /* How much history the overview's trend shows. Five years is long enough for a direction
  * to be visible and short enough that a month is still a readable tick; the whole series
  * back to 1999 lives on the Analytics tab (#157), which has the width for it. */
-const TREND_MONTHS = 60;
+export const TREND_MONTHS = 60;
 
 /* The KPI row (issue 146: the unpatched-KEV backlog headlines, not overdue).
  *
@@ -55,82 +45,6 @@ export function kpiTiles(stats) {
     { label: "Scored coverage", value: pct(stats.scored_coverage_share),
       hint: "have a headline score" },
   ];
-}
-
-/** The trend's backlog callout: what the "Unscored by NVD" line actually means. */
-export function unscoredNote(stats) {
-  if (!stats || !stats.total_cves || stats.unscored_count === null ||
-      stats.unscored_count === undefined) {
-    return "";
-  }
-  const share = pct(stats.unscored_count / stats.total_cves);
-  return `${share} of the catalog (${num(stats.unscored_count)} CVEs) carries no NVD ` +
-    `CVSS score. That line is a coverage backlog, not a low-severity one — a CVE may ` +
-    `still carry a vendor's own score the pipeline does not ingest.`;
-}
-
-/**
- * Fold `severity_trends_mart` rows into one line per severity over the trailing months.
- *
- * A (month, severity) pair the mart does not carry is a real zero — the mart groups
- * observed CVEs, so its absence means none were published — which is why the gaps are
- * filled rather than left null: a line that skips a month would read as missing data.
- *
- * @returns {{labels: string[], series: {key: string, name: string, data: number[]}[]}}
- */
-export function trendSeries(rows, { months = TREND_MONTHS } = {}) {
-  const label = (row) => `${row.year}-${String(row.month).padStart(2, "0")}`;
-  const labels = [...new Set((rows ?? []).map(label))].sort().slice(-months);
-  const shown = new Set(labels);
-  const counts = new Map();          // "YYYY-MM|KEY" -> count
-  for (const row of rows ?? []) {
-    if (!shown.has(label(row))) continue;
-    // SQL NULL is the unscored cohort; it is a value here, not a missing row.
-    counts.set(`${label(row)}|${row.base_severity ?? "Unscored"}`, row.cve_count ?? 0);
-  }
-  return {
-    labels,
-    series: TREND_SERIES.map(({ key, name }) => ({
-      key, name, data: labels.map((l) => counts.get(`${l}|${key}`) ?? 0),
-    })),
-  };
-}
-
-/**
- * The ECharts option for that trend.
- *
- * Colour comes in as a parameter (the page reads it off the stylesheet's custom properties
- * through common.js's palette()) so this module states the chart's *shape* and never
- * invents a hue. Identity is carried three ways over and above colour, because the ordinal
- * severity ramp's adjacent steps are close by construction: the legend, an end label on
- * each line, and the axis tooltip that names every series at the hovered month. The page
- * additionally ships the <details> data table, the always-available non-colour reading.
- */
-export function trendOption(trend, { base = {}, colors = {}, ink = {} } = {}) {
-  return {
-    ...base,
-    color: trend.series.map((s) => colors[s.key]),
-    // Room on the right for the end labels, which sit outside the plot.
-    grid: { ...base.grid, right: 108 },
-    legend: { ...base.legend, data: trend.series.map((s) => s.name) },
-    xAxis: { ...base.xAxis, type: "category", data: trend.labels, boundaryGap: false },
-    yAxis: { ...base.yAxis, type: "value", name: "CVEs published", nameTextStyle: { color: ink.muted } },
-    series: trend.series.map((s) => ({
-      name: s.name,
-      type: "line",
-      data: s.data,
-      // Not stacked: the four scored bands are read against each other, not summed with a
-      // cohort that has no score to sum (#148 finding 3).
-      showSymbol: false,
-      symbol: "circle",
-      symbolSize: 8,
-      lineStyle: { width: 2 },
-      emphasis: { focus: "series" },
-      // Text wears text ink, never the series colour — the line beside it carries identity.
-      endLabel: { show: true, formatter: "{a}", color: ink.secondary, fontSize: 11 },
-      labelLayout: { moveOverlap: "shiftY" },
-    })),
-  };
 }
 
 /** What the feed is not showing, stated rather than silently dropped (issue 144). */

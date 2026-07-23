@@ -59,8 +59,8 @@
 
 <script type="module">
 import { boot, showBanner, baseOption, makeChart, renderTable, palette } from "../common.js";
-import { mountWorkbench, filterRows, sliceLoader } from "./shell.js";
-import { overviewHTML, trendSeries, trendOption, anomalyNote } from "./overview.js";
+import { mountWorkbench, filterRows, sliceLoader, trendSeries, trendOption } from "./shell.js";
+import { overviewHTML, anomalyNote, TREND_MONTHS } from "./overview.js";
 
 /* The Console tab: the shell's split-pane workbench with the recent-activity feed on the
    left and the overview on the right. Everything with a rule in it lives in shell.js and
@@ -186,8 +186,10 @@ boot(async ({ api }) => {
     slice("kev", "the KEV teaser", "/kev/deadlines?limit=5", ({ items }) => {
       overview.kev = items ?? [];
     }),
+    // The window is this pane's own (the whole series lives on Analytics): the shell folds
+    // whatever it is given, so the tab states how much history half a split pane shows.
     slice("trend", "the severity trend", "/aggregates/severity-trends", ({ items }) => {
-      overview.trend = trendSeries(items ?? []);
+      overview.trend = trendSeries(items ?? [], { months: TREND_MONTHS });
     }),
   ]);
 });

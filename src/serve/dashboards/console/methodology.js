@@ -591,10 +591,14 @@ export function limitationsHTML(data = {}) {
       ? `<p class="lwhere">The figures under this one could not be loaded — see the ` +
         `banner above. What it says still holds.</p>`
       : "";
+    // Each limitation is addressable by its own id: the Analytics tab (#157) draws readings
+    // these caveats qualify and links each chart at the paragraph that owns it, which on a
+    // document this long has to land on the paragraph rather than the top of the page.
     return panelHTML(item.title, "",
       `<p class="lwhere">Seen on <a href="${esc(item.where.href)}">` +
       `${esc(item.where.label)}</a>.</p>` +
-      item.text(data).map((paragraph) => `<p>${esc(paragraph)}</p>`).join("") + note);
+      item.text(data).map((paragraph) => `<p>${esc(paragraph)}</p>`).join("") + note,
+      { id: item.id });
   }).join("");
 }
 
