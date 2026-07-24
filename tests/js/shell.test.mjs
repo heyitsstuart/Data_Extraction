@@ -18,6 +18,7 @@ import {
   DIMENSIONS, relativeChips, chipHTML, scoreText, epssMeterHTML,
   cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, cveDetailHTML,
   kpiRowHTML, panelHTML, pendingHTML, sliceLoader,
+  TREND_SERIES, trendSeries, trendOption, unscoredNote, seriesTable,
   selectionFromUrl, urlWithSelection,
 } from "../../src/serve/dashboards/console/shell.js";
 
@@ -403,4 +404,127 @@ test("a selection survives the round trip through a shared link", () => {
     const href = urlWithSelection("https://console.example/console/", cveId);
     assert.equal(selectionFromUrl(new URL(href).search), cveId, cveId);
   }
+});
+
+/* ------------------------------------------------- the severity trend (moved here in #157)
+ *
+ * The trend was the Console overview's until Analytics needed the same chart at document
+ * width; the two tabs differ only in how many months they show, so the fold, the chart's
+ * shape and the backlog callout live in the shell and its window is a parameter.
+ */
+
+const STATS = { total_cves: 349051, unscored_count: 120000 };
+
+test("the unscored callout names the backlog the grey line is", () => {
+  const note = unscoredNote(STATS);
+  assert.match(note, /34\.4%/);            // 120000 / 349051
+  assert.match(note, /120,000/);
+  assert.match(note, /not a low-severity one/);
+  assert.equal(unscoredNote(null), "");
+  assert.equal(unscoredNote({ total_cves: 0 }), "", "no catalog, no claim about it");
+});
+
+// --------------------------------------------------------------------------- the trend
+
+const TREND_ROWS = [
+  { year: 2025, month: 11, base_severity: "CRITICAL", cve_count: 5 },
+  { year: 2025, month: 11, base_severity: null, cve_count: 40 },
+  { year: 2025, month: 12, base_severity: "CRITICAL", cve_count: 7 },
+  { year: 2025, month: 12, base_severity: "HIGH", cve_count: 9 },
+];
+
+test("the trend is one line per severity plus the labelled absence", () => {
+  const { series } = trendSeries(TREND_ROWS);
+  assert.deepEqual(series.map((s) => s.key),
+                   ["CRITICAL", "HIGH", "MEDIUM", "LOW", "Unscored"]);
+  // NVD's own silence is named, not left as a blank or folded into "Low" (#148 finding 3).
+  assert.equal(series.at(-1).name, "Unscored by NVD");
+  assert.deepEqual(TREND_SERIES.at(-1).key, "Unscored");
+});
+
+test("a month a severity never appeared in is a zero, not a gap", () => {
+  // The mart groups observed CVEs, so a missing (month, severity) pair means none were
+  // published. A line that skipped the month would read as missing data instead.
+  const { labels, series } = trendSeries(TREND_ROWS);
+  assert.deepEqual(labels, ["2025-11", "2025-12"]);
+  const high = series.find((s) => s.key === "HIGH");
+  assert.deepEqual(high.data, [0, 9]);
+  assert.deepEqual(series.find((s) => s.key === "Unscored").data, [40, 0]);
+  // Every line has one point per label, whatever the mart carried.
+  for (const s of series) assert.equal(s.data.length, labels.length, s.key);
+});
+
+test("the trend shows a trailing window, oldest months dropped not sampled", () => {
+  const rows = Array.from({ length: 8 }, (_, i) => (
+    { year: 2025, month: i + 1, base_severity: "HIGH", cve_count: i }));
+  const { labels } = trendSeries(rows, { months: 3 });
+  assert.deepEqual(labels, ["2025-06", "2025-07", "2025-08"]);
+});
+
+test("months sort chronologically, not as the strings 2025-9 and 2025-10", () => {
+  const rows = [
+    { year: 2025, month: 9, base_severity: "HIGH", cve_count: 1 },
+    { year: 2025, month: 10, base_severity: "HIGH", cve_count: 2 },
+    { year: 2026, month: 1, base_severity: "HIGH", cve_count: 3 },
+  ];
+  assert.deepEqual(trendSeries(rows).labels, ["2025-09", "2025-10", "2026-01"]);
+});
+
+test("the trend chart is multi-line and never stacked (#148 finding 3)", () => {
+  const option = trendOption(trendSeries(TREND_ROWS), {
+    base: { grid: { left: 8 }, legend: { top: 0 }, xAxis: {}, yAxis: {} },
+    colors: { CRITICAL: "#b7d3f6", HIGH: "#6da7ec", MEDIUM: "#2a78d6", LOW: "#184f95",
+              Unscored: "#898781" },
+    ink: { secondary: "#c3c2b7", muted: "#898781" },
+  });
+  assert.equal(option.series.length, 5);
+  for (const s of option.series) {
+    assert.equal(s.type, "line");
+    assert.equal(s.stack, undefined, `${s.name} must not stack`);
+    assert.equal(s.lineStyle.width, 2);
+  }
+});
+
+test("the chart takes its colours in, and never invents one", () => {
+  const colors = { CRITICAL: "#b7d3f6", HIGH: "#6da7ec", MEDIUM: "#2a78d6",
+                   LOW: "#184f95", Unscored: "#898781" };
+  const option = trendOption(trendSeries(TREND_ROWS), { colors, ink: {} });
+  // In the series' own order, so a hue follows the severity and never its rank in a filter.
+  assert.deepEqual(option.color, Object.values(colors));
+});
+
+test("identity is carried beyond colour: a legend and an end label per line", () => {
+  // The severity ramp is ordinal, so adjacent steps are close by construction — the
+  // dataviz validator's normal-vision floor fails on MEDIUM/LOW against this surface.
+  // Secondary encoding is therefore mandatory, not decorative.
+  const option = trendOption(trendSeries(TREND_ROWS),
+                             { base: { legend: {} }, colors: {}, ink: {} });
+  assert.deepEqual(option.legend.data,
+                   ["Critical", "High", "Medium", "Low", "Unscored by NVD"]);
+  for (const s of option.series) assert.equal(s.endLabel.show, true);
+});
+
+test("seriesTable projects a fold to one row per label, a column per series", () => {
+  // The always-available non-colour reading, shared by the Console trend, the Analytics
+  // trend and the Analytics patch bars — one row per label (month/year), the label column
+  // named by keyName, then a value per series.
+  const fold = {
+    labels: ["2024", "2025"],
+    series: [{ key: "with", name: "With patch reference", data: [13, 0] },
+             { key: "without", name: "No patch reference", data: [5, 7] }],
+  };
+  const { columns, rows } = seriesTable("year", fold);
+  assert.deepEqual(columns, ["year", "With patch reference", "No patch reference"]);
+  assert.deepEqual(rows, [
+    { year: "2024", "With patch reference": 13, "No patch reference": 5 },
+    { year: "2025", "With patch reference": 0, "No patch reference": 7 },
+  ]);
+});
+
+test("seriesTable of an empty fold is the header alone, no rows", () => {
+  // A chart whose data has not landed still has a table to render into; it must be empty,
+  // not a row of undefineds.
+  assert.deepEqual(seriesTable("month", { labels: [], series: [] }),
+                   { columns: ["month"], rows: [] });
+  assert.deepEqual(seriesTable("month"), { columns: ["month"], rows: [] });
 });

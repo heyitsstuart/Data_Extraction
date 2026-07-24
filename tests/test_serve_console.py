@@ -304,6 +304,62 @@ def test_the_products_tab_and_its_module_are_served(client):
         assert r.status_code == 200, asset
 
 
+# --- the Analytics tab (issue 157) ------------------------------------------------------
+
+def test_the_analytics_tab_names_the_six_endpoints_it_reads(client):
+    # One call behind each reading, plus the KPI row the unscored callout is computed from.
+    # The three the ticket named (#148) and the two carried here rather than dropped: patch
+    # availability, left by the KEV worklist (#154), and the attack-vector distribution,
+    # left by Methodology (#156). A rename on either side fails here rather than silently
+    # emptying a panel in a browser.
+    html = _page(client, "analytics.html")
+    for path in ("/stats/headline", "/aggregates/severity-trends", "/aggregates/cwe-top-25",
+                 "/aggregates/vendors", "/aggregates/remediation",
+                 "/aggregates/exploitability"):
+        assert path in html, path
+        assert client.get(path).status_code == 200, path
+
+
+def test_the_analytics_tab_charts_from_the_vendored_echarts(client):
+    # Map requirement 3: no chart may depend on a CDN at render time. This is the tab with
+    # five of them.
+    assert 'src="../vendor/echarts.min.js"' in _page(client, "analytics.html")
+
+
+def test_the_analytics_tab_draws_its_products_from_the_bounded_top_n(client):
+    # Issue 151: the product ranking is the one bounded aggregate. The tab asks for the
+    # endpoint's own default — no ?limit= of its own, which would be a second opinion about
+    # how many bars a ranking has — and gets a top-N rather than the 120,763-row mart the
+    # retired vendors.html used to range-read in-browser (prototype finding #6).
+    html = _page(client, "analytics.html")
+    assert re.search(r'"/aggregates/vendors"', html), "the call is not the bare endpoint"
+    assert len(client.get("/aggregates/vendors").json()["items"]) <= 20
+
+
+def test_the_analytics_tab_says_what_it_is_in_static_html(client):
+    # Like the tab bar and the banner: the document's own heading paints even if the module
+    # never loads, so the page is never a blank slab under a banner (map requirement 2).
+    html = _page(client, "analytics.html")
+    assert "<h2>Analytics</h2>" in html
+    assert 'id="doc"' in html
+
+
+def test_the_analytics_tab_and_its_module_are_served(client):
+    for asset in ("analytics.html", "analytics.js"):
+        r = client.get(f"/dashboards/console/{asset}")
+        assert r.status_code == 200, asset
+
+
+def test_the_three_dashboards_the_analytics_tab_replaces_are_retired(client):
+    # Issue 157 folds severity trends, weaknesses and vendors into this one document. Their
+    # URLs keep answering as forwarding addresses (tests/test_serve_dashboards.py pins
+    # that), but they are no longer dashboards: no datasets, no charts.
+    for name in ("severity-trends.html", "weaknesses.html", "vendors.html"):
+        legacy = client.get(f"/dashboards/{name}").text
+        assert "console/analytics.html" in legacy, name
+        assert "echarts" not in legacy, name
+
+
 # --- the Methodology tab (issue 156) ----------------------------------------------------
 
 def test_the_methodology_tab_names_the_endpoints_it_reads(client):

@@ -608,6 +608,35 @@ button { font: inherit; cursor: pointer; }
 
 .chart { width: 100%; height: 300px; }
 
+/* A ranking of 20-25 named rows needs a row's worth of height each, or the labels collide
+   (the Analytics tab's CWE and product bars, #157). */
+.chart.tall { height: 520px; }
+
+/* The one control on a document page: the Analytics tab's publication-year picker, sitting
+   above the chart it re-cuts. `filters` rather than a bespoke name because it is the same
+   object as the workbench's chip row — a control that narrows what is shown — in the form a
+   document has room for. */
+.doc .filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.doc .filters select {
+  font: inherit;
+  font-size: 12.5px;
+  padding: 3px 7px;
+  color: var(--text-primary);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+}
+
+.doc .filters select:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+
 /* The always-available non-colour reading of every chart (common.js's renderTable). */
 details.data-table { margin-top: 8px; font-size: 12.5px; }
 details.data-table summary { color: var(--text-muted); cursor: pointer; }

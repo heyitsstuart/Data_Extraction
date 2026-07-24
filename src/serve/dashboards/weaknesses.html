@@ -3,98 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="datasets" content="weakness_mart">
-<title>Weaknesses — CVE warehouse</title>
+<!-- The Weaknesses dashboard is retired (issue 157): it is now the Top-25 weakness classes
+     section of the console's Analytics tab, with its publication-year picker intact — the
+     Top-25 is defined per year, so that control came along rather than being dropped. This
+     file stays as the forwarding address; it is a URL people already have, and the redirect
+     is static HTML rather than an HTTP route so it travels with this directory onto any
+     static host.
+
+     The tab reads /aggregates/cwe-top-25 (the server does the ranking) instead of scanning
+     weakness_mart's Parquet in the browser, so no console tab pays the 35 MB DuckDB-WASM
+     load — issue 151's pattern. The mart and the endpoint are untouched. -->
+<meta http-equiv="refresh" content="0; url=console/analytics.html">
+<title>Moved to the console — CVE warehouse</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
-<script src="vendor/echarts.min.js"></script>
 </head>
 <body>
-<header class="site">
-  <h1>CVE warehouse dashboards</h1>
-  <div class="freshness">Loading snapshot…</div>
-  <nav class="pages">
-    <a href="index.html">Overview</a>
-    <a href="severity-trends.html">Severity trends</a>
-    <a href="weaknesses.html" aria-current="page">Weaknesses</a>
-    <a href="remediation.html">Remediation &amp; KEV</a>
-    <a href="vendors.html">Vendors</a>
-    <a href="methodology.html">Methodology</a>
-  </nav>
-</header>
 <main>
-  <div class="banner"></div>
-
   <section class="card">
-    <h2>Top 25 weakness classes (CWE) by CVE count</h2>
-    <p class="sub">The CWE-Top-25-style ranking for a publication year; KEV share and
-      average EPSS ride along in the tooltip and table.</p>
-    <div class="filters">
-      <select id="year" aria-label="Publication year"></select>
-    </div>
-    <div class="chart tall" id="cwe-chart"></div>
-    <div id="cwe-table"></div>
+    <h2>Weaknesses has moved</h2>
+    <p class="sub">This dashboard is now the <strong>Top 25 weakness classes</strong> section
+      of the Analytics tab of the security-ops console. If you are not redirected, follow the
+      link.</p>
+    <p><a href="console/analytics.html">Open Analytics →</a></p>
   </section>
 </main>
-<footer class="site">
-  Static pages over the published snapshot bundle ·
-  <a href="/downloads">downloads index</a> · <a href="/health">health</a>
-</footer>
-
-<script type="module">
-import { boot, baseOption, makeChart, renderTable, palette, esc } from "./common.js";
-
-boot(async ({ query }) => {
-  const years = (await query(
-    "SELECT DISTINCT year FROM weakness_mart ORDER BY year DESC")).map((r) => r.year);
-  const select = document.getElementById("year");
-  select.innerHTML = years.map((y) => `<option value="${y}">${y}</option>`).join("");
-  const p = palette();
-  const chart = makeChart(document.getElementById("cwe-chart"), {});
-  const tableHost = document.getElementById("cwe-table");
-
-  async function draw(year) {
-    const rows = await query(
-      "SELECT cwe_id, cwe_name, cve_count, kev_share, avg_epss_score, avg_base_score " +
-      `FROM weakness_mart WHERE year = ${Number(year)} ` +
-      "ORDER BY cve_count DESC, cwe_id LIMIT 25");
-    const ranked = [...rows].reverse(); // bottom-to-top for a horizontal bar ranking
-    chart.setOption({
-      ...baseOption(),
-      color: [p.series1],
-      tooltip: {
-        ...baseOption().tooltip, trigger: "item",
-        formatter: (item) => {
-          const r = ranked[item.dataIndex];
-          return `<b>${esc(r.cwe_id)}</b> ${r.cwe_name ? esc(r.cwe_name) : ""}<br>` +
-            `${r.cve_count.toLocaleString()} CVEs · KEV share ` +
-            `${r.kev_share === null ? "—" : (r.kev_share * 100).toFixed(2) + "%"} · ` +
-            `avg EPSS ${r.avg_epss_score ?? "—"} · avg score ${r.avg_base_score ?? "—"}`;
-        },
-      },
-      legend: { show: false },
-      xAxis: { ...baseOption().xAxis, type: "value",
-               splitLine: { lineStyle: { color: p.ink.grid } } },
-      yAxis: { ...baseOption().yAxis, type: "category", splitLine: { show: false },
-               data: ranked.map((r) =>
-                 r.cwe_name ? `${r.cwe_id} · ${r.cwe_name}` : r.cwe_id),  // text, not HTML
-               axisLabel: { color: p.ink.secondary, width: 320, overflow: "truncate" } },
-      series: [{
-        type: "bar", data: ranked.map((r) => r.cve_count), barMaxWidth: 14,
-        itemStyle: { borderRadius: [0, 4, 4, 0] },
-        label: { show: true, position: "right", color: p.ink.muted, fontSize: 11.5,
-                 formatter: (item) => item.value.toLocaleString() },
-      }],
-    }, true);
-    tableHost.innerHTML = "";
-    renderTable(tableHost,
-      ["cwe_id", "cwe_name", "cve_count", "kev_share", "avg_epss_score", "avg_base_score"],
-      rows);
-  }
-
-  select.addEventListener("change", () => draw(select.value));
-  if (years.length) await draw(years[0]);
-});
-</script>
 </body>
 </html>
