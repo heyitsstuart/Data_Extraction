@@ -34,6 +34,12 @@ export function kpiTiles(stats) {
     { label: "Critical", value: num(stats.critical_count), hint: "headline severity" },
     { label: "High", value: num(stats.high_count), hint: "headline severity" },
     { label: "Unscored", value: num(stats.unscored_count), hint: "no headline CVSS" },
+    // The tile that stops "unscored" reading as "harmless": of the tile above, this is the
+    // part nobody has scored at all. The remainder carries a CNA or vendor score, visible on
+    // each CVE's detail pane (issue 158). Kept next to its parent so the two read as a
+    // breakdown rather than two unrelated counts.
+    { label: "No score anywhere", value: num(stats.no_score_anywhere_count),
+      hint: "not even a CNA's" },
     { label: "Known exploited", value: num(stats.kev_count), hint: "CISA KEV" },
     // The label owns the proxy: this counts KEV CVEs with no patch *reference*, which is
     // evidence of a patch rather than a patch. Overdue is not here at all — it is true of

@@ -65,8 +65,46 @@ def select_headline_cvss(records):
     (v4.0 -> v3.1 -> v3.0 -> v2.0). Returns ``None`` when no Primary record
     exists (no fallback to Secondary). Mirrored in SQL when ``cve_fact`` folds in
     the headline measures (see ``src/load/schema.sql``).
+
+    Deliberately NVD-pure (issue 158): a CVE that only a CNA or vendor has scored
+    keeps a NULL headline here, and its score is surfaced separately by
+    :func:`select_secondary_cvss` rather than promoted into this one. Folding the
+    two together would silently restate every published severity number.
     """
     primary = [r for r in records if r.get("source_type") == "Primary"]
     if not primary:
         return None
     return max(primary, key=lambda r: _VERSION_RANK.get(r.get("cvss_version"), 0))
+
+
+def select_secondary_cvss(records):
+    """Pure: pick the representative Secondary (CNA / vendor) CVSS record (issue 158).
+
+    Runs *alongside* the headline rather than as a fallback to it, so a CVE can
+    report both "NVD says 9.8" and "the vendor says 9.9". Returns ``None`` when the
+    CVE carries no Secondary record.
+
+    Ordering, most significant first — every term is total, so the pick is stable
+    across rebuilds (the warehouse is rebuilt from scratch each run):
+
+    1. newest methodology (v4.0 -> v3.1 -> v3.0 -> v2.0),
+    2. then the **highest** base score, since under-reporting risk is the worse
+       error for a triage console (unscored records sort last),
+    3. then ``source_identifier`` ascending, purely to break the remaining ties
+       deterministically.
+
+    Mirrored in SQL by the ``secondary_cvss`` build step in
+    ``src/load/schema_silver.sql``.
+    """
+    secondary = [r for r in records if r.get("source_type") == "Secondary"]
+    if not secondary:
+        return None
+    return sorted(
+        secondary,
+        key=lambda r: (
+            -_VERSION_RANK.get(r.get("cvss_version"), 0),
+            # None has no score to rank; 1.0 sorts after every negated real score.
+            -r["base_score"] if r.get("base_score") is not None else 1.0,
+            r.get("source_identifier") or "",
+        ),
+    )[0]

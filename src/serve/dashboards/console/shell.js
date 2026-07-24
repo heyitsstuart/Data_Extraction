@@ -426,16 +426,30 @@ export function seriesTable(keyName, { labels, series } = { labels: [], series: 
   };
 }
 
-/** The trend's backlog callout: what the "Unscored by NVD" line actually means. */
+/**
+ * The trend's backlog callout: what the "Unscored by NVD" line actually means.
+ *
+ * Until issue 158 this had to end on a hedge — "a CVE MAY still carry a vendor's own score
+ * the pipeline does not ingest" — because nothing measured how many did. The pipeline now
+ * folds that score in beside NVD's, so the note states the split instead of gesturing at
+ * it. The two counts come straight off the KPI mart and reconcile with `unscored_count`;
+ * when a snapshot predates them the note falls back to the bare share rather than guessing.
+ */
 export function unscoredNote(stats) {
   if (!stats || !stats.total_cves || stats.unscored_count === null ||
       stats.unscored_count === undefined) {
     return "";
   }
   const share = pct(stats.unscored_count / stats.total_cves);
-  return `${share} of the catalog (${num(stats.unscored_count)} CVEs) carries no NVD ` +
-    `CVSS score. That line is a coverage backlog, not a low-severity one — a CVE may ` +
-    `still carry a vendor's own score the pipeline does not ingest.`;
+  const head = `${share} of the catalog (${num(stats.unscored_count)} CVEs) carries no NVD ` +
+    `CVSS score. That line is a coverage backlog, not a low-severity one`;
+  const { secondary_only_count: secondaryOnly, no_score_anywhere_count: nowhere } = stats;
+  if (secondaryOnly === null || secondaryOnly === undefined ||
+      nowhere === null || nowhere === undefined) {
+    return `${head}.`;
+  }
+  return `${head} — ${num(secondaryOnly)} of them are scored by their CNA or vendor ` +
+    `instead, and only ${num(nowhere)} have no score from any source at all.`;
 }
 
 /* ---------------------------------------------------------------------- the detail
@@ -444,6 +458,52 @@ export function unscoredNote(stats) {
  * reachable on its own through ?cve=). One component, so the three tabs cannot drift into
  * three subtly different readings of the same CVE.
  */
+/**
+ * The CNA/vendor CVSS line, stated BESIDE NVD's rather than folded into it (issue 158).
+ *
+ * The pipeline now distinguishes three cases, and that distinction is only worth drawing if
+ * the pane says which one it is:
+ *
+ *   SECONDARY_ONLY — NVD has not scored it, but its CNA or vendor has. This is the case the
+ *                    console used to get wrong: the em dash in the CVSS cell above reads as
+ *                    "harmless" when the real answer is "nobody at NIST has looked yet".
+ *   NVD           — both scores exist. Shown only when they DISAGREE on severity; agreement
+ *                    is noise, and a pane that prints every concurring score teaches readers
+ *                    to skip the line that matters.
+ *   NONE          — genuinely unscored anywhere. Stated outright, because "no score shown"
+ *                    and "no score exists" have to stop looking identical.
+ */
+export function secondaryScoreHTML(cve) {
+  if (!cve) return "";
+  if (cve.score_provenance === "NONE") {
+    return `<div class="scorenote muted">No CVSS score from NVD, and none from any CNA or ` +
+      `vendor either — here, unscored means unscored, not low.</div>`;
+  }
+  const score = cve.secondary_base_score;
+  if (score === null || score === undefined) return "";
+
+  // scorer_count counts DISTINCT sources, so "+N other" is the disagreement not shown.
+  const others = (cve.secondary_scorer_count ?? 1) - 1;
+  const also = others > 0
+    ? ` (+${others} other ${others === 1 ? "source" : "sources"})` : "";
+  const attribution = `${esc(cve.secondary_source_identifier ?? "an unnamed source")}` +
+    `${cve.secondary_cvss_version ? `, CVSS ${esc(cve.secondary_cvss_version)}` : ""}${also}`;
+
+  if (cve.score_provenance === "SECONDARY_ONLY") {
+    return `<div class="scorenote">NVD has not scored this CVE. ` +
+      chipHTML({ text: cve.secondary_base_severity ?? "—",
+                 cls: sevClass(cve.secondary_base_severity) }) +
+      ` <b class="num">${scoreText(score)}</b> — scored by ${attribution}.</div>`;
+  }
+  if (cve.base_severity && cve.secondary_base_severity &&
+      cve.base_severity !== cve.secondary_base_severity) {
+    return `<div class="scorenote muted">${attribution} rates this ` +
+      `${esc(cve.secondary_base_severity)} (${scoreText(score)}), against NVD's ` +
+      `${esc(cve.base_severity)}.</div>`;
+  }
+  return "";
+}
+
 export function cveDetailHTML(cve, { apiBase = "" } = {}) {
   if (!cve) return "";
   const raw = `${apiBase}/cves/${encodeURIComponent(cve.cve_id ?? "")}`;
@@ -478,7 +538,13 @@ export function cveDetailHTML(cve, { apiBase = "" } = {}) {
   return `<div class="detail">
     <div class="dtitle">
       <span class="cve-id">${esc(cve.cve_id ?? "")}</span>
-      ${chipHTML({ text: cve.base_severity ?? "Unscored", cls: sevClass(cve.base_severity) })}
+      ${chipHTML({
+        // "Unscored" is only truthful when nothing scored it; when a CNA did, the chip says
+        // whose gap this is and the line under the scorebar says what they scored it.
+        text: cve.base_severity ??
+          (cve.score_provenance === "SECONDARY_ONLY" ? "No NVD score" : "Unscored"),
+        cls: sevClass(cve.base_severity),
+      })}
       ${cve.is_kev ? chipHTML({ text: "KEV", cls: "kev" }) : ""}
       <span class="status muted">${esc(cve.vuln_status ?? "")}</span>
     </div>
@@ -492,6 +558,7 @@ export function cveDetailHTML(cve, { apiBase = "" } = {}) {
           `<div class="scorecell"><div class="k">${k}</div><div class="v num">${v}</div></div>`)
         .join("")}
     </div>
+    ${secondaryScoreHTML(cve)}
     ${kev}
     <div class="desc">${esc(cve.description ?? "")}</div>
     <div class="chips">${flags}</div>

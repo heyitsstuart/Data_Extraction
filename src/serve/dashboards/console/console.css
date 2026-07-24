@@ -714,6 +714,23 @@ table.data th { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 
 .detail .scorecell .v { font-size: 17px; font-weight: 650; }
 
+/* The CNA/vendor score beside NVD's (issue 158). Deliberately quieter than .kevbox: it
+   qualifies the score cells above it rather than competing with them, so it reads as a
+   footnote to the scorebar. `.muted` (the agreeing / nothing-anywhere cases) recedes
+   further still — only the "NVD has not scored this" case carries a severity chip. */
+.detail .scorenote {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.detail .scorenote.muted { color: var(--text-muted); }
+
 /* A reading measure, so the description does not span the whole of a wide right pane. */
 .detail .desc {
   max-width: 78ch;

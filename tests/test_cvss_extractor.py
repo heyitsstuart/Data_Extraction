@@ -5,7 +5,11 @@ vector, the categorical metrics, severity and the three scores. The headline
 selector is a pure function choosing the Primary / newest-version record.
 """
 
-from src.transform.cvss_extractor import extract_cvss, select_headline_cvss
+from src.transform.cvss_extractor import (
+    extract_cvss,
+    select_headline_cvss,
+    select_secondary_cvss,
+)
 
 
 def _entry(version, scorer, source, vector, score, severity, **cvss):
@@ -142,3 +146,54 @@ def test_selector_returns_none_when_no_primary():
 
 def test_selector_returns_none_for_empty():
     assert select_headline_cvss([]) is None
+
+
+# ---- secondary selector (pure function, issue 158) ----
+
+def _sec(version, scorer, score, source="a@x.com"):
+    return {"cvss_version": version, "source_type": scorer, "base_score": score,
+            "source_identifier": source}
+
+
+def test_secondary_selector_ignores_primary_records():
+    # It runs ALONGSIDE the headline, so it must never reach for a Primary row -- otherwise
+    # a CVE would report NVD's score as though a CNA had given it.
+    records = [_sec("3.1", "Primary", 7.5), _sec("3.1", "Secondary", 9.9)]
+    assert select_secondary_cvss(records)["base_score"] == 9.9
+    assert select_secondary_cvss([_sec("3.1", "Primary", 7.5)]) is None
+    assert select_secondary_cvss([]) is None
+
+
+def test_secondary_selector_prefers_newest_version():
+    records = [_sec("2.0", "Secondary", 10.0), _sec("3.0", "Secondary", 8.0),
+               _sec("3.1", "Secondary", 7.5)]
+    assert select_secondary_cvss(records)["cvss_version"] == "3.1"
+    records.append(_sec("4.0", "Secondary", 6.0))
+    assert select_secondary_cvss(records)["cvss_version"] == "4.0"
+
+
+def test_secondary_selector_breaks_version_ties_on_the_higher_score():
+    # Two CNAs, same methodology, different verdicts: the harsher one is surfaced, because
+    # under-reporting risk is the worse error on a triage console.
+    records = [_sec("3.1", "Secondary", 5.4, "quiet@x.com"),
+               _sec("3.1", "Secondary", 9.1, "loud@y.com")]
+    assert select_secondary_cvss(records)["source_identifier"] == "loud@y.com"
+
+
+def test_secondary_selector_is_deterministic_on_a_full_tie():
+    # Same version AND same score -> source_identifier decides, so a rebuild of the same
+    # silver never flips the reported scorer.
+    records = [_sec("3.1", "Secondary", 7.0, "zeta@x.com"),
+               _sec("3.1", "Secondary", 7.0, "alpha@x.com")]
+    assert select_secondary_cvss(records)["source_identifier"] == "alpha@x.com"
+    assert select_secondary_cvss(list(reversed(records)))["source_identifier"] == "alpha@x.com"
+
+
+def test_secondary_selector_sorts_unscored_records_last():
+    # A vector-only Secondary row (no base score) must not win over one that has a score.
+    records = [_sec("3.1", "Secondary", None, "a@x.com"),
+               _sec("3.1", "Secondary", 4.2, "b@x.com")]
+    assert select_secondary_cvss(records)["base_score"] == 4.2
+    # ...but it is still returned when it is all there is (never a crash on None).
+    assert select_secondary_cvss(
+        [_sec("3.1", "Secondary", None, "a@x.com")])["source_identifier"] == "a@x.com"

@@ -23,6 +23,7 @@ const STATS = {
   total_cves: 349051, critical_count: 30000, high_count: 90000, medium_count: 100000,
   low_count: 9051, unscored_count: 120000, kev_count: 1644, kev_overdue_count: 1638,
   kev_unpatched_count: 980, patch_reference_share: 0.4212, scored_coverage_share: 0.6563,
+  secondary_only_count: 117900, no_score_anywhere_count: 2100,
 };
 
 const tile = (label) => kpiTiles(STATS).find((t) => t.label === label);
@@ -42,6 +43,19 @@ test("the KPI labels own the proxy and the coverage gap", () => {
   assert.match(tile("KEV, no patch ref").label + tile("KEV, no patch ref").hint,
                /patch ref/i);
   assert.equal(tile("Unscored").hint, "no headline CVSS");
+});
+
+test("the unscored tile is paired with the part of it nobody scored (issue 158)", () => {
+  // "Unscored" alone invited the reading that 120,000 CVEs carry no risk information.
+  // The second tile is the honest subset — and the two sit next to each other so they
+  // read as a breakdown, not as two unrelated counts.
+  assert.equal(tile("No score anywhere").value, "2,100");
+  const labels = kpiTiles(STATS).map((t) => t.label);
+  assert.equal(labels.indexOf("No score anywhere"), labels.indexOf("Unscored") + 1);
+  // A snapshot predating the column prints an em dash, never a zero.
+  assert.equal(
+    kpiTiles({ total_cves: 3, no_score_anywhere_count: null })
+      .find((t) => t.label === "No score anywhere").value, "—");
 });
 
 test("a measure the snapshot never had prints as an em dash, never as zero", () => {
