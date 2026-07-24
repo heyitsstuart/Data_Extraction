@@ -50,6 +50,7 @@
       <button type="button" class="chip low" data-severity="LOW" aria-pressed="false">LOW</button>
     </div>
     <div class="lnote" id="feed-note"></div>
+    <div class="lnote" id="filter-note"></div>
     <div class="lcount"><span id="list-count">0 rows</span><span id="list-sort">danger</span></div>
     <div class="lhead" id="list-header"></div>
     <div class="list" id="list" role="listbox" aria-label="Matching CVEs"></div>
@@ -59,7 +60,8 @@
 
 <script type="module">
 import { boot, showBanner, baseOption, makeChart, renderTable, palette } from "../common.js";
-import { mountWorkbench, filterRows, sliceLoader, trendSeries, trendOption, seriesTable }
+import { mountWorkbench, filterRows, filterCompositionNote, sliceLoader, trendSeries,
+         trendOption, seriesTable }
   from "./shell.js";
 import { overviewHTML, anomalyNote, TREND_MONTHS } from "./overview.js";
 
@@ -220,6 +222,9 @@ function paintList(view) {
   // dropped re-stamp days say nothing about a search result.
   el("feed-note").textContent =
     showingFeed && list.strand === "active" ? anomalyNote(list.feed.anomaly_days) : "";
+  // What a severity filter returned is made of: filtering finds CVEs, the KPI tiles
+  // measure NVD's ratings, and the two differ on purpose (issue 158 follow-up).
+  el("filter-note").textContent = filterCompositionNote(filtered, list.filters);
 }
 
 /* Why a list is empty is not one state: still loading, failed, nothing matched the chips

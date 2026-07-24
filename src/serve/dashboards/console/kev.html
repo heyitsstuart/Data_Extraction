@@ -43,6 +43,7 @@
       <button type="button" class="chip medium" data-severity="MEDIUM" aria-pressed="false">MEDIUM</button>
       <button type="button" class="chip low" data-severity="LOW" aria-pressed="false">LOW</button>
     </div>
+    <div class="lnote" id="filter-note"></div>
     <div class="lcount"><span id="list-count">0 rows</span><span>ransomware · epss · cvss</span></div>
     <div class="lhead" id="list-header"></div>
     <div class="list" id="list" role="listbox" aria-label="Known exploited CVEs"></div>
@@ -52,7 +53,8 @@
 
 <script type="module">
 import { boot } from "../common.js";
-import { mountWorkbench, filterRows, sliceLoader, num } from "./shell.js";
+import { mountWorkbench, filterRows, filterCompositionNote, sliceLoader, num }
+  from "./shell.js";
 import { KEV_DIMENSIONS, kevRow, kevHeadline, kevIdleHTML } from "./kev.js";
 
 /* The KEV worklist tab. Every rule lives in kev.js and shell.js as tested pure functions;
@@ -148,7 +150,11 @@ boot(async ({ api }) => {
 function paintList(view) {
   const filtering = list.filters.ransomware || list.filters.noPatch ||
     list.filters.severities.size;
-  view.show(filterRows(list.rows, list.filters), { empty: emptyText(filtering) });
+  const filtered = filterRows(list.rows, list.filters);
+  view.show(filtered, { empty: emptyText(filtering) });
+  // 258 of the KEV catalog are CNA-rated only; a severity chip here would have hidden
+  // them entirely before issue 158, so this list says what it is showing.
+  el("filter-note").textContent = filterCompositionNote(filtered, list.filters);
   for (const button of el("filters").querySelectorAll("button")) {
     button.setAttribute("aria-pressed", String(
       button.dataset.severity ? list.filters.severities.has(button.dataset.severity)

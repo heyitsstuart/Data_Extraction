@@ -16,7 +16,8 @@ import assert from "node:assert/strict";
 
 import {
   DIMENSIONS, relativeChips, chipHTML, scoreText, epssMeterHTML,
-  cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, cveDetailHTML,
+  cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, filterCompositionNote,
+  cveDetailHTML, secondaryScoreHTML,
   kpiRowHTML, panelHTML, pendingHTML, sliceLoader,
   TREND_SERIES, trendSeries, trendOption, unscoredNote, seriesTable,
   selectionFromUrl, urlWithSelection,
@@ -252,6 +253,54 @@ test("a severity filter never claims an unscored CVE", () => {
   assert.deepEqual(filterRows(rows, { kev: true }).map((r) => r.cve_id), ["A"]);
 });
 
+test("a severity chip finds CNA-rated CVEs, not just NVD-rated ones (issue 158)", () => {
+  // Pressing CRITICAL asks about the CVE, not about NVD's queue. On the real catalog the
+  // NVD-only reading hid 85 critical CVEs that are in CISA KEV.
+  const rows = [
+    { cve_id: "A", base_severity: "CRITICAL", effective_base_severity: "CRITICAL",
+      score_provenance: "NVD" },
+    { cve_id: "B", base_severity: null, effective_base_severity: "CRITICAL",
+      score_provenance: "SECONDARY_ONLY" },
+    { cve_id: "C", base_severity: null, effective_base_severity: null,
+      score_provenance: "NONE" },
+  ];
+  assert.deepEqual(filterRows(rows, { severities: ["CRITICAL"] }).map((r) => r.cve_id),
+                   ["A", "B"]);
+  // A CVE nobody scored is still not a severity, so it still matches nothing.
+  assert.deepEqual(filterRows(rows, { severities: ["CRITICAL", "HIGH", "MEDIUM", "LOW"] })
+                     .map((r) => r.cve_id), ["A", "B"]);
+});
+
+test("rows from a snapshot without the effective column filter exactly as before", () => {
+  // A published bundle predating issue 158 has base_severity and nothing else; the chips
+  // must keep working against it rather than silently matching nothing.
+  const rows = [{ cve_id: "A", base_severity: "HIGH" }, { cve_id: "B", base_severity: "LOW" }];
+  assert.deepEqual(filterRows(rows, { severities: ["HIGH"] }).map((r) => r.cve_id), ["A"]);
+});
+
+test("a filtered list states its composition when NVD did not rate all of it", () => {
+  // The list can hold more CRITICALs than the KPI tile counts — the tile measures NVD's
+  // ratings, the filter finds CVEs. Intended, but an unexplained mismatch reads as a bug.
+  const rows = [
+    { score_provenance: "NVD" }, { score_provenance: "NVD" },
+    { score_provenance: "SECONDARY_ONLY" },
+  ];
+  const note = filterCompositionNote(rows, { severities: ["CRITICAL"] });
+  assert.match(note, /3 shown/);
+  assert.match(note, /2 rated by NVD/);
+  assert.match(note, /1 by a CNA or vendor/);
+});
+
+test("the composition note stays quiet when it would add nothing", () => {
+  const allNvd = [{ score_provenance: "NVD" }, { score_provenance: "NVD" }];
+  assert.equal(filterCompositionNote(allNvd, { severities: ["CRITICAL"] }), "",
+               "no CNA-only rows, nothing to reconcile");
+  assert.equal(filterCompositionNote([{ score_provenance: "SECONDARY_ONLY" }], {}), "",
+               "no severity chip pressed, so no mismatch to explain");
+  assert.equal(filterCompositionNote([], { severities: ["CRITICAL"] }), "");
+  assert.equal(filterCompositionNote(null, { severities: ["CRITICAL"] }), "");
+});
+
 test("the ransomware and no-patch filters accuse no row the snapshot is silent about", () => {
   // The worklist's own chips (#154). `!row.has_patch_ref` would sweep in every row whose
   // flag is simply absent — the same unknown-is-not-false rule the row chips keep, applied
@@ -379,6 +428,80 @@ test("the detail's raw-JSON link follows the api base, not the page's own origin
   assert.ok(html.includes("https://api.example/cves/CVE-2024-0001"));
 });
 
+// ------------------------------------------------- the secondary score (issue 158)
+
+const SECONDARY_ONLY = {
+  cve_id: "CVE-2024-0002", score_provenance: "SECONDARY_ONLY",
+  base_score: null, base_severity: null,
+  secondary_base_score: 8.8, secondary_base_severity: "HIGH",
+  secondary_cvss_version: "3.1", secondary_source_identifier: "audit@patchstack.com",
+  secondary_scorer_count: 1,
+};
+
+test("a CVE NVD has not scored shows who did score it, not an em dash", () => {
+  // The bug issue 158 exists for: an empty CVSS cell reads as "harmless" when the real
+  // answer is that a CNA rated it HIGH and NVD has not looked yet.
+  const html = secondaryScoreHTML(SECONDARY_ONLY);
+  assert.match(html, /NVD has not scored this CVE/);
+  assert.match(html, /HIGH/);
+  assert.match(html, /8\.8/);
+  assert.match(html, /audit@patchstack\.com/);
+  assert.match(html, /CVSS 3\.1/);
+});
+
+test("the detail's title chip blames the gap on NVD, not on the CVE", () => {
+  const html = cveDetailHTML(SECONDARY_ONLY);
+  assert.ok(html.includes("No NVD score"));
+  // ...while a CVE nobody scored keeps the plain word.
+  assert.ok(cveDetailHTML({ cve_id: "CVE-3", score_provenance: "NONE" })
+    .includes("Unscored"));
+});
+
+test("a CVE nobody scored says so outright", () => {
+  const html = secondaryScoreHTML({ cve_id: "CVE-3", score_provenance: "NONE" });
+  assert.match(html, /none from any CNA or vendor/);
+  assert.match(html, /unscored means unscored/);
+});
+
+test("a concurring secondary score is not printed, a disagreeing one is", () => {
+  // Every CVE with an NVD score also tends to carry a secondary one; printing all of them
+  // would bury the only case a reader needs — the two sources disagreeing.
+  const agree = secondaryScoreHTML({
+    score_provenance: "NVD", base_severity: "HIGH",
+    secondary_base_score: 7.9, secondary_base_severity: "HIGH",
+  });
+  assert.equal(agree, "");
+  const differ = secondaryScoreHTML({
+    score_provenance: "NVD", base_severity: "MEDIUM", base_score: 5.4,
+    secondary_base_score: 9.1, secondary_base_severity: "CRITICAL",
+    secondary_source_identifier: "cna@vuldb.com", secondary_scorer_count: 1,
+  });
+  assert.match(differ, /cna@vuldb\.com/);
+  assert.match(differ, /CRITICAL/);
+  assert.match(differ, /against NVD's MEDIUM/);
+});
+
+test("the count of other scorers is stated rather than silently collapsed", () => {
+  const html = secondaryScoreHTML({ ...SECONDARY_ONLY, secondary_scorer_count: 3 });
+  assert.match(html, /\+2 other sources/);
+  assert.match(
+    secondaryScoreHTML({ ...SECONDARY_ONLY, secondary_scorer_count: 2 }),
+    /\+1 other source\b/);
+});
+
+test("the secondary line invents nothing when there is no secondary score", () => {
+  assert.equal(secondaryScoreHTML(null), "");
+  assert.equal(secondaryScoreHTML({ score_provenance: "NVD", base_severity: "HIGH" }), "");
+  // A snapshot predating the columns has no provenance at all — say nothing, not "undefined".
+  assert.equal(secondaryScoreHTML({ cve_id: "CVE-4" }), "");
+});
+
+test("the secondary line escapes the scorer id, which is feed-sourced", () => {
+  const html = secondaryScoreHTML({ ...SECONDARY_ONLY,
+                                    secondary_source_identifier: "<b>evil</b>" });
+  assert.ok(!html.includes("<b>"));
+});
+
 // ------------------------------------------------------------------- the deep link
 
 test("a URL's selection is the CVE it names, and nothing when it names none", () => {
@@ -413,7 +536,10 @@ test("a selection survives the round trip through a shared link", () => {
  * shape and the backlog callout live in the shell and its window is a parameter.
  */
 
-const STATS = { total_cves: 349051, unscored_count: 120000 };
+const STATS = {
+  total_cves: 349051, unscored_count: 120000,
+  secondary_only_count: 117900, no_score_anywhere_count: 2100,
+};
 
 test("the unscored callout names the backlog the grey line is", () => {
   const note = unscoredNote(STATS);
@@ -422,6 +548,25 @@ test("the unscored callout names the backlog the grey line is", () => {
   assert.match(note, /not a low-severity one/);
   assert.equal(unscoredNote(null), "");
   assert.equal(unscoredNote({ total_cves: 0 }), "", "no catalog, no claim about it");
+});
+
+test("the callout splits the backlog instead of hedging about it (issue 158)", () => {
+  // It used to end on "a CVE MAY still carry a vendor's own score the pipeline does not
+  // ingest" — true when nothing measured the overlap, and false the moment one did.
+  const note = unscoredNote(STATS);
+  assert.match(note, /117,900/);
+  assert.match(note, /2,100/);
+  assert.ok(!/does not ingest/i.test(note));
+  assert.ok(!/\bmay\b/i.test(note), "the split is measured, so it is stated");
+});
+
+test("a snapshot without the split columns keeps the share and drops the claim", () => {
+  // Older published snapshots have unscored_count but neither half. The note must not
+  // print "undefined", and must not imply the missing halves are zero.
+  const note = unscoredNote({ total_cves: 349051, unscored_count: 120000 });
+  assert.match(note, /34\.4%/);
+  assert.match(note, /not a low-severity one\.$/);
+  assert.ok(!/undefined|NaN|\b0\b/.test(note));
 });
 
 // --------------------------------------------------------------------------- the trend

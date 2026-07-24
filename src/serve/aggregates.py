@@ -340,7 +340,11 @@ def recent_activity(
         "active": strand(
             f"r.activity_kind = 'modified' "
             f"AND {_ACTIVITY_DAY} NOT IN (SELECT unnest(?::DATE[])) "
-            f"AND (r.is_kev OR r.base_severity IN ('CRITICAL', 'HIGH') OR r.epss_score >= ?)",
+            # Retrieval, not measurement: the gate reads the effective severity so a
+            # re-published CVE its CNA rates CRITICAL is not dropped from the feed merely
+            # because NVD has not assessed it yet (issue 158 follow-up).
+            f"AND (r.is_kev OR r.effective_base_severity IN ('CRITICAL', 'HIGH') "
+            f"OR r.epss_score >= ?)",
             [[row["day"] for row in anomalies], _HIGH_EPSS]),
     }
 

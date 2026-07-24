@@ -21,7 +21,7 @@ import assert from "node:assert/strict";
 
 import {
   SOURCES, LIMITATIONS, snapshotAgeText, sourceRows, provenanceTiles, bundleRows,
-  apiOnlyDatasets, snapshotMismatchNote, secondaryScoredCves, unanalyzedCves,
+  apiOnlyDatasets, snapshotMismatchNote, unanalyzedCves,
   scoringRows, limitationsHTML, documentHTML,
 } from "../../src/serve/dashboards/console/methodology.js";
 
@@ -62,6 +62,8 @@ const INDEX = {
 
 const STATS = {
   total_cves: 350507, critical_count: 30000, unscored_count: 82000,
+  // The unscored bucket's two halves (issue 158); they reconcile with unscored_count.
+  secondary_only_count: 79900, no_score_anywhere_count: 2100,
   kev_count: 1651, kev_overdue_count: 1645, kev_unpatched_count: 986,
   patch_reference_share: 0.4123, scored_coverage_share: 0.766,
 };
@@ -218,17 +220,6 @@ test("a provenance tile with nothing behind it is an em dash, never a zero", () 
 
 // -------------------------------------------------------------------- what may be summed
 
-test("secondary-scored CVEs are a lower bound, because the mart's counts overlap", () => {
-  // cve_count is DISTINCT within a version, so a CVE carrying both a v2.0 and a v3.1
-  // secondary score is counted twice by a sum. The largest single version is the most that
-  // can be claimed without inventing an intersection no mart measures.
-  assert.equal(secondaryScoredCves(METHODOLOGY), 41000);
-  assert.equal(secondaryScoredCves([]), null);
-  assert.equal(secondaryScoredCves(null), null);
-  // Primary rows are not secondary scores.
-  assert.equal(secondaryScoredCves([METHODOLOGY[1]]), null);
-});
-
 test("the scoring table reads in the order the headline is chosen", () => {
   // Newest version first and Primary above Secondary within it — the same preference
   // src/transform/cvss_extractor.py applies, so the table reads top-down as "what a CVE is
@@ -287,13 +278,27 @@ test("the five limitations the page inventory owes the reader are all here", () 
                    ["unscored", "patch", "changes", "restamps", "bands", "coverage"]);
 });
 
-test("the unscored cohort is counted, and the secondary scores it may hide are bounded", () => {
+test("the unscored cohort is counted, and split into the two things it conflated", () => {
   const text = textOf("unscored", ALL);
   assert.match(text, /82,000 of 350,507/);
   assert.match(text, /23\.4%/);
-  // "At least", because 41,000 is one version's distinct count, not the intersection.
-  assert.match(text, /at least 41,000/);
-  assert.ok(!text.includes("80,000"), "the versions' counts must not be summed");
+  // Issue 158: the overlap this section used to call "unquantified" is now a measured
+  // column, so the prose states both halves exactly rather than bounding one of them.
+  assert.match(text, /79,900/);
+  assert.match(text, /2,100/);
+  assert.ok(!/at least/i.test(text), "the count is exact now — no hedge");
+  assert.ok(!/does not ingest/i.test(text), "the pipeline does ingest them now");
+  // The caveat itself survives: the headline is still NVD-only, by choice.
+  assert.match(text, /severity filter will not return/i);
+});
+
+test("the unscored section falls back rather than guessing on an older snapshot", () => {
+  // A snapshot published before the split columns existed must not print a bare "undefined"
+  // or imply a zero — it drops to the qualitative sentence.
+  const [{ text }] = LIMITATIONS.filter((l) => l.id === "unscored");
+  const older = text({ stats: { total_cves: 100, unscored_count: 20 } }).join(" ");
+  assert.ok(!/undefined|NaN/.test(older));
+  assert.match(older, /detail pane/);
 });
 
 test("the patch proxy states both ways it breaks, one of them measured", () => {

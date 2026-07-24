@@ -239,6 +239,20 @@ SELECT
     f.epss_score,
     f.epss_percentile,
     f.epss_score_date,
+    -- The CNA/vendor score beside NVD's, plus the three-way provenance (issue 158), so the
+    -- detail pane can say "NVD has not scored this; Patchstack rates it HIGH" instead of
+    -- printing an em dash that reads as "harmless".
+    f.secondary_base_score,
+    f.secondary_base_severity,
+    f.secondary_cvss_version,
+    f.secondary_source_identifier,
+    f.secondary_scorer_count,
+    f.score_provenance,
+    -- What the /cves severity filter and the console's chips read: NVD's rating where it
+    -- exists, the CNA's where it does not. The aggregate marts deliberately do NOT use
+    -- these -- see the note on cve_fact in schema_silver.sql.
+    f.effective_base_severity,
+    f.effective_base_score,
     pc.primary_cwe_id,
     cw.cwe_name          AS primary_cwe_name,
     k.vulnerability_name AS kev_vulnerability_name,
@@ -286,6 +300,11 @@ SELECT
     b.version_end_excluding,
     f.base_score,
     f.base_severity,
+    -- Retrieval reads the effective score (NVD's, else the CNA's) so a filter cannot
+    -- hide a CVE nobody at NIST has got to yet; score_provenance says which it is.
+    f.effective_base_severity,
+    f.effective_base_score,
+    f.score_provenance,
     f.is_kev,
     f.epss_score,
     f.has_patch_ref,
@@ -349,6 +368,11 @@ SELECT
     f.known_ransomware_use,
     f.base_severity,
     f.base_score,
+    -- Retrieval reads the effective score (NVD's, else the CNA's) so a filter cannot
+    -- hide a CVE nobody at NIST has got to yet; score_provenance says which it is.
+    f.effective_base_severity,
+    f.effective_base_score,
+    f.score_provenance,
     f.epss_score,
     CASE WHEN f.epss_score IS NULL THEN NULL
          WHEN f.epss_score >= 0.90 THEN 3
@@ -386,6 +410,11 @@ SELECT
     pub.full_date AS published_date,
     lm.full_date  AS last_modified_date,
     f.base_severity,
+    -- Retrieval reads the effective score (NVD's, else the CNA's) so a filter cannot
+    -- hide a CVE nobody at NIST has got to yet; score_provenance says which it is.
+    f.effective_base_severity,
+    f.effective_base_score,
+    f.score_provenance,
     f.attack_vector,
     f.is_kev,
     f.epss_score
@@ -424,6 +453,12 @@ SELECT
     count(*) FILTER (WHERE f.base_severity = 'MEDIUM')                 AS medium_count,
     count(*) FILTER (WHERE f.base_severity = 'LOW')                    AS low_count,
     count(*) FILTER (WHERE f.base_severity IS NULL)                    AS unscored_count,
+    -- Issue 158 splits the unscored bucket into the two very different things it was
+    -- conflating. These two RECONCILE with unscored_count above (every headline-less CVE is
+    -- exactly one of them), so the existing bucket keeps its meaning and its value -- no
+    -- published KPI shifts -- while the console gains the honest breakdown.
+    count(*) FILTER (WHERE f.score_provenance = 'SECONDARY_ONLY')      AS secondary_only_count,
+    count(*) FILTER (WHERE f.score_provenance = 'NONE')                AS no_score_anywhere_count,
     count(*) FILTER (WHERE f.is_kev)                                   AS kev_count,
     count(*) FILTER (WHERE f.is_kev AND f.kev_due_date < CURRENT_DATE) AS kev_overdue_count,
     count(*) FILTER (WHERE f.is_kev AND NOT f.has_patch_ref)           AS kev_unpatched_count,

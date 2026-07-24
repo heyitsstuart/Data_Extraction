@@ -195,22 +195,6 @@ export function provenanceTiles({ health, stats, index } = {}, now = new Date())
  */
 
 /**
- * How many CVEs carry a Secondary (CNA or vendor) CVSS record — as a LOWER BOUND.
- *
- * `cvss_methodology_mart.cve_count` is a DISTINCT count within its CVSS version, so one CVE
- * scored under both v2.0 and v3.1 appears in two rows and a sum would count it twice. The
- * largest single version is the most that can be claimed without an intersection no mart
- * measures — so the sentence that uses this says "at least".
- */
-export function secondaryScoredCves(rows) {
-  const counts = (rows ?? [])
-    .filter((r) => r.source_type === "Secondary")
-    .map((r) => r.cve_count)
-    .filter((n) => n !== null && n !== undefined);
-  return counts.length ? Math.max(...counts) : null;
-}
-
-/**
  * A share as a whole percent, or null when there is no number to render.
  *
  * Whole, not `pct()`'s one decimal, because the only shares printed this way are rule
@@ -286,8 +270,8 @@ export const LIMITATIONS = [
     id: "unscored",
     title: "“Unscored by NVD” does not mean unscored",
     where: { label: "every severity chip, and the Console severity trend", href: "index.html" },
-    needs: ["stats", "methodology"],
-    text: ({ stats, methodology } = {}) => {
+    needs: ["stats"],
+    text: ({ stats } = {}) => {
       const paragraphs = [
         "The headline severity and CVSS base score on every row of this console are NVD's " +
         "own Primary record. There is deliberately no fallback to a Secondary score, so a " +
@@ -300,15 +284,23 @@ export const LIMITATIONS = [
         paragraphs.push(`${num(unscored)} of ${num(total)} CVEs — ${pct(unscored / total)} ` +
           `of this snapshot — carry no NVD headline score.`);
       }
-      const secondary = secondaryScoredCves(methodology);
-      if (secondary !== null) {
-        paragraphs.push(`Secondary scores are not missing from the warehouse: at least ` +
-          `${num(secondary)} CVEs carry one. What no mart here measures is the overlap — ` +
-          `how many of the unscored are among them — so the gap is real and unquantified, ` +
-          `and modelling those scores as a headline is tracked as its own pipeline change.`);
+      // The overlap this section used to call "real and unquantified" is now a measured
+      // column: the pipeline folds each CVE's CNA/vendor score in beside NVD's and states
+      // which of the three cases it is (issue 158). The caveat survives — the headline is
+      // still NVD-only, by choice — but it no longer has to hedge about the size.
+      const secondaryOnly = stats?.secondary_only_count;
+      const nowhere = stats?.no_score_anywhere_count;
+      if (secondaryOnly !== null && secondaryOnly !== undefined &&
+          nowhere !== null && nowhere !== undefined) {
+        paragraphs.push(`That cohort is not one thing. ${num(secondaryOnly)} of those CVEs ` +
+          `do carry a CVSS score from their CNA or vendor — it is shown on the CVE's own ` +
+          `detail pane, beside the absent NVD one — and only ${num(nowhere)} have no score ` +
+          `from any source at all. Filters and charts here still read the NVD headline, so ` +
+          `a severity filter will not return the first group.`);
       } else {
-        paragraphs.push("Secondary scores are stored in the warehouse but are never used " +
-          "as the headline; modelling them is tracked as its own pipeline change.");
+        paragraphs.push("A CVE's CNA or vendor score, where one exists, is shown on its " +
+          "detail pane beside the absent NVD score; filters and charts here still read " +
+          "the NVD headline only.");
       }
       return paragraphs;
     },

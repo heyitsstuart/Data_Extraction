@@ -160,6 +160,35 @@ FROM (
     WHERE source_type = 'Primary'
 ) WHERE rn = 1;
 
+-- secondary_cvss (issue 158): the representative Secondary (CNA / vendor / ADP) score per
+-- CVE, folded onto cve_fact ALONGSIDE the headline -- never merged into it. The silver tier
+-- has always carried these rows (they reach cvss_dim + cve_cvss_bridge intact); only the
+-- headline fold above filtered them out, which is why a CVE scored by its CNA but not yet
+-- by NVD read as scoreless. Keeping the two folds separate means no published severity
+-- number changes meaning: base_severity stays "what NVD says", and score_provenance below
+-- is what tells a caller which of the three cases a NULL headline actually is.
+--
+-- Built for EVERY CVE with a Secondary row, not just headline-less ones, so a detail view
+-- can show "NVD 9.8 / vendor 9.9" disagreement. Mirrors select_secondary_cvss(): newest
+-- version, then highest base_score (under-reporting risk is the worse error), then
+-- source_identifier -- a total order, so the rebuild is deterministic.
+CREATE OR REPLACE TABLE secondary_cvss AS
+SELECT cve_id, base_score, base_severity, cvss_version, source_identifier, scorer_count
+FROM (
+    SELECT *,
+        count(DISTINCT source_identifier) OVER (PARTITION BY cve_id) AS scorer_count,
+        row_number() OVER (
+            PARTITION BY cve_id
+            ORDER BY CASE cvss_version
+                WHEN '4.0' THEN 4 WHEN '3.1' THEN 3 WHEN '3.0' THEN 2 WHEN '2.0' THEN 1
+                ELSE 0 END DESC,
+            base_score DESC NULLS LAST,
+            source_identifier NULLS FIRST
+        ) AS rn
+    FROM read_parquet('{{SILVER_DIR}}/cvss/*/*.parquet')
+    WHERE source_type = 'Secondary'
+) WHERE rn = 1;
+
 -- cve_fact: one row per CVE (from the silver cve dataset, the authoritative entity
 -- list), even with no CPE and no CVSS. Headline CVSS measures are folded in; missing
 -- stays NULL. product_count / cwe_count / reference_count are additive breadth measures.
@@ -206,9 +235,44 @@ SELECT
     -- gets NULL scores and is not dropped. score_date is TRY_CAST off silver's ISO string.
     e.epss_score                                                        AS epss_score,
     e.epss_percentile                                                   AS epss_percentile,
-    TRY_CAST(e.score_date AS DATE)                                      AS epss_score_date
+    TRY_CAST(e.score_date AS DATE)                                      AS epss_score_date,
+    -- Secondary (CNA / vendor) CVSS, folded in beside the NVD headline (issue 158).
+    -- NULL means "no secondary score", never "no score" -- score_provenance says which.
+    s.base_score                                                        AS secondary_base_score,
+    s.base_severity                                                     AS secondary_base_severity,
+    s.cvss_version                                                      AS secondary_cvss_version,
+    s.source_identifier                                                 AS secondary_source_identifier,
+    -- A count, so 0 is the truthful value for "nobody else scored it", not a sentinel.
+    COALESCE(s.scorer_count, 0)                                         AS secondary_scorer_count,
+    -- The three-way distinction issue 158 exists to draw, resolved once at build time so no
+    -- consumer re-derives it from two NULL checks (and none can disagree about the answer):
+    --   NVD            - NVD scored it; the headline columns are populated.
+    --   SECONDARY_ONLY - no NVD score, but a CNA/vendor scored it. NOT "unscored".
+    --   NONE           - genuinely no CVSS from any source, anywhere.
+    CASE
+        WHEN h.base_score IS NOT NULL THEN 'NVD'
+        WHEN s.base_score IS NOT NULL THEN 'SECONDARY_ONLY'
+        ELSE 'NONE'
+    END                                                                 AS score_provenance,
+    -- The best score anyone has given this CVE -- NVD's when it exists, its CNA's otherwise.
+    --
+    -- This exists because "what has NVD rated critical?" and "what IS critical?" are
+    -- different questions, and the console was answering the first while looking like it
+    -- answered the second. AGGREGATES (severity_trends / remediation / headline_stats) stay
+    -- on base_severity: a measure whose definition moves is worthless for a trend. RETRIEVAL
+    -- (filters, search, the notable-activity gate) reads these instead, because a severity
+    -- filter that hides 85 critical known-exploited CVEs is wrong in the direction that gets
+    -- someone breached. Provenance is never lost -- score_provenance rides alongside, and
+    -- every row that renders one of these says which source it came from.
+    --
+    -- 'NONE' is a real CVSS v3.1/v4.0 severity (base score 0.0), NOT an absence, so it is
+    -- carried through verbatim rather than folded into NULL -- the null-not-sentinel rule
+    -- read in the other direction. NULL here still means "nobody scored it".
+    COALESCE(h.base_severity, s.base_severity)                          AS effective_base_severity,
+    COALESCE(h.base_score, s.base_score)                                AS effective_base_score
 FROM read_parquet('{{SILVER_DIR}}/cve/*/*.parquet') c
 LEFT JOIN headline_cvss h USING (cve_id)
+LEFT JOIN secondary_cvss s USING (cve_id)
 LEFT JOIN (
     SELECT cve_id, count(*) AS product_count FROM cve_cpe_bridge GROUP BY cve_id
 ) p USING (cve_id)
@@ -227,8 +291,11 @@ LEFT JOIN (
 LEFT JOIN read_parquet('{{SILVER_DIR}}/kev/data.parquet') k USING (cve_id)
 LEFT JOIN read_parquet('{{SILVER_DIR}}/epss/data.parquet') e USING (cve_id);
 
--- headline_cvss is an internal build scaffold, not part of the published star.
+-- headline_cvss / secondary_cvss are internal build scaffolds, not part of the published
+-- star: both are already folded onto cve_fact, and every underlying row stays addressable
+-- through cve_cvss_bridge -> cvss_dim.
 DROP TABLE headline_cvss;
+DROP TABLE secondary_cvss;
 
 -- kev_dim: KEV's descriptive text, keyed by cve_id, for the CVE detail page (issue 001).
 -- The scalar prioritization signals live on cve_fact; this dim keeps the prose off the

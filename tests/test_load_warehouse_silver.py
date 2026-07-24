@@ -149,6 +149,9 @@ def test_cve_fact_columns_are_a_superset_of_the_json_build(con, tmp_path):
     assert silver_cols[len(json_cols):] == [
         "is_kev", "kev_date_added", "kev_due_date", "known_ransomware_use",
         "epss_score", "epss_percentile", "epss_score_date",
+        "secondary_base_score", "secondary_base_severity", "secondary_cvss_version",
+        "secondary_source_identifier", "secondary_scorer_count", "score_provenance",
+        "effective_base_severity", "effective_base_score",
     ]
 
 
@@ -162,6 +165,128 @@ def test_headline_cvss_rule_preserved(con):
     assert con.execute(
         "SELECT base_score FROM cve_fact WHERE cve_id = 'CVE-2024-0002'"
     ).fetchone() == (None,)
+
+
+# --------------------------------------------------------------- secondary CVSS (issue 158)
+#
+# The fixtures cover all three provenance cases exactly once:
+#   0001 - Primary v3.1 (9.8) AND Secondary v3.1 (9.9)  -> NVD, with a disagreeing secondary
+#   0002 - Secondary v3.1 (5.4) only                    -> SECONDARY_ONLY
+#   0003 - no CVSS at all                               -> NONE
+
+
+def test_secondary_cvss_does_not_leak_into_the_nvd_headline(con):
+    # The whole point of keeping the folds separate: adding the secondary columns must not
+    # restate a single published severity number. 0002 has a 5.4 MEDIUM secondary and its
+    # headline stays NULL; 0001's headline stays NVD's 9.8, not the vendor's higher 9.9.
+    assert con.execute(
+        "SELECT base_score, base_severity FROM cve_fact WHERE cve_id = 'CVE-2024-0002'"
+    ).fetchone() == (None, None)
+    assert con.execute(
+        "SELECT base_score FROM cve_fact WHERE cve_id = 'CVE-2024-0001'"
+    ).fetchone() == (9.8,)
+
+
+def test_secondary_columns_folded_alongside_the_headline(con):
+    # Populated for every CVE that has a Secondary row -- including 0001, which HAS an NVD
+    # headline -- so a detail view can show the two sources disagreeing (9.8 vs 9.9).
+    assert con.execute(
+        "SELECT secondary_base_score, secondary_base_severity, secondary_cvss_version, "
+        "secondary_source_identifier, secondary_scorer_count "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0001'"
+    ).fetchone() == (9.9, "CRITICAL", "3.1", "vendor@x.com", 1)
+    assert con.execute(
+        "SELECT secondary_base_score, secondary_base_severity, secondary_source_identifier "
+        "FROM cve_fact WHERE cve_id = 'CVE-2024-0002'"
+    ).fetchone() == (5.4, "MEDIUM", "vendor@x.com")
+    # No secondary anywhere -> NULL score (null-not-sentinel) but a truthful 0 count.
+    assert con.execute(
+        "SELECT secondary_base_score, secondary_scorer_count FROM cve_fact "
+        "WHERE cve_id = 'CVE-2024-0003'"
+    ).fetchone() == (None, 0)
+
+
+def test_score_provenance_draws_the_three_way_distinction(con):
+    # The column issue 158 exists for: "no NVD score" and "no score anywhere" stop being
+    # the same answer.
+    assert dict(con.execute(
+        "SELECT cve_id, score_provenance FROM cve_fact"
+    ).fetchall()) == {
+        "CVE-2024-0001": "NVD",
+        "CVE-2024-0002": "SECONDARY_ONLY",
+        "CVE-2024-0003": "NONE",
+    }
+
+
+def test_score_provenance_partitions_cve_fact_exactly(con):
+    # Total function: every CVE lands in exactly one bucket, and the buckets agree with the
+    # NULL-headline definition they replace (so unscored_count stays reconcilable).
+    assert _scalar(con, "SELECT count(*) FROM cve_fact WHERE score_provenance IS NULL") == 0
+    assert _scalar(
+        con,
+        "SELECT count(*) FROM cve_fact WHERE (base_score IS NULL) "
+        "<> (score_provenance IN ('SECONDARY_ONLY', 'NONE'))",
+    ) == 0
+    # 'NONE' means no CVSS row reaches the bridge either -- not merely no headline.
+    assert _scalar(
+        con,
+        "SELECT count(*) FROM cve_fact f WHERE f.score_provenance = 'NONE' "
+        "AND EXISTS (SELECT 1 FROM cve_cvss_bridge b WHERE b.cve_id = f.cve_id)",
+    ) == 0
+
+
+def test_effective_score_is_the_best_available_rating(con):
+    # Retrieval's column: NVD's rating where there is one, the CNA's where there is not,
+    # NULL only when nobody scored it. 0001 keeps NVD's 9.8 even though its vendor said 9.9.
+    assert dict(con.execute(
+        "SELECT cve_id, effective_base_severity FROM cve_fact"
+    ).fetchall()) == {
+        "CVE-2024-0001": "CRITICAL",   # NVD's
+        "CVE-2024-0002": "MEDIUM",     # the vendor's; NVD has none
+        "CVE-2024-0003": None,         # nobody's
+    }
+    assert dict(con.execute(
+        "SELECT cve_id, effective_base_score FROM cve_fact"
+    ).fetchall()) == {
+        "CVE-2024-0001": 9.8, "CVE-2024-0002": 5.4, "CVE-2024-0003": None,
+    }
+
+
+def test_effective_score_never_overrides_nvd(con):
+    # It is COALESCE, not "pick the highest": where NVD has ruled, NVD's number stands even
+    # when a vendor scored the CVE higher (9.9 here). Recall widens; attribution does not move.
+    assert _scalar(
+        con,
+        "SELECT count(*) FROM cve_fact WHERE base_score IS NOT NULL "
+        "AND effective_base_score IS DISTINCT FROM base_score",
+    ) == 0
+    # And it is populated exactly when the CVE has a score from someone.
+    assert _scalar(
+        con,
+        "SELECT count(*) FROM cve_fact "
+        "WHERE (effective_base_score IS NULL) <> (score_provenance = 'NONE')",
+    ) == 0
+
+
+def test_aggregate_marts_stay_on_the_nvd_headline(con):
+    # The measures/retrieval split: a mart whose definition moves is worthless for a trend,
+    # so the aggregate marts must NOT have grown an effective column.
+    for mart in ("severity_trends_mart", "remediation_mart", "headline_stats_mart"):
+        cols = [r[1] for r in con.execute(f"PRAGMA table_info('{mart}')").fetchall()]
+        assert not [c for c in cols if c.startswith("effective_")], mart
+    # ...while every row-grain serving mart carries it, since each backs a filterable list.
+    for mart in ("cve_catalog_mart", "product_lookup_mart",
+                 "kev_deadline_mart", "recent_activity_mart"):
+        cols = [r[1] for r in con.execute(f"PRAGMA table_info('{mart}')").fetchall()]
+        assert "effective_base_severity" in cols, mart
+        assert "score_provenance" in cols, mart
+
+
+def test_secondary_scaffold_is_not_published(con):
+    # Like headline_cvss: a build scaffold, dropped before the star is handed over.
+    tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+    assert "secondary_cvss" not in tables
+    assert "headline_cvss" not in tables
 
 
 def test_cpe_dim_enrichment_from_silver_dictionary(con):
@@ -677,7 +802,9 @@ def test_product_lookup_mart_shape(con):
         "vendor", "product", "version", "cve_id", "cpe_title",
         "version_start_including", "version_start_excluding",
         "version_end_including", "version_end_excluding",
-        "base_score", "base_severity", "is_kev", "epss_score",
+        "base_score", "base_severity",
+        "effective_base_severity", "effective_base_score", "score_provenance",
+        "is_kev", "epss_score",
         "has_patch_ref", "published_year",
     ]
 
@@ -842,7 +969,9 @@ def test_kev_deadline_mart_shape(kev_deadline_con):
         "PRAGMA table_info('kev_deadline_mart')").fetchall()]
     assert cols == [
         "cve_id", "kev_date_added", "kev_due_date", "days_until_due", "is_overdue",
-        "known_ransomware_use", "base_severity", "base_score", "epss_score", "epss_band",
+        "known_ransomware_use", "base_severity", "base_score",
+        "effective_base_severity", "effective_base_score", "score_provenance",
+        "epss_score", "epss_band",
         "has_patch_ref", "vulnerability_name", "short_description", "required_action",
     ]
 
@@ -954,7 +1083,9 @@ def test_recent_activity_mart_shape(con):
         "PRAGMA table_info('recent_activity_mart')").fetchall()]
     assert cols == [
         "cve_id", "activity_kind", "published_date", "last_modified_date",
-        "base_severity", "attack_vector", "is_kev", "epss_score",
+        "base_severity",
+        "effective_base_severity", "effective_base_score", "score_provenance",
+        "attack_vector", "is_kev", "epss_score",
     ]
 
 
@@ -1044,7 +1175,8 @@ def test_headline_stats_mart_shape(con):
         "PRAGMA table_info('headline_stats_mart')").fetchall()]
     assert cols == [
         "total_cves", "critical_count", "high_count", "medium_count", "low_count",
-        "unscored_count", "kev_count", "kev_overdue_count", "kev_unpatched_count",
+        "unscored_count", "secondary_only_count", "no_score_anywhere_count",
+        "kev_count", "kev_overdue_count", "kev_unpatched_count",
         "patch_reference_share", "scored_coverage_share", "max_published_date",
         "epss_score_date",
     ]
@@ -1066,6 +1198,18 @@ def test_headline_stats_mart_counts_reconcile_and_shares(con):
     assert (kev, kev_overdue) == (0, 0)
     assert patch_share == 0.3333    # 1 of 3 CVEs carries a Patch reference
     assert scored_share == 0.3333   # 1 of 3 CVEs has a headline CVSS score
+
+
+def test_headline_stats_mart_splits_the_unscored_bucket(con):
+    # Issue 158: the unscored bucket keeps its meaning AND its value (nothing published
+    # shifts), and splits into the two cases it was conflating -- 0002 is scored by a vendor,
+    # only 0003 has no score anywhere.
+    unscored, secondary_only, none_anywhere = con.execute(
+        "SELECT unscored_count, secondary_only_count, no_score_anywhere_count "
+        "FROM headline_stats_mart"
+    ).fetchone()
+    assert (unscored, secondary_only, none_anywhere) == (2, 1, 1)
+    assert secondary_only + none_anywhere == unscored
 
 
 def test_headline_stats_mart_freshness_and_kev(kev_deadline_con):
