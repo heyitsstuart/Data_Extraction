@@ -253,7 +253,23 @@ SELECT
         WHEN h.base_score IS NOT NULL THEN 'NVD'
         WHEN s.base_score IS NOT NULL THEN 'SECONDARY_ONLY'
         ELSE 'NONE'
-    END                                                                 AS score_provenance
+    END                                                                 AS score_provenance,
+    -- The best score anyone has given this CVE -- NVD's when it exists, its CNA's otherwise.
+    --
+    -- This exists because "what has NVD rated critical?" and "what IS critical?" are
+    -- different questions, and the console was answering the first while looking like it
+    -- answered the second. AGGREGATES (severity_trends / remediation / headline_stats) stay
+    -- on base_severity: a measure whose definition moves is worthless for a trend. RETRIEVAL
+    -- (filters, search, the notable-activity gate) reads these instead, because a severity
+    -- filter that hides 85 critical known-exploited CVEs is wrong in the direction that gets
+    -- someone breached. Provenance is never lost -- score_provenance rides alongside, and
+    -- every row that renders one of these says which source it came from.
+    --
+    -- 'NONE' is a real CVSS v3.1/v4.0 severity (base score 0.0), NOT an absence, so it is
+    -- carried through verbatim rather than folded into NULL -- the null-not-sentinel rule
+    -- read in the other direction. NULL here still means "nobody scored it".
+    COALESCE(h.base_severity, s.base_severity)                          AS effective_base_severity,
+    COALESCE(h.base_score, s.base_score)                                AS effective_base_score
 FROM read_parquet('{{SILVER_DIR}}/cve/*/*.parquet') c
 LEFT JOIN headline_cvss h USING (cve_id)
 LEFT JOIN secondary_cvss s USING (cve_id)

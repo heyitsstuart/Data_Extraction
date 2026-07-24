@@ -216,9 +216,15 @@ export function cveListHTML(rows, {
  * The rows a set of pressed filter chips leaves showing.
  *
  * Severities are OR-ed with each other (nobody means "CRITICAL *and* HIGH" of one CVE) and
- * AND-ed with every other pressed chip. A row whose severity the snapshot never scored is
- * excluded by any severity filter — "unscored" is not a severity, and letting it match
- * would be claiming knowledge the pipeline does not have.
+ * AND-ed with every other pressed chip. A row NOBODY scored is still excluded by any
+ * severity filter — "unscored" is not a severity, and letting it match would be claiming
+ * knowledge the pipeline does not have.
+ *
+ * The severity read is the EFFECTIVE one (NVD's rating, else the CNA's), matching what the
+ * /cves endpoint does by default: pressing CRITICAL is a question about the CVE, not about
+ * NVD's queue, and on the real catalog the NVD-only reading hides 85 critical CVEs that are
+ * in CISA KEV. Falls back to `base_severity` for rows from a snapshot published before the
+ * effective column existed, so an older bundle filters exactly as it used to.
  *
  * Every flag test is `=== true` / `=== false` rather than truthiness, for the shell's
  * standing reason: a field the API did not send is unknown, and a "no patch reference"
@@ -236,7 +242,28 @@ export function filterRows(rows, {
     (!kev || row.is_kev === true) &&
     (!ransomware || row.known_ransomware_use === true) &&
     (!noPatch || row.has_patch_ref === false) &&
-    (!wanted.size || wanted.has(row.base_severity)));
+    (!wanted.size || wanted.has(row.effective_base_severity ?? row.base_severity)));
+}
+
+/**
+ * What a severity-filtered result is actually made of, or "" when it needs no saying.
+ *
+ * Filtering on the effective severity means a result can hold more CVEs than the KPI tile
+ * for that severity counts — the tile measures NVD's ratings, the filter finds CVEs. That
+ * is the intended difference, but an unexplained mismatch between two numbers on the same
+ * screen reads as a bug, so the list states its own composition rather than leaving the
+ * reader to reconcile it.
+ *
+ * Says nothing when no severity chip is pressed, or when every match is NVD-rated anyway —
+ * a note that appears on every list is a note nobody reads.
+ */
+export function filterCompositionNote(rows, { severities = [] } = {}) {
+  if (![...severities].length || !rows?.length) return "";
+  const cnaOnly = rows.filter((r) => r.score_provenance === "SECONDARY_ONLY").length;
+  if (!cnaOnly) return "";
+  const nvd = rows.length - cnaOnly;
+  return `${num(rows.length)} shown — ${num(nvd)} rated by NVD, ` +
+    `${num(cnaOnly)} by a CNA or vendor NVD has not assessed yet.`;
 }
 
 /* ------------------------------------------------------------------- the idle pane

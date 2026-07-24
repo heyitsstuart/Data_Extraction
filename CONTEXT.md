@@ -399,7 +399,9 @@ cve_fact            -- grain: 1 row per CVE (from cve_store)
   and the Secondary (CNA/vendor) CVSS folded in BESIDE the NVD headline (issue 158):
   secondary_base_score, secondary_base_severity, secondary_cvss_version,
   secondary_source_identifier, secondary_scorer_count (0, not NULL — it is a count),
-  plus score_provenance ('NVD' / 'SECONDARY_ONLY' / 'NONE')
+  plus score_provenance ('NVD' / 'SECONDARY_ONLY' / 'NONE') and the retrieval pair
+  effective_base_severity / effective_base_score (COALESCE of the headline then the
+  secondary — see "Measures vs retrieval" below)
 date_dim            -- 1 row per calendar day, generated gap-free across the data span
   date_key (PK, YYYYMMDD), full_date, year, quarter, month, month_name, day,
   day_of_week, is_weekend
@@ -434,6 +436,7 @@ cve_cvss_bridge(cve_id, cvss_key, source_type, source_identifier)
 - **`date_dim` is one-row-per-day**, not per-CVE: many CVEs sharing a date all reference the same day row. `published`, `last_modified`, and `first_ingested` are a role-playing dimension (three FKs into the same `date_dim`); the calendar spans all three. `first_ingested` is **set-once** in `CVEStore` — stamped on first append, never overwritten by a later (newer) replacement.
 - **Keys:** natural where clean (`cwe_id`, `date_key`); a deterministic md5 hash only for `cpe_dim`, recomputed identically in the bridge so no join-back is needed.
 - **Version windows live on `cve_cpe_bridge`, not `cpe_dim`.** A product shared across CVEs (or appearing with different affected ranges) is still one `cpe_dim` row but many bridge rows, each carrying its own `version_start/end_including/excluding` + `is_vulnerable`, so dedup is unaffected and "which versions of product X are vulnerable" is answerable.
+- **Measures vs retrieval (issue 158).** "What has NVD rated critical?" and "what *is* critical?" are different questions, and the warehouse answers them with different columns. **Aggregate marts** (`severity_trends_mart`, `remediation_mart`, `headline_stats_mart`) read `base_severity` / `base_score` — NVD's own Primary rating — because a measure whose definition moves is worthless for a trend, and every published KPI must keep its value. **Row-grain serving marts** (`cve_catalog_mart`, `product_lookup_mart`, `kev_deadline_mart`, `recent_activity_mart`) additionally carry `effective_base_severity` / `effective_base_score` + `score_provenance`, and that is what filters, search and the notable-activity gate read. Filtering NVD-only hid 8,793 CRITICAL CVEs — 85 of them in CISA KEV, 14 with confirmed ransomware use — which is the wrong direction for a triage console to fail in. `effective_*` is a `COALESCE`, never a "pick the highest": where NVD has ruled, NVD's number stands, and `score_provenance` on every row keeps attribution intact.
 - References are exploded into `cve_reference_bridge` (one row per url), each carrying its `source` and a `tags` LIST (`VARCHAR[]`). The common "is there a patch/exploit/advisory" booleans (`has_patch_ref` / `has_exploit_ref` / `has_vendor_advisory`) and `reference_count` are derived from those tags onto `cve_fact` at build time. FK constraints and manual indexes are intentionally omitted (columnar engine + clean derivation make them redundant).
 
 ### Marts layer

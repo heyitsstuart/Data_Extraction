@@ -151,6 +151,7 @@ def test_cve_fact_columns_are_a_superset_of_the_json_build(con, tmp_path):
         "epss_score", "epss_percentile", "epss_score_date",
         "secondary_base_score", "secondary_base_severity", "secondary_cvss_version",
         "secondary_source_identifier", "secondary_scorer_count", "score_provenance",
+        "effective_base_severity", "effective_base_score",
     ]
 
 
@@ -232,6 +233,53 @@ def test_score_provenance_partitions_cve_fact_exactly(con):
         "SELECT count(*) FROM cve_fact f WHERE f.score_provenance = 'NONE' "
         "AND EXISTS (SELECT 1 FROM cve_cvss_bridge b WHERE b.cve_id = f.cve_id)",
     ) == 0
+
+
+def test_effective_score_is_the_best_available_rating(con):
+    # Retrieval's column: NVD's rating where there is one, the CNA's where there is not,
+    # NULL only when nobody scored it. 0001 keeps NVD's 9.8 even though its vendor said 9.9.
+    assert dict(con.execute(
+        "SELECT cve_id, effective_base_severity FROM cve_fact"
+    ).fetchall()) == {
+        "CVE-2024-0001": "CRITICAL",   # NVD's
+        "CVE-2024-0002": "MEDIUM",     # the vendor's; NVD has none
+        "CVE-2024-0003": None,         # nobody's
+    }
+    assert dict(con.execute(
+        "SELECT cve_id, effective_base_score FROM cve_fact"
+    ).fetchall()) == {
+        "CVE-2024-0001": 9.8, "CVE-2024-0002": 5.4, "CVE-2024-0003": None,
+    }
+
+
+def test_effective_score_never_overrides_nvd(con):
+    # It is COALESCE, not "pick the highest": where NVD has ruled, NVD's number stands even
+    # when a vendor scored the CVE higher (9.9 here). Recall widens; attribution does not move.
+    assert _scalar(
+        con,
+        "SELECT count(*) FROM cve_fact WHERE base_score IS NOT NULL "
+        "AND effective_base_score IS DISTINCT FROM base_score",
+    ) == 0
+    # And it is populated exactly when the CVE has a score from someone.
+    assert _scalar(
+        con,
+        "SELECT count(*) FROM cve_fact "
+        "WHERE (effective_base_score IS NULL) <> (score_provenance = 'NONE')",
+    ) == 0
+
+
+def test_aggregate_marts_stay_on_the_nvd_headline(con):
+    # The measures/retrieval split: a mart whose definition moves is worthless for a trend,
+    # so the aggregate marts must NOT have grown an effective column.
+    for mart in ("severity_trends_mart", "remediation_mart", "headline_stats_mart"):
+        cols = [r[1] for r in con.execute(f"PRAGMA table_info('{mart}')").fetchall()]
+        assert not [c for c in cols if c.startswith("effective_")], mart
+    # ...while every row-grain serving mart carries it, since each backs a filterable list.
+    for mart in ("cve_catalog_mart", "product_lookup_mart",
+                 "kev_deadline_mart", "recent_activity_mart"):
+        cols = [r[1] for r in con.execute(f"PRAGMA table_info('{mart}')").fetchall()]
+        assert "effective_base_severity" in cols, mart
+        assert "score_provenance" in cols, mart
 
 
 def test_secondary_scaffold_is_not_published(con):
@@ -754,7 +802,9 @@ def test_product_lookup_mart_shape(con):
         "vendor", "product", "version", "cve_id", "cpe_title",
         "version_start_including", "version_start_excluding",
         "version_end_including", "version_end_excluding",
-        "base_score", "base_severity", "is_kev", "epss_score",
+        "base_score", "base_severity",
+        "effective_base_severity", "effective_base_score", "score_provenance",
+        "is_kev", "epss_score",
         "has_patch_ref", "published_year",
     ]
 
@@ -919,7 +969,9 @@ def test_kev_deadline_mart_shape(kev_deadline_con):
         "PRAGMA table_info('kev_deadline_mart')").fetchall()]
     assert cols == [
         "cve_id", "kev_date_added", "kev_due_date", "days_until_due", "is_overdue",
-        "known_ransomware_use", "base_severity", "base_score", "epss_score", "epss_band",
+        "known_ransomware_use", "base_severity", "base_score",
+        "effective_base_severity", "effective_base_score", "score_provenance",
+        "epss_score", "epss_band",
         "has_patch_ref", "vulnerability_name", "short_description", "required_action",
     ]
 
@@ -1031,7 +1083,9 @@ def test_recent_activity_mart_shape(con):
         "PRAGMA table_info('recent_activity_mart')").fetchall()]
     assert cols == [
         "cve_id", "activity_kind", "published_date", "last_modified_date",
-        "base_severity", "attack_vector", "is_kev", "epss_score",
+        "base_severity",
+        "effective_base_severity", "effective_base_score", "score_provenance",
+        "attack_vector", "is_kev", "epss_score",
     ]
 
 

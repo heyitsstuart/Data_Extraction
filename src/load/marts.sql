@@ -248,6 +248,11 @@ SELECT
     f.secondary_source_identifier,
     f.secondary_scorer_count,
     f.score_provenance,
+    -- What the /cves severity filter and the console's chips read: NVD's rating where it
+    -- exists, the CNA's where it does not. The aggregate marts deliberately do NOT use
+    -- these -- see the note on cve_fact in schema_silver.sql.
+    f.effective_base_severity,
+    f.effective_base_score,
     pc.primary_cwe_id,
     cw.cwe_name          AS primary_cwe_name,
     k.vulnerability_name AS kev_vulnerability_name,
@@ -295,6 +300,11 @@ SELECT
     b.version_end_excluding,
     f.base_score,
     f.base_severity,
+    -- Retrieval reads the effective score (NVD's, else the CNA's) so a filter cannot
+    -- hide a CVE nobody at NIST has got to yet; score_provenance says which it is.
+    f.effective_base_severity,
+    f.effective_base_score,
+    f.score_provenance,
     f.is_kev,
     f.epss_score,
     f.has_patch_ref,
@@ -358,6 +368,11 @@ SELECT
     f.known_ransomware_use,
     f.base_severity,
     f.base_score,
+    -- Retrieval reads the effective score (NVD's, else the CNA's) so a filter cannot
+    -- hide a CVE nobody at NIST has got to yet; score_provenance says which it is.
+    f.effective_base_severity,
+    f.effective_base_score,
+    f.score_provenance,
     f.epss_score,
     CASE WHEN f.epss_score IS NULL THEN NULL
          WHEN f.epss_score >= 0.90 THEN 3
@@ -395,6 +410,11 @@ SELECT
     pub.full_date AS published_date,
     lm.full_date  AS last_modified_date,
     f.base_severity,
+    -- Retrieval reads the effective score (NVD's, else the CNA's) so a filter cannot
+    -- hide a CVE nobody at NIST has got to yet; score_provenance says which it is.
+    f.effective_base_severity,
+    f.effective_base_score,
+    f.score_provenance,
     f.attack_vector,
     f.is_kev,
     f.epss_score

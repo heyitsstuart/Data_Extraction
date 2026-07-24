@@ -16,7 +16,8 @@ import assert from "node:assert/strict";
 
 import {
   DIMENSIONS, relativeChips, chipHTML, scoreText, epssMeterHTML,
-  cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, cveDetailHTML, secondaryScoreHTML,
+  cveRowHTML, cveWideRowHTML, cveListHTML, filterRows, filterCompositionNote,
+  cveDetailHTML, secondaryScoreHTML,
   kpiRowHTML, panelHTML, pendingHTML, sliceLoader,
   TREND_SERIES, trendSeries, trendOption, unscoredNote, seriesTable,
   selectionFromUrl, urlWithSelection,
@@ -250,6 +251,54 @@ test("a severity filter never claims an unscored CVE", () => {
                 { cve_id: "B" }];
   assert.deepEqual(filterRows(rows, { severities: ["CRITICAL"] }), []);
   assert.deepEqual(filterRows(rows, { kev: true }).map((r) => r.cve_id), ["A"]);
+});
+
+test("a severity chip finds CNA-rated CVEs, not just NVD-rated ones (issue 158)", () => {
+  // Pressing CRITICAL asks about the CVE, not about NVD's queue. On the real catalog the
+  // NVD-only reading hid 85 critical CVEs that are in CISA KEV.
+  const rows = [
+    { cve_id: "A", base_severity: "CRITICAL", effective_base_severity: "CRITICAL",
+      score_provenance: "NVD" },
+    { cve_id: "B", base_severity: null, effective_base_severity: "CRITICAL",
+      score_provenance: "SECONDARY_ONLY" },
+    { cve_id: "C", base_severity: null, effective_base_severity: null,
+      score_provenance: "NONE" },
+  ];
+  assert.deepEqual(filterRows(rows, { severities: ["CRITICAL"] }).map((r) => r.cve_id),
+                   ["A", "B"]);
+  // A CVE nobody scored is still not a severity, so it still matches nothing.
+  assert.deepEqual(filterRows(rows, { severities: ["CRITICAL", "HIGH", "MEDIUM", "LOW"] })
+                     .map((r) => r.cve_id), ["A", "B"]);
+});
+
+test("rows from a snapshot without the effective column filter exactly as before", () => {
+  // A published bundle predating issue 158 has base_severity and nothing else; the chips
+  // must keep working against it rather than silently matching nothing.
+  const rows = [{ cve_id: "A", base_severity: "HIGH" }, { cve_id: "B", base_severity: "LOW" }];
+  assert.deepEqual(filterRows(rows, { severities: ["HIGH"] }).map((r) => r.cve_id), ["A"]);
+});
+
+test("a filtered list states its composition when NVD did not rate all of it", () => {
+  // The list can hold more CRITICALs than the KPI tile counts — the tile measures NVD's
+  // ratings, the filter finds CVEs. Intended, but an unexplained mismatch reads as a bug.
+  const rows = [
+    { score_provenance: "NVD" }, { score_provenance: "NVD" },
+    { score_provenance: "SECONDARY_ONLY" },
+  ];
+  const note = filterCompositionNote(rows, { severities: ["CRITICAL"] });
+  assert.match(note, /3 shown/);
+  assert.match(note, /2 rated by NVD/);
+  assert.match(note, /1 by a CNA or vendor/);
+});
+
+test("the composition note stays quiet when it would add nothing", () => {
+  const allNvd = [{ score_provenance: "NVD" }, { score_provenance: "NVD" }];
+  assert.equal(filterCompositionNote(allNvd, { severities: ["CRITICAL"] }), "",
+               "no CNA-only rows, nothing to reconcile");
+  assert.equal(filterCompositionNote([{ score_provenance: "SECONDARY_ONLY" }], {}), "",
+               "no severity chip pressed, so no mismatch to explain");
+  assert.equal(filterCompositionNote([], { severities: ["CRITICAL"] }), "");
+  assert.equal(filterCompositionNote(null, { severities: ["CRITICAL"] }), "");
 });
 
 test("the ransomware and no-patch filters accuse no row the snapshot is silent about", () => {

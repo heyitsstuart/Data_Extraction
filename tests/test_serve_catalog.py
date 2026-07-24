@@ -100,6 +100,47 @@ def test_filter_by_severity(client):
         ["CVE-2024-0001"]
 
 
+def test_severity_filter_finds_cna_rated_cves_by_default(client):
+    # Issue 158 follow-up: 0002 is MEDIUM per its vendor and unrated by NVD. "Show me the
+    # mediums" means the CVE, not NVD's queue — on the real catalog the NVD-only reading
+    # hid 85 CRITICAL CVEs that are in CISA KEV.
+    assert _ids(client.get("/cves", params={"severity": "MEDIUM"}).json()) == \
+        ["CVE-2024-0002"]
+    # Every row still says which source rated it, so recall never costs attribution.
+    row = client.get("/cves", params={"severity": "MEDIUM"}).json()["items"][0]
+    assert row["score_provenance"] == "SECONDARY_ONLY"
+    assert row["base_severity"] is None and row["secondary_base_severity"] == "MEDIUM"
+
+
+def test_score_source_nvd_restores_the_strict_cohort(client):
+    # The provenance-sensitive question ("what has NIST actually assessed?"), and the way to
+    # reconcile a query against the aggregate marts, which stay NVD-only by design.
+    assert _ids(client.get(
+        "/cves", params={"severity": "MEDIUM", "score_source": "nvd"}).json()) == []
+    assert _ids(client.get(
+        "/cves", params={"severity": "CRITICAL", "score_source": "nvd"}).json()) == \
+        ["CVE-2024-0001"]
+    # ...and it is explicitly the same as the default for an NVD-rated CVE.
+    assert _ids(client.get("/cves", params={"severity": "CRITICAL"}).json()) == \
+        ["CVE-2024-0001"]
+
+
+def test_score_source_rejects_an_unknown_value(client):
+    # The column is looked up in a fixed map, never interpolated from the caller's string;
+    # the pattern makes that a 422 rather than a KeyError.
+    assert client.get(
+        "/cves", params={"severity": "HIGH", "score_source": "base_severity; DROP"}
+    ).status_code == 422
+
+
+def test_a_cve_nobody_scored_answers_no_severity_filter(client):
+    # Widening to "any" must not sweep in the genuinely unscored: 0003 has no CVSS from any
+    # source, and "unscored" is still not a quiet fifth severity.
+    for severity in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
+        assert "CVE-2024-0003" not in _ids(
+            client.get("/cves", params={"severity": severity}).json())
+
+
 def test_filter_by_is_kev(client):
     assert _ids(client.get("/cves", params={"is_kev": "true"}).json()) == ["CVE-2024-0001"]
     # is_kev=false keeps the two non-KEV rows (including the unscored ones).

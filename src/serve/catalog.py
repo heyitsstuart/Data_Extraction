@@ -50,19 +50,44 @@ _MAX_LIMIT = 200
 _SEARCH_LIMIT = 20
 
 
-def _filters(*, severity, is_kev, epss_min, vendor, cwe, year, has_patch):
+# Which score a severity filter is asking about (issue 158 follow-up).
+#
+#   "any" (the DEFAULT) - NVD's rating where it has one, the CNA's/vendor's where it does
+#                         not. This is what almost everyone means by "show me the critical
+#                         ones", and it is the safe default: on the real catalog, filtering
+#                         NVD-only hides 8,793 CRITICAL CVEs, 85 of them in CISA KEV (14
+#                         with confirmed ransomware use). A filter that silently omits
+#                         known-exploited criticals fails in the direction that gets someone
+#                         breached.
+#   "nvd"               - strictly NVD's own Primary rating, for provenance-sensitive
+#                         questions ("what has NIST actually assessed?") and for reconciling
+#                         a query against the aggregate marts, which are NVD-only by design.
+#
+# Every returned row carries `score_provenance`, so "any" never hides which source rated a
+# CVE -- it widens recall without blurring attribution.
+_SCORE_SOURCES = {"any": "effective_base_severity", "nvd": "base_severity"}
+DEFAULT_SCORE_SOURCE = "any"
+
+
+def _filters(*, severity, is_kev, epss_min, vendor, cwe, year, has_patch,
+             score_source=DEFAULT_SCORE_SOURCE):
     """Build the conjunctive WHERE fragments + ordered params for the supplied filters.
 
     Every clause is parameterized; only filters the caller actually passed contribute one.
     A NULL signal never satisfies a threshold/equality clause, so filtering by a signal
     naturally drops the coverage-gap rows for that query while leaving them in unfiltered
     lists.
+
+    ``score_source`` selects which severity column a ``severity`` filter reads; it is inert
+    for every other filter. The column name comes from :data:`_SCORE_SOURCES`, never from
+    the caller's string, so an unknown value cannot reach the SQL text.
     """
     clauses, params = [], []
     if severity is not None:
         # NVD severities are stored upper-case (CRITICAL/HIGH/...); normalize the input so
         # a lower-case query still matches.
-        clauses.append("base_severity = ?")
+        column = _SCORE_SOURCES[score_source]
+        clauses.append(f"{column} = ?")
         params.append(severity.upper())
     if is_kev is not None:
         clauses.append("is_kev = ?")
@@ -100,19 +125,29 @@ def list_cves(
     cwe: str | None = None,
     year: int | None = None,
     has_patch: bool | None = None,
+    score_source: str = Query(
+        DEFAULT_SCORE_SOURCE,
+        pattern="^(any|nvd)$",
+        description="Which score `severity` filters on: 'any' (NVD's, else the CNA's — "
+                    "the default) or 'nvd' (NVD's Primary rating only).",
+    ),
 ):
     """Filterable, keyset-paginated CVE list off ``cve_catalog_mart``.
 
     Returns ``{"items": [...], "next_cursor": <cve_id or null>}``. ``next_cursor`` is the
     last row's ``cve_id`` when the page filled to ``limit`` (more may follow) and ``null``
     on the final page. Pass it back as ``cursor`` to fetch the next page.
+
+    ``severity`` matches the best available rating by default — see :data:`_SCORE_SOURCES`.
+    Pass ``score_source=nvd`` for the strictly-NVD cohort the aggregate marts count.
     """
     snapshot = request.state.snapshot
     if snapshot is None:
         return no_snapshot()
 
     clauses, params = _filters(severity=severity, is_kev=is_kev, epss_min=epss_min,
-                               vendor=vendor, cwe=cwe, year=year, has_patch=has_patch)
+                               vendor=vendor, cwe=cwe, year=year, has_patch=has_patch,
+                               score_source=score_source)
     if cursor is not None:
         clauses.append("cve_id > ?")
         params.append(cursor)
