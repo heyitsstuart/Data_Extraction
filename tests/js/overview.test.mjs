@@ -38,24 +38,46 @@ test("the KEV headline is the unpatched backlog, not the overdue count (#146)", 
 });
 
 test("the KPI labels own the proxy and the coverage gap", () => {
-  // has_patch_ref is absence-of-a-reference, not absence-of-a-patch; and "Unscored" is a
-  // coverage gap, so neither may be stated as a bare number with no qualification.
+  // has_patch_ref is absence-of-a-reference, not absence-of-a-patch; and an unscored CVE is
+  // a coverage gap, so neither may be stated as a bare number with no qualification.
   assert.match(tile("KEV, no patch ref").label + tile("KEV, no patch ref").hint,
                /patch ref/i);
-  assert.equal(tile("Unscored").hint, "no headline CVSS");
+  assert.equal(tile("Unscored by NVD").hint, "no NVD CVSS score");
 });
 
-test("the unscored tile is paired with the part of it nobody scored (issue 158)", () => {
-  // "Unscored" alone invited the reading that 120,000 CVEs carry no risk information.
-  // The second tile is the honest subset — and the two sit next to each other so they
-  // read as a breakdown, not as two unrelated counts.
+test("every label naming a score says WHOSE score it is (issue 158)", () => {
+  // A bare "Unscored" / "Scored coverage" reads as "no risk information exists" — which is
+  // false for 97.5% of that cohort. Each label that measures NVD's assessment must say so,
+  // or the console restates NVD's backlog as a property of the CVEs.
+  for (const label of ["Unscored by NVD", "NVD score coverage"]) {
+    assert.ok(tile(label), `missing tile: ${label}`);
+  }
+  assert.match(tile("Critical").hint, /NVD/);
+  assert.match(tile("High").hint, /NVD/);
+  assert.match(tile("NVD score coverage").hint, /NVD/);
+  // Nothing may claim to measure scoring in general.
+  const bare = kpiTiles(STATS).filter((t) =>
+    /^(Unscored|Scored coverage)$/.test(t.label));
+  assert.deepEqual(bare, []);
+});
+
+test("the unscored tile is split into the two things it conflated (issue 158)", () => {
+  // "Unscored" alone invited the reading that 120,000 CVEs carry no risk information. The
+  // two tiles after it are that number's actual composition, and they RECONCILE with it.
+  assert.equal(tile("CNA or vendor scored").value, "117,900");
   assert.equal(tile("No score anywhere").value, "2,100");
+  assert.equal(STATS.secondary_only_count + STATS.no_score_anywhere_count,
+               STATS.unscored_count, "the fixture itself must reconcile");
+  // They sit immediately after their parent, so the three read as one statement.
   const labels = kpiTiles(STATS).map((t) => t.label);
-  assert.equal(labels.indexOf("No score anywhere"), labels.indexOf("Unscored") + 1);
-  // A snapshot predating the column prints an em dash, never a zero.
-  assert.equal(
-    kpiTiles({ total_cves: 3, no_score_anywhere_count: null })
-      .find((t) => t.label === "No score anywhere").value, "—");
+  const parent = labels.indexOf("Unscored by NVD");
+  assert.deepEqual(labels.slice(parent, parent + 3),
+                   ["Unscored by NVD", "CNA or vendor scored", "No score anywhere"]);
+  // A snapshot predating the columns prints an em dash, never a zero.
+  const sparse = kpiTiles({ total_cves: 3, no_score_anywhere_count: null,
+                            secondary_only_count: null });
+  assert.equal(sparse.find((t) => t.label === "No score anywhere").value, "—");
+  assert.equal(sparse.find((t) => t.label === "CNA or vendor scored").value, "—");
 });
 
 test("a measure the snapshot never had prints as an em dash, never as zero", () => {

@@ -31,13 +31,19 @@ export function kpiTiles(stats) {
   if (!stats) return [];
   return [
     { label: "Total CVEs", value: num(stats.total_cves) },
-    { label: "Critical", value: num(stats.critical_count), hint: "headline severity" },
-    { label: "High", value: num(stats.high_count), hint: "headline severity" },
-    { label: "Unscored", value: num(stats.unscored_count), hint: "no headline CVSS" },
-    // The tile that stops "unscored" reading as "harmless": of the tile above, this is the
-    // part nobody has scored at all. The remainder carries a CNA or vendor score, visible on
-    // each CVE's detail pane (issue 158). Kept next to its parent so the two read as a
-    // breakdown rather than two unrelated counts.
+    // "NVD headline", not just "headline": these counts are why Critical reads 30,530 and
+    // not the ~39,300 a severity filter now returns, and the label owns that difference.
+    { label: "Critical", value: num(stats.critical_count), hint: "NVD headline severity" },
+    { label: "High", value: num(stats.high_count), hint: "NVD headline severity" },
+    // The three tiles below are ONE statement split into its parts, and they reconcile:
+    // unscored_count = secondary_only_count + no_score_anywhere_count. A bare "Unscored"
+    // was the exact ambiguity issue 158 exists to remove — it read as "no risk information
+    // exists" when for 97.5% of the cohort someone had in fact scored the CVE. Naming the
+    // gap as NVD's, then showing who covered it and what nobody covered, is the whole point.
+    { label: "Unscored by NVD", value: num(stats.unscored_count),
+      hint: "no NVD CVSS score" },
+    { label: "CNA or vendor scored", value: num(stats.secondary_only_count),
+      hint: "of those, rated elsewhere" },
     { label: "No score anywhere", value: num(stats.no_score_anywhere_count),
       hint: "not even a CNA's" },
     { label: "Known exploited", value: num(stats.kev_count), hint: "CISA KEV" },
@@ -48,8 +54,10 @@ export function kpiTiles(stats) {
       hint: "the movable backlog" },
     { label: "Patch-reference share", value: pct(stats.patch_reference_share),
       hint: "of all CVEs" },
-    { label: "Scored coverage", value: pct(stats.scored_coverage_share),
-      hint: "have a headline score" },
+    // Named for whose coverage it measures. It is NVD's assessment backlog, not the share
+    // of CVEs with a score — 76% here sits beside a catalog that is ~99% scored by someone.
+    { label: "NVD score coverage", value: pct(stats.scored_coverage_share),
+      hint: "have an NVD headline" },
   ];
 }
 
