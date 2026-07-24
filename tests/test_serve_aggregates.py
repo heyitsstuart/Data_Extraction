@@ -439,6 +439,11 @@ def test_recent_activity_rows_carry_what_a_triage_row_shows(recent_client):
     assert row["base_score"] == 9.1
     assert row["known_ransomware_use"] is False
     assert row["published_date"] and row["last_modified_date"]
+    # The console's severity chips filter on the effective severity (issue 158). Without
+    # these two the chips would silently fall back to NVD-only on THIS feed while /cves and
+    # the KEV worklist honoured the wider reading — caught by driving the real console.
+    assert row["effective_base_severity"] == "CRITICAL"
+    assert row["score_provenance"] == "NVD"
 
 
 def test_recent_activity_strands_are_bounded_per_strand(recent_client):
