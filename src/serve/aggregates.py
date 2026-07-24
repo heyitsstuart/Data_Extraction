@@ -319,6 +319,12 @@ def recent_activity(
             SELECT r.cve_id, r.activity_kind, r.published_date, r.last_modified_date,
                    {_ACTIVITY_DAY} AS activity_day,
                    r.base_severity, r.is_kev, r.epss_score, r.attack_vector,
+                   -- The effective severity + its provenance travel with the row, not just
+                   -- the NVD headline: this endpoint feeds the console's severity chips,
+                   -- which filter on the effective reading (issue 158). Without these the
+                   -- chips would silently fall back to NVD-only here while the /cves list
+                   -- and the KEV worklist (both SELECT *) honoured the wider one.
+                   r.effective_base_severity, r.effective_base_score, r.score_provenance,
                    c.base_score, c.description, c.known_ransomware_use, c.has_patch_ref
             FROM recent_activity_mart r
             -- LEFT JOIN: the feed's membership is the mart's, never narrowed by whether the
