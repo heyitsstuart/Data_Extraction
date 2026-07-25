@@ -166,10 +166,24 @@ CPE-token and display forms both match) and `/products/suggest` (ranked autocomp
 `product_index_mart`); `/downloads` (the per-mart file index) with the versioned,
 immutable `/bundle/<snapshot_id>/marts/<file>` URLs behind it (CORS + range reads +
 one-year `immutable` caching, for DuckDB-WASM and bulk retrieval); and the static
-**dashboard pages** under `/dashboards/` (issue 138) — plain HTML/JS that discovers
-datasets through `/downloads` and queries the bundle's Parquet in-browser, so public
-chart pages need no other backend. TLS, supervision, and scaling are deployment concerns
-(out of scope).
+**dashboard pages** under `/dashboards/` (issue 138) — plain HTML/JS, no build step. The
+**console** under `/dashboards/console/` (issues 152–157) is the current frontend: five
+tabs, entirely **JSON-API-only**: issues 151/152 took DuckDB-WASM out of the page load, so
+no console tab fetches a bundle file or loads the vendored `duckdb-eh.wasm`. The six legacy
+dashboard URLs are forwarding addresses into it. This is why a static-only deployment is not
+an option — the pages need this API, not just a file host.
+
+**Deployment topology** (issue 174, map #141): one small box runs **both** the pipeline and
+this API, serving the JSON API and `/dashboards` at a **single origin** — so no CORS on the
+API routes and no `api-base` override is needed. Snapshots are published to **Cloudflare
+R2** (zero egress, 14-day lifecycle expiry) and read back from there, which is what lets a
+second server be added later as a pure reader with nothing re-plumbed; local `SERVE_RETAIN`
+is correspondingly small. Cloudflare's free plan fronts it for TLS/DNS/CDN. TLS and process
+supervision are the host's concern; **scaling is by replication, not by upgrade** — the
+snapshot is immutable and the API read-only, so replicas need no coordination. Two changes
+that topology requires are not yet built: publishing to R2 (issue 176, which also drops the
+CSV copies) and letting shared caches serve without revalidating (issue 177 — see the
+`no-cache` note above, which describes today's behaviour).
 
 ### CPE dictionary titles — bulk download + local resolve (preferred)
 

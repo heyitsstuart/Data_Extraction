@@ -417,3 +417,4 @@ git-ignored artifacts are always one command away from being regenerated.
 | 10 | Append-only runs ledger | Operational freshness/coverage as queryable, immutable history |
 | 11 | Validate against JSON schema before any write | Fail closed at the trust boundary |
 | 12 | Git-ignore everything rebuildable | Small, fast repo; artifacts regenerate on command |
+| 13 | Serve API + console from **one origin** on one small box; publish snapshots to **R2**; Cloudflare at the edge | The snapshot is immutable and the API read-only, so servers are stateless — scaling is replication (`pull snapshot; run uvicorn`), not a bigger database. Managed Postgres/D1 scale vertically and meter per query, and would cost a DuckDB port to *lose* the snapshot model. Single origin means no CORS and no frontend change. Issue 174 |
