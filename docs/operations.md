@@ -162,8 +162,9 @@ two danger-ranked strands, newly-published and still-active, with NVD's mass-mod
 collapsed and reported — issue 144; the one endpoint that aggregates at request time) and
 `/stats/headline` off their marts; `/products/lookup` (the "is my version affected?"
 check off `product_lookup_mart` — vendor/product names fold case and `_`↔space, so the
-CPE-token and display forms both match) and `/products/suggest` (ranked autocomplete off
-`product_index_mart`); `/downloads` (the per-mart file index) with the versioned,
+CPE-token and display forms both match; **bounded to 10,000 rows served**, refusing with a
+`400` above that rather than truncating — issue 178, see below) and `/products/suggest`
+(ranked autocomplete off `product_index_mart`); `/downloads` (the per-mart file index) with the versioned,
 immutable `/bundle/<snapshot_id>/marts/<file>` URLs behind it (CORS + range reads +
 one-year `immutable` caching, for DuckDB-WASM and bulk retrieval); and the static
 **dashboard pages** under `/dashboards/` (issue 138) — plain HTML/JS, no build step. The
@@ -180,10 +181,40 @@ R2** (zero egress, 14-day lifecycle expiry) and read back from there, which is w
 second server be added later as a pure reader with nothing re-plumbed; local `SERVE_RETAIN`
 is correspondingly small. Cloudflare's free plan fronts it for TLS/DNS/CDN. TLS and process
 supervision are the host's concern; **scaling is by replication, not by upgrade** — the
-snapshot is immutable and the API read-only, so replicas need no coordination. Two changes
+snapshot is immutable and the API read-only, so replicas need no coordination. Three changes
 that topology requires are not yet built: publishing to R2 (issue 176, which also drops the
-CSV copies) and letting shared caches serve without revalidating (issue 177 — see the
-`no-cache` note above, which describes today's behaviour).
+CSV copies), letting shared caches serve without revalidating (issue 177 — see the
+`no-cache` note above, which describes today's behaviour), and bounding `/products/lookup`
+(issue 178, below).
+
+**Bounding `/products/lookup`** (issue 178, map #141). A public, unauthenticated API cannot
+rely on a frontend guard, and `product_lookup_mart`'s grain — `(vendor, product, cve_id,
+version window)` — is the one grain that multiplies: `linux / linux kernel` is 158,517 rows
+(**77.9 MB** of JSON) and `cisco / ios` is 67,788 rows from only 613 CVEs. The endpoint
+serves at most **10,000 rows** and otherwise returns `400` with `matched_rows`, `limit` and
+a `bulk_url`; it **never truncates**, because a capped lookup would serve the
+alphabetically-first CVEs of a product — a wrong answer wearing the shape of a right one
+(issue 155). The refusal names `?version=` as the remedy, which genuinely works: `cisco /
+ios @ 15.2` is 133 rows, and every heavy product lands under 4 MB once a version is named.
+Genuine bulk callers are pointed at the Parquet, which is **cheaper than the JSON it
+replaces** — the whole 2.5M-row mart is 24.55 MB, under a third of one product's response.
+
+The bound counts **rows served**, not CVEs and not rows scanned. Rows are what govern the
+payload (issue 155's frontend guard read `/products/suggest`'s distinct-CVE `cve_count`,
+which is why `cisco / ios` slipped through it), and gating on rows *scanned* would refuse
+`cisco / ios @ 15.2` — a 133-row answer — killing the remedy the refusal names. Note when
+implementing: the version filter runs in Python **after** the fetch, so adding a `LIMIT` to
+the existing SQL would cut rows *before* the version test and silently truncate. The gate is
+`COUNT(*)` first (0.03 s, materializing nothing), then materialize. A version query first
+narrows in SQL by dropping unbounded rows whose `version` is neither `ANY` nor the one
+asked for — lossless, since that mirrors `_covers`'s own else-branch — which takes `cisco /
+ios` from 67,788 candidates to 204.
+
+Audited at the same time: `/products/lookup` is the **only** endpoint with unbounded output.
+The whole-mart aggregates stay parameterless (that is what caches best) because they are
+grouped rollups grained on `year × a small dimension` — the largest, `/aggregates/weaknesses`,
+is 5,130 rows / ~450 KB and grows by hundreds of rows a year, not with the catalog. Separately,
+`/search` bounds its output but not its work (issue 181).
 
 ### CPE dictionary titles — bulk download + local resolve (preferred)
 
