@@ -502,16 +502,20 @@ def test_headline_stats_serves_the_single_kpi_row_as_an_object(client):
 # --- ETag / cache contract --------------------------------------------------------------
 
 def test_responses_carry_the_snapshot_etag_and_revalidate_to_304(client):
-    snapshot_id = client.get("/health").json()["snapshot_id"]
+    health = client.get("/health")
+    # One validator for the whole API — the endpoints inherit whatever the middleware
+    # stamps (the snapshot id and the build id, issue 171), so take it off a response
+    # rather than rebuilding it here.
+    etag = health.headers["ETag"]
+    assert health.json()["snapshot_id"] in etag
     r = client.get("/aggregates/severity-trends")
-    assert r.headers["ETag"] == f'"{snapshot_id}"'
+    assert r.headers["ETag"] == etag
     assert r.headers["Cache-Control"] == "public, no-cache"
     # A conditional GET with the current ETag revalidates cheaply on every new endpoint.
     for path in ("/aggregates/weaknesses", "/aggregates/cwe-top-25",
                  "/aggregates/vendors", "/kev/deadlines", "/activity/recent",
                  "/stats/headline"):
-        assert client.get(path, headers={"If-None-Match": f'"{snapshot_id}"'}
-                          ).status_code == 304
+        assert client.get(path, headers={"If-None-Match": etag}).status_code == 304
 
 
 # --- no snapshot ------------------------------------------------------------------------

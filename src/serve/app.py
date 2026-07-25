@@ -6,11 +6,14 @@ serving never contend on DuckDB's single-writer file. A :class:`SnapshotHolder` 
 atomic ``current`` pointer, opens that snapshot's serve warehouse **read-only**, and
 **hot-swaps** to a newer snapshot when the pointer advances, with no restart.
 
-Every **data** response carries ``ETag`` = the snapshot id under ``public, no-cache``: the
-data changes at most once per pipeline cycle and the ETag advances only when ``current``
-flips, so a client or CDN that revalidates gets a cheap ``304`` and otherwise serves from
-cache (issue 116's "snapshot id is the cache key" contract). Endpoints only ever execute
-parameterized SQL against the read-only handle — users can never submit SQL.
+Every **data** response carries ``ETag: "<snapshot_id>-<app_build_id>"`` under ``public,
+no-cache``: a body is a function of the snapshot it was read from *and* the code that
+rendered it, so the validator names both. Neither input changes often — the data at most
+once per pipeline cycle, the code once per deploy — so a client or CDN that revalidates
+gets a cheap ``304`` and otherwise serves from cache (issue 116's "snapshot id is the cache
+key" contract, widened by issue 171 so a code-only deploy is not invisible to warm
+clients; see :mod:`.build_id`). Endpoints only ever execute parameterized SQL against the
+read-only handle — users can never submit SQL.
 
 Two families of URL are exempt from that middleware because they validate themselves: the
 versioned bundle URLs, which serve snapshot files straight off disk under their own
@@ -40,6 +43,7 @@ from ..config.config import SERVE_DIR
 from ..logging_config import get_logger
 from ..publish.snapshot import read_current, read_manifest, snapshot_dir
 from .aggregates import router as aggregates_router
+from .build_id import app_build_id
 from .bundle import BUNDLE_URL_PREFIX, router as bundle_router
 from .catalog import router as catalog_router
 from .products import router as products_router
@@ -59,6 +63,19 @@ DASHBOARDS_URL_PREFIX = "/dashboards"
 # but always revalidate": paired with the ETag, revalidation is a cheap conditional GET that
 # returns 304 while the snapshot is unchanged and 200 with fresh data the moment it advances.
 _CACHE_CONTROL = "public, no-cache"
+
+
+def _response_etag(snapshot_id):
+    """The validator for a data response: the snapshot it was read from **and** the code.
+
+    The snapshot id alone was almost right — a body is a function of the snapshot and the
+    query — but it left out the second input, so a code-only deploy went invisible: every
+    warm client kept revalidating against the old id and kept being handed an empty ``304``
+    until the next publish (issue 171, see :mod:`.build_id`). Naming the build id too means
+    a deploy rotates every validator exactly once, while an unchanged deployment serving an
+    unchanged snapshot revalidates as cheaply as it ever did.
+    """
+    return f'"{snapshot_id}-{app_build_id()}"'
 
 
 def _load_fts_extension(con):
@@ -163,11 +180,11 @@ def create_app(serve_root=SERVE_DIR):
 
     @app.middleware("http")
     async def snapshot_cache_headers(request, call_next):
-        # Resolve (and hot-swap to) the current snapshot once per request, stamp its id as
-        # the ETag + cache headers on every response whose content the snapshot actually
-        # determines, and answer a matching conditional GET with a cheap 304 before doing
-        # any work. Resolving touches the filesystem (pointer read, and a DuckDB open on
-        # swap), so it runs in a threadpool to keep the event loop free.
+        # Resolve (and hot-swap to) the current snapshot once per request, stamp the ETag +
+        # cache headers on every response whose content the snapshot actually determines,
+        # and answer a matching conditional GET with a cheap 304 before doing any work.
+        # Resolving touches the filesystem (pointer read, and a DuckDB open on swap), so it
+        # runs in a threadpool to keep the event loop free.
         active = await run_in_threadpool(holder.active)
         request.state.snapshot = active
         # Two families of URL validate themselves and must be left alone — never
@@ -176,7 +193,10 @@ def create_app(serve_root=SERVE_DIR):
         #
         # * the versioned bundle URLs (Layer 3), content-addressed by the snapshot id in
         #   their path, carrying their own far-future `immutable` cache + snapshot-id
-        #   ETag, which may name an OLDER snapshot than `current`;
+        #   ETag, which may name an OLDER snapshot than `current`. They do NOT need the
+        #   build id issue 171 adds below: their body is a snapshot's mart file copied off
+        #   disk byte for byte, never rendered by this code, so no change to serve code can
+        #   alter what a versioned URL returns — the immutability is real, not assumed;
         # * the dashboards, which are plain files carrying no snapshot data at all (they
         #   discover everything through /downloads at runtime). Validating those by the
         #   snapshot id was wrong in both directions — an edited stylesheet answered 304
@@ -187,15 +207,19 @@ def create_app(serve_root=SERVE_DIR):
         self_validating = (path.startswith(BUNDLE_URL_PREFIX + "/")
                            or path == DASHBOARDS_URL_PREFIX
                            or path.startswith(DASHBOARDS_URL_PREFIX + "/"))
-        if active is not None and not self_validating:
-            etag = f'"{active.snapshot_id}"'
+        # `None` for a response this middleware must not validate — either a self-validating
+        # URL or nothing published yet — so the two branches below agree by construction
+        # about which responses get stamped and which get short-circuited.
+        etag = None if (active is None or self_validating) \
+            else _response_etag(active.snapshot_id)
+        if etag is not None:
             if request.method in ("GET", "HEAD") and \
                     request.headers.get("if-none-match") == etag:
                 return Response(status_code=304,
                                headers={"ETag": etag, "Cache-Control": _CACHE_CONTROL})
         response = await call_next(request)
-        if active is not None and not self_validating:
-            response.headers["ETag"] = f'"{active.snapshot_id}"'
+        if etag is not None:
+            response.headers["ETag"] = etag
             response.headers["Cache-Control"] = _CACHE_CONTROL
         return response
 

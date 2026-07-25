@@ -135,8 +135,15 @@ A long-running **read-only** HTTP API (FastAPI/uvicorn) that serves from the cur
 published snapshot — it opens the snapshot's `serve.duckdb` **read-only** and never touches
 the live warehouse, so it never contends with the gold rebuild. It **hot-swaps** when the
 `current` pointer advances (a new publish), with no restart. Every **data** response carries
-`ETag` = snapshot id and `Cache-Control: public, no-cache`, so clients/CDNs cache and
-revalidate cheaply (a conditional GET returns `304` while the snapshot is unchanged). The
+`ETag: "<snapshot_id>-<build_id>"` and `Cache-Control: public, no-cache`, so clients/CDNs
+cache and revalidate cheaply (a conditional GET returns `304` while both are unchanged).
+The validator names the **serving code** as well as the snapshot (issue 171) because a
+response body depends on both: deploys and publishes are deliberately decoupled here, and
+on the snapshot id alone a serve-code fix reached a cold browser but never a warm one,
+which kept revalidating against the old id and being handed an empty `304` until the next
+publish. The `build_id` is a hash of `src/`'s Python source computed once at startup, so
+**restarting the server is what picks up a code change** — no publish and no cache-busting
+step needed. The
 static assets under `/dashboards/` keep the `no-cache` half but are validated by a hash of
 their **content** (issue 162): their bytes have nothing to do with which snapshot is
 current, so a frontend fix reaches browsers without waiting for a publish, and a publish
