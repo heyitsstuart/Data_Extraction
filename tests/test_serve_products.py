@@ -291,13 +291,17 @@ def test_empty_version_is_treated_as_no_version(client):
 # --- serialization / cache contract ---------------------------------------------------
 
 def test_response_carries_the_snapshot_etag_and_revalidates_to_304(client):
-    snapshot_id = client.get("/health").json()["snapshot_id"]
+    health = client.get("/health")
+    # The API-wide validator the middleware stamps — the snapshot id *and* the build id
+    # (issue 171) — read off a response rather than rebuilt from the snapshot id here.
+    etag = health.headers["ETag"]
+    assert health.json()["snapshot_id"] in etag
     r = client.get("/products/lookup", params={"vendor": "acme", "product": "alpha"})
-    assert r.headers["ETag"] == f'"{snapshot_id}"'
+    assert r.headers["ETag"] == etag
     assert r.headers["Cache-Control"] == "public, no-cache"
     assert client.get("/products/lookup",
                       params={"vendor": "acme", "product": "alpha"},
-                      headers={"If-None-Match": f'"{snapshot_id}"'}).status_code == 304
+                      headers={"If-None-Match": etag}).status_code == 304
 
 
 def test_endpoint_503s_until_a_snapshot_is_published(tmp_path):
@@ -366,9 +370,8 @@ def test_suggest_unknown_text_is_an_empty_result_not_an_error(client):
 
 
 def test_suggest_carries_the_snapshot_etag(client):
-    snapshot_id = client.get("/health").json()["snapshot_id"]
     r = client.get("/products/suggest", params={"q": "alph"})
-    assert r.headers["ETag"] == f'"{snapshot_id}"'
+    assert r.headers["ETag"] == client.get("/health").headers["ETag"]
     assert r.headers["Cache-Control"] == "public, no-cache"
 
 
