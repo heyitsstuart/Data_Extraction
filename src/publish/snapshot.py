@@ -61,9 +61,9 @@ MANIFEST_NAME = "manifest.json"
 _SERVE_WAREHOUSE_NAME = "serve.duckdb"
 
 # The per-CVE catalog mart. Named here (not just in the loader's registry) because it is a
-# serving contract: the FTS index is built over it, and — being one row per CVE — it is the
-# one mart too large to ship to a browser, so it is excluded from the Layer-3 static bundle
-# (issue 128) while every serving layer still identifies it by this single name.
+# serving contract: the FTS index is built over it, and every serving layer identifies it by
+# this single name. It was also the Layer-3 carve-out until issue 175 retired that — it now
+# publishes and serves like any other mart, so this name no longer means "excluded".
 CATALOG_MART = "cve_catalog_mart"
 
 # The mart the full-text-search index is built over, and its document-id / text columns

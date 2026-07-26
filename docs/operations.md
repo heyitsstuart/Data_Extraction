@@ -164,7 +164,8 @@ collapsed and reported — issue 144; the one endpoint that aggregates at reques
 check off `product_lookup_mart` — vendor/product names fold case and `_`↔space, so the
 CPE-token and display forms both match; **bounded to 10,000 rows served**, refusing with a
 `400` above that rather than truncating — issue 178, see below) and `/products/suggest`
-(ranked autocomplete off `product_index_mart`); `/downloads` (the per-mart file index) with the versioned,
+(ranked autocomplete off `product_index_mart`); `/downloads` (the per-mart file index —
+**every** published mart, the per-CVE `cve_catalog_mart` included since issue 175) with the versioned,
 immutable `/bundle/<snapshot_id>/marts/<file>` URLs behind it (CORS + range reads +
 one-year `immutable` caching, for DuckDB-WASM and bulk retrieval); and the static
 **dashboard pages** under `/dashboards/` (issue 138) — plain HTML/JS, no build step. The
@@ -186,6 +187,18 @@ that topology requires are not yet built: publishing to R2 (issue 176, which als
 CSV copies), letting shared caches serve without revalidating (issue 177 — see the
 `no-cache` note above, which describes today's behaviour), and bounding `/products/lookup`
 (issue 178, below).
+
+**The bundle carries every mart** (issue 175, map #141). `cve_catalog_mart` used to be
+exported into each snapshot and then withheld from both `/downloads` and `/bundle/…`, so
+261 MB per snapshot was written, retained, and pruned without any route able to fetch it.
+The carve-out's stated reason was that one row per CVE is *too large to ship to a browser* —
+a browser constraint that issues 151/152 dissolved when they took DuckDB-WASM out of the
+console, after which no page loads a bundle file at all. It is now served like any other
+mart, which is what makes the escape valve in the topology above real: the heaviest callers
+of `/cves` and `/search` have a Parquet to pull instead, at R2's zero egress. **Note for
+issue 176:** this does not change snapshot size (the bytes were always written) — it moves
+the *downloadable* bundle after the CSV drop from ~31 MB to ~88 MB, since the catalog's
+57.31 MB Parquet is now part of it.
 
 **Bounding `/products/lookup`** (issue 178, map #141). A public, unauthenticated API cannot
 rely on a frontend guard, and `product_lookup_mart`'s grain — `(vendor, product, cve_id,

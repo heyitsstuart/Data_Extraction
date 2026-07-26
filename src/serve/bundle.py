@@ -4,10 +4,10 @@ Layers 2 and 3 of the serving stack, both reading the same published snapshot th
 already serves. Two surfaces:
 
 * ``GET /downloads`` — the **downloads index** (Layer 2). Derived entirely from the current
-  snapshot's manifest, it lists every bundle-eligible published mart file (Parquet + CSV)
-  with its row count, format, and a *versioned* download URL, plus the snapshot's freshness
-  marks. Researchers script bulk retrieval off this instead of paging the API; dashboards
-  discover datasets here rather than hardcoding paths — the manifest is the contract.
+  snapshot's manifest, it lists every published mart file (Parquet + CSV) with its row
+  count, format, and a *versioned* download URL, plus the snapshot's freshness marks.
+  Researchers script bulk retrieval off this instead of paging the API; dashboards discover
+  datasets here rather than hardcoding paths — the manifest is the contract.
 * ``GET /bundle/{snapshot_id}/marts/{filename}`` — the **static bundle files** (Layer 3).
   Serves a snapshot's mart Parquet/CSV straight off disk under a URL that names the snapshot
   id, with CORS headers and far-future ``immutable`` caching. Because the snapshot id is in
@@ -15,12 +15,17 @@ already serves. Two surfaces:
   — so a browser's DuckDB-WASM engine can issue HTTP **range reads** (only the row groups a
   query needs transfer) against static hosting with no backend on the chart path.
 
-The per-CVE **catalog mart is excluded** from both surfaces: it is one row per CVE — too
-large to ship to a browser — so it stays API-only (:mod:`.catalog`). Serving is manifest
-driven: the bundle route only serves files the current snapshot's manifest lists (minus the
-catalog), which both enforces the contract and closes off path traversal — an unlisted path
-is simply a 404. Versioned URLs are served independently of the API's hot-swapped handle, so
-a still-retained older snapshot's files keep resolving after ``current`` advances.
+**Every published mart rides both surfaces**, the per-CVE catalog included (issue 175). It
+was originally carved out as "too large to ship to a browser" — but issues 151/152 took
+DuckDB-WASM out of the console, so nothing loads a bundle file in a browser any more, and
+the carve-out only made the catalog's exports unreachable: written, retained, pruned, and
+fetchable by nobody. It is the mart :mod:`.catalog` pages, so pointing bulk callers at the
+Parquet is the escape valve the hosting topology (issue 174) counts on — cheaper for both
+sides than paging ``/cves``. Serving is manifest driven: the bundle route only serves files
+the current snapshot's manifest lists, which both enforces the contract and closes off path
+traversal — an unlisted path is simply a 404. Versioned URLs are served independently of the
+API's hot-swapped handle, so a still-retained older snapshot's files keep resolving after
+``current`` advances.
 """
 
 import json
@@ -29,7 +34,7 @@ import os
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
-from ..publish.snapshot import CATALOG_MART, read_manifest, snapshot_dir
+from ..publish.snapshot import read_manifest, snapshot_dir
 from .common import no_snapshot
 
 router = APIRouter()
@@ -64,20 +69,11 @@ _CORS_HEADERS = {
 }
 
 
-def _bundle_datasets(manifest):
-    """The manifest's datasets that belong in the static bundle: everything but the catalog.
-
-    The catalog mart is API-only (too large for a browser), so it is carved out of the
-    Layer-3 contract here. Every other published mart file (both formats) rides along.
-    """
-    return [d for d in manifest["datasets"] if d["name"] != CATALOG_MART]
-
-
 @router.get("/downloads")
 def downloads_index(request: Request):
     """Downloads index for the current snapshot, derived from its manifest.
 
-    Lists every bundle-eligible mart file with its format, row count, and a versioned
+    Lists every published mart file with its format, row count, and a versioned
     ``/bundle/<snapshot_id>/<path>`` URL, alongside the snapshot id, build timestamp, and
     freshness marks so a researcher can script reproducible bulk retrieval and a dashboard
     can discover datasets by contract. ``503`` before the first snapshot is published,
@@ -96,7 +92,7 @@ def downloads_index(request: Request):
             "path": d["path"],
             "url": f"{BUNDLE_URL_PREFIX}/{sid}/{d['path']}",
         }
-        for d in _bundle_datasets(m)
+        for d in m["datasets"]
     ]
     # CORS like the bundle files: the downloads index is the dashboards' discovery
     # entrypoint, and a dashboard hosted on another origin (issue 138's host-agnostic
@@ -114,16 +110,16 @@ def _served_file(serve_root, snapshot_id, filename):
     """Resolve a requested bundle file to a real path, or ``None`` if it isn't served.
 
     Manifest-driven and safe by the same check: the file is served only if the snapshot's
-    manifest lists ``marts/<filename>`` as a bundle-eligible dataset. That rejects the
-    catalog mart, unknown datasets, and any traversal attempt (a crafted ``filename`` never
-    matches a listed relative path) in one comparison — no separate path-sanitising needed.
+    manifest lists ``marts/<filename>`` as a dataset. That rejects unknown datasets and any
+    traversal attempt (a crafted ``filename`` never matches a listed relative path) in one
+    comparison — no separate path-sanitising needed.
     """
     try:
         manifest = read_manifest(serve_root, snapshot_id)
     except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError):
         return None
     rel = f"{_MARTS_SUBDIR}/{filename}"
-    if rel not in {ds["path"] for ds in _bundle_datasets(manifest)}:
+    if rel not in {ds["path"] for ds in manifest["datasets"]}:
         return None
     path = os.path.join(snapshot_dir(serve_root, snapshot_id), _MARTS_SUBDIR, filename)
     return path if os.path.isfile(path) else None

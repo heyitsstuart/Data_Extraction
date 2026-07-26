@@ -555,9 +555,10 @@ function bundlePanelHTML({ health, index }) {
     (apiOnly.length
       ? `<p class="callout">Not downloadable: ` +
         apiOnly.map((name) => `<span class="mono">${esc(name)}</span>`).join(", ") +
-        `. The per-CVE catalog is one row per CVE — too large to ship to a browser — so it ` +
-        `is served through the API only, which is why the console reads CVE detail from ` +
-        `<span class="mono">/cves/{id}</span> rather than from a file.</p>`
+        `. The snapshot publishes ${apiOnly.length === 1 ? "it" : "them"} but the download ` +
+        `index does not offer ${apiOnly.length === 1 ? "it" : "them"}, so ` +
+        `${apiOnly.length === 1 ? "that table is" : "those tables are"} reachable through ` +
+        `the API alone.</p>`
       : ""));
   return panelHTML(
     "Published datasets",
