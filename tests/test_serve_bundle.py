@@ -2,8 +2,9 @@
 
 External behaviour only, through the in-process FastAPI test client over a published
 snapshot fixture — the seam the API skeleton (issue 123) established. Covered here: the
-downloads index derived from the manifest (every bundle-eligible mart file with row counts
-and freshness), the per-CVE catalog carved out of the static contract, mart files served at
+downloads index derived from the manifest (every published mart file with row counts
+and freshness — the per-CVE catalog included, since issue 175 retired the Layer-3 carve-out
+that had made its 261 MB of exports unreachable), mart files served at
 versioned immutable URLs with CORS + far-future cache headers, an HTTP range-read smoke
 check standing in for DuckDB-WASM (partial 206 + a real DuckDB read of the served Parquet),
 and versioned URLs staying immutable across a hot-swap. No network.
@@ -83,10 +84,10 @@ def test_downloads_index_lists_bundle_files_with_counts_and_freshness(published)
         "kev_catalog_date": "2024-02-10",
     }
 
-    # Every bundle-eligible mart appears as both a Parquet and a CSV entry, each carrying its
-    # row count and a versioned download URL naming this snapshot.
-    manifest_bundle = [d for d in summary["manifest"]["datasets"]
-                       if d["name"] != CATALOG_MART]
+    # Every published mart appears as both a Parquet and a CSV entry, each carrying its row
+    # count and a versioned download URL naming this snapshot. The index is the manifest —
+    # nothing published is withheld from it (issue 175).
+    manifest_bundle = summary["manifest"]["datasets"]
     by_key = {(d["name"], d["format"]): d for d in body["datasets"]}
     assert set(by_key) == {(d["name"], d["format"]) for d in manifest_bundle}
     for d in manifest_bundle:
@@ -99,12 +100,18 @@ def test_downloads_index_lists_bundle_files_with_counts_and_freshness(published)
     assert {"parquet", "csv"} <= {d["format"] for d in body["datasets"]}
 
 
-def test_downloads_index_excludes_the_catalog_mart(published):
+def test_downloads_index_offers_the_catalog_mart(published):
+    """The catalog is discoverable in the index, not just fetchable if you guess its URL.
+
+    /downloads is how a bulk caller finds a mart at all — the console's Methodology tab and
+    any scripted retrieval read this list. A file reachable only by hand-built URL would be
+    reachable in the same sense the carve-out left it (issue 175).
+    """
     _, client = published
-    names = {d["name"] for d in client.get("/downloads").json()["datasets"]}
-    assert CATALOG_MART not in names
-    # ...and it really was published (so the exclusion is a choice, not an empty warehouse).
-    assert names, "expected some bundle-eligible marts alongside the excluded catalog"
+    entries = [d for d in client.get("/downloads").json()["datasets"]
+               if d["name"] == CATALOG_MART]
+    assert {d["format"] for d in entries} == {"parquet", "csv"}
+    assert all(d["row_count"] > 0 and d["url"] for d in entries)
 
 
 def test_downloads_index_503_before_first_publish(serve_root):
@@ -162,10 +169,22 @@ def test_versioned_url_etag_is_snapshot_id_not_the_stable_no_cache_header(publis
     assert r.headers["content-type"].startswith("text/csv")
 
 
-def test_catalog_file_is_not_served_from_the_static_bundle(published):
+def test_catalog_file_is_served_from_the_static_bundle(published):
+    """The per-CVE catalog resolves at its versioned URL like every other mart (issue 175).
+
+    It was carved out of the Layer-3 contract as "too large for a browser" — but issues
+    151/152 took DuckDB-WASM out of the console entirely, so no page loads a bundle file in
+    a browser any more, and the carve-out only made 261 MB per snapshot unreachable. It is
+    the richest mart and the one `/cves` pages, so bulk callers belong on the Parquet.
+    """
     summary, client = published
     r = client.get(f"/bundle/{summary['snapshot_id']}/marts/{CATALOG_MART}.parquet")
-    assert r.status_code == 404
+    assert r.status_code == 200
+    assert r.content[:4] == b"PAR1"  # real Parquet bytes, not an error body
+    # It inherits the same immutable contract as the rest of the bundle, not a special case.
+    assert r.headers["etag"] == f'"{summary["snapshot_id"]}"'
+    assert r.headers["access-control-allow-origin"] == "*"
+    assert "immutable" in r.headers["cache-control"]
 
 
 def test_unknown_snapshot_file_and_traversal_are_404(published):

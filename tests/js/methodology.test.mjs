@@ -36,8 +36,6 @@ const HEALTH = {
     kev_catalog_date: "2026-06-18",
   },
   datasets: [
-    // The catalog mart rides in the manifest but NOT in the downloads index: it is one row
-    // per CVE, API-only by the Layer-3 carve-out (src/serve/bundle.py).
     { name: "cve_catalog_mart", format: "parquet", row_count: 350507 },
     { name: "weakness_mart", format: "parquet", row_count: 1200 },
     { name: "weakness_mart", format: "csv", row_count: 1200 },
@@ -45,12 +43,15 @@ const HEALTH = {
   ],
 };
 
-/* The downloads index, as src/serve/bundle.py serves it. */
+/* The downloads index, as src/serve/bundle.py serves it: every mart the manifest carries,
+ * the per-CVE catalog included since issue 175 retired the Layer-3 carve-out. */
 const INDEX = {
   snapshot_id: HEALTH.snapshot_id,
   build_timestamp: HEALTH.build_timestamp,
   freshness: HEALTH.high_water_marks,
   datasets: [
+    { name: "cve_catalog_mart", format: "parquet", row_count: 350507,
+      url: "/bundle/20260722T041100Z-17efcf3d/marts/cve_catalog_mart.parquet" },
     { name: "weakness_mart", format: "parquet", row_count: 1200,
       url: "/bundle/20260722T041100Z-17efcf3d/marts/weakness_mart.parquet" },
     { name: "weakness_mart", format: "csv", row_count: 1200,
@@ -177,8 +178,9 @@ test("the sources table survives a manifest that could not be read", () => {
 
 test("the bundle table is one row per mart, folding its formats together", () => {
   const rows = bundleRows(INDEX);
-  assert.deepEqual(rows.map((r) => r.name), ["headline_stats_mart", "weakness_mart"]);
-  const weakness = rows[1];
+  assert.deepEqual(rows.map((r) => r.name),
+                   ["cve_catalog_mart", "headline_stats_mart", "weakness_mart"]);
+  const weakness = rows[2];
   assert.equal(weakness.row_count, 1200);
   assert.deepEqual(weakness.files.map((f) => f.format), ["parquet", "csv"]);
   assert.ok(weakness.files.every((f) => f.url.includes("weakness_mart")));
@@ -190,12 +192,38 @@ test("the bundle table is empty rather than broken when the index is missing", (
 });
 
 test("a mart in the manifest but not in the bundle is named as API-only", () => {
-  // The Layer-3 carve-out, derived rather than restated: the catalog mart is one row per
-  // CVE and is deliberately not downloadable. Reading it off the difference means the page
-  // cannot disagree with src/serve/bundle.py about what that carve-out contains.
-  assert.deepEqual(apiOnlyDatasets(HEALTH, INDEX), ["cve_catalog_mart"]);
+  // Nothing is carved out today (issue 175), but the derivation is what keeps this page from
+  // being a second copy of src/serve/bundle.py: a mart withheld from the bundle tomorrow is
+  // named here without this file being edited, and one restored disappears from the callout.
+  const withheld = { ...INDEX,
+                     datasets: INDEX.datasets.filter((d) => d.name !== "weakness_mart") };
+  assert.deepEqual(apiOnlyDatasets(HEALTH, withheld), ["weakness_mart"]);
   assert.deepEqual(apiOnlyDatasets(null, INDEX), []);
   assert.deepEqual(apiOnlyDatasets(HEALTH, null), []);
+});
+
+test("with nothing carved out, the panel offers the catalog and claims no exception", () => {
+  // Issue 175 retired the Layer-3 carve-out, so the snapshot now publishes and serves one
+  // set of marts. The panel's standing claim — "every mart behind this console, downloadable
+  // whole" — is only true if the catalog is a row in the table rather than a footnote saying
+  // it is not downloadable, and this asserts the page reads the difference that way.
+  assert.deepEqual(apiOnlyDatasets(HEALTH, INDEX), []);
+  const html = documentHTML(ALL);
+  assert.ok(!html.includes("Not downloadable"),
+            "nothing is API-only, so the exception callout must not render");
+  assert.match(html, /href="[^"]*cve_catalog_mart\.parquet"/,
+               "the catalog is offered as a download, not merely named");
+
+  // The callout is now a branch production never takes, which is exactly why it needs cover:
+  // it must state the difference it was handed, not the catalog it used to be written about.
+  const withheld = documentHTML({
+    ...ALL,
+    index: { ...INDEX,
+             datasets: INDEX.datasets.filter((d) => d.name !== "cve_catalog_mart") },
+  });
+  assert.match(withheld, /Not downloadable: <span class="mono">cve_catalog_mart<\/span>/);
+  assert.ok(!withheld.includes("too large to ship to a browser"),
+            "the retired rationale must not survive as prose");
 });
 
 test("two calls landing on different snapshots is reported, not averaged over", () => {
@@ -215,7 +243,8 @@ test("a provenance tile with nothing behind it is an em dash, never a zero", () 
   assert.deepEqual(tiles.map((t) => t.value), ["—", "—", "—"]);
   const real = provenanceTiles(ALL, ALL.now);
   assert.equal(real[1].value, "350,507");
-  assert.equal(real[2].value, "2");
+  // Three downloadable marts, the catalog among them since issue 175 retired the carve-out.
+  assert.equal(real[2].value, "3");
 });
 
 // -------------------------------------------------------------------- what may be summed
