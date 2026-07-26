@@ -298,7 +298,7 @@ refresh baselines from the oldest bulk page's mtime. Run it on the same cadence 
 KEV/EPSS/CWE refreshes (daily/weekly) — it is cheap, idempotent, and replaces any need
 to periodically re-download the full dictionary. Runtime is **seconds to a couple of
 minutes**: the re-resolve indexes only the touched `(vendor, product)` buckets and rewrites
-the serving catalog with a bulk NDJSON load — not the hours the old full-index reload +
+the serving catalog with a bulk JSON load — not the hours the old full-index reload +
 row-by-row write cost (see [`architecture.md` §4/§6](architecture.md)). A run that appears
 to hang for *hours* is a regression, not normal.
 
@@ -460,7 +460,7 @@ window auto-chunks to NVD's 120-day cap, so even a year-long gap is a handful of
   looks wrong afterwards, delete `data/silver/cpe_dictionary/data.parquet` and run
   `python -m src.silver.bulk_dictionary --resolve-only` to rebuild the entire serving
   catalog from the mirror (fully local, no API calls; a few minutes — the full-index load
-  plus a bulk NDJSON rewrite, no longer the hours the old row-by-row write took).
+  plus a bulk JSON rewrite, no longer the hours the old row-by-row write took).
 - **Re-download IS required only when the mirror itself is lost or damaged:** page files
   deleted/corrupted (e.g. disk failure, a bad copy that truncated Parquets — symptom:
   DuckDB `IO Error`/`Invalid Parquet file` from `load_full_index` or `resolve_criteria`),
@@ -485,6 +485,26 @@ window auto-chunks to NVD's 120-day cap, so even a year-long gap is a handful of
   so simply re-running clears it. Only if that somehow fails, delete the specific
   `data/locks/<stage>.lock` by hand and re-run. The lockfile is ephemeral coordination state
   (git-ignored); deleting it never affects data.
+
+### 3.9 Antivirus quarantines a pipeline file mid-write
+
+- **Symptom:** a stage dies with `_duckdb.IOException: IO Error: Cannot open file "…":
+  Operation did not complete successfully because the file contains a virus or potentially
+  unwanted software.`
+- **What happened:** an on-access scanner inspected a file the pipeline had just written and
+  quarantined it before DuckDB could open it. It is a **false positive**: CVE descriptions
+  quote real exploit payloads, so a partition holding an XSS proof-of-concept can match a
+  scanner's JavaScript-obfuscation heuristic (Defender's `VirTool:JS/Anomelesz.A`). Confirm
+  with `Get-MpThreatDetection` in an elevated PowerShell (Defender), which names the file.
+- **Data safety:** every writer stages to a temp sibling and `os.replace`s it into place, so
+  the live Parquet is either the old file or the whole new one — never a partial. A
+  quarantined run leaves committed data intact and holds no lock (the temp is cleaned up on
+  the way out). Re-running is safe; silver is an idempotent upsert.
+- **Recovery:** re-run the stage. The plain-text NDJSON intermediate that made this likely is
+  gone (architecture.md row 9d) — rows now reach DuckDB as a bound payload, so the only files
+  written are Parquet and gzipped bronze, neither of which trips text heuristics. If a scanner
+  flags one of *those* anyway, exclude the data directory rather than disabling the scanner:
+  `Add-MpPreference -ExclusionPath "<repo>\data"` (elevated; per machine).
 
 ---
 

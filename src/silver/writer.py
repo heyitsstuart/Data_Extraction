@@ -16,7 +16,10 @@ Guarantees
   stored row, mirroring :func:`src.transform.merger._compare_timestamps`). A winner's
   existing rows are dropped and its incoming rows inserted across all five tables; a
   loser's incoming rows are discarded. One row per cve_id survives.
-* **Atomic.** Each partition is written to a temp file and ``os.replace``-d into place.
+* **Atomic.** Each partition is written to a temp file and ``os.replace``-d into place; the
+  temp is cleaned up even when the write fails, so a failed run leaves no orphan behind.
+* **No intermediate on disk.** Rows reach DuckDB as a bound JSON payload, not a temp NDJSON
+  file, so the Parquet is the only file written (see :mod:`src.silver.json_bind`).
 
 Quarantined payloads from the transform are persisted by :func:`write_rejects` to an
 append-only ``_rejects`` NDJSON dataset, so a bad record is durably captured, not lost.
@@ -32,6 +35,7 @@ import duckdb
 from ..config.config import SILVER_DIR
 from ..transform.merger import _compare_timestamps
 from ..logging_config import get_logger
+from . import json_bind
 from .transform import SILVER_TABLES
 
 logger = get_logger(__name__)
@@ -94,38 +98,42 @@ def _write_partition(con, table, path, rows):
     """Write ``rows`` to ``path`` as Parquet atomically.
 
     Rows are bulk-loaded through DuckDB's native JSON reader rather than a row-by-row
-    ``executemany``: the rows are written to a temp NDJSON file and read back with the
-    explicit per-column types, then ``COPY``-ed to Parquet. On large partitions this is
-    orders of magnitude faster than parameter-bound inserts (the same C++ reader the gold
-    build uses on the JSON stores). The Parquet is written to a temp sibling and
-    ``os.replace``-d into place so a reader sees either the old file or the whole new one.
+    ``executemany``, which is orders of magnitude slower. They are handed over as a single
+    *bound* JSON payload rather than via a temp NDJSON file (see
+    :mod:`src.silver.json_bind`): same vectorized reader, but the only file this function
+    creates is the Parquet itself, so there is no intermediate for an on-access virus
+    scanner to quarantine mid-write.
+
+    The Parquet is written to a temp sibling and ``os.replace``-d into place, so a reader
+    sees either the old file or the whole new one. If the write fails the temp sibling is
+    removed rather than left behind as an orphan.
     """
     schema = _TABLE_SCHEMA[table]
-    cols = [c for c, _ in schema]
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp_parquet = os.path.join(os.path.dirname(path), f".tmp-{uuid.uuid4().hex}.parquet")
+    target = tmp_parquet.replace(chr(92), "/")
 
-    if rows:
-        columns = "{" + ", ".join(f"'{c}': '{t}'" for c, t in schema) + "}"
-        tmp_ndjson = os.path.join(os.path.dirname(path), f".tmp-{uuid.uuid4().hex}.ndjson")
-        with open(tmp_ndjson, "w", encoding="utf-8") as f:
-            for row in rows:
-                f.write(json.dumps({c: row.get(c) for c in cols}, ensure_ascii=False))
-                f.write("\n")
-        try:
+    try:
+        if rows:
             con.execute(
-                f"COPY (SELECT * FROM read_json('{tmp_ndjson.replace(chr(92), '/')}', "
-                f"columns={columns})) TO '{tmp_parquet.replace(chr(92), '/')}' (FORMAT PARQUET)"
+                f"COPY ({json_bind.select_sql(schema)}) TO '{target}' (FORMAT PARQUET)",
+                [json_bind.payload(schema, rows)],
             )
-        finally:
-            os.remove(tmp_ndjson)
-    else:
-        # Empty partition: write a typed, zero-row Parquet so the schema is still defined.
-        coldefs = ", ".join(f'"{c}" {t}' for c, t in schema)
-        con.execute(f"CREATE OR REPLACE TEMP TABLE _stage ({coldefs})")
-        con.execute(f"COPY _stage TO '{tmp_parquet.replace(chr(92), '/')}' (FORMAT PARQUET)")
-
-    os.replace(tmp_parquet, path)
+        else:
+            # Empty partition: write a typed, zero-row Parquet so the schema is still defined.
+            coldefs = ", ".join(f'"{c}" {t}' for c, t in schema)
+            con.execute(f"CREATE OR REPLACE TEMP TABLE _stage ({coldefs})")
+            con.execute(f"COPY _stage TO '{target}' (FORMAT PARQUET)")
+        os.replace(tmp_parquet, path)
+    finally:
+        # A successful os.replace already consumed the temp, so this only bites on failure.
+        # Tolerant of an absent file: the error that got us here is worth more than a
+        # FileNotFoundError raised from the cleanup path.
+        if os.path.exists(tmp_parquet):
+            try:
+                os.remove(tmp_parquet)
+            except OSError:
+                logger.warning("silver writer: could not remove temp %s", tmp_parquet)
 
 
 def _winning_cve_ids(incoming_cve_rows, existing_cve_rows):

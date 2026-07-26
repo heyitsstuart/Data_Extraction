@@ -139,13 +139,13 @@ dataset rather than failing the batch.
   the whole catalog; because the upsert is idempotent, chunked flushes converge to the same
   silver as a single write.
 
-### Bulk-snapshot writes: NDJSON load, not row-by-row (July 2026 perf fix)
+### Bulk-snapshot writes: JSON load, not row-by-row (July 2026 perf fix)
 
 **Decision.** The full-snapshot reference writers (`write_epss`, `write_cpe_dictionary`)
-stage their rows into DuckDB by streaming them to a temporary **newline-delimited JSON**
-file and ingesting it with `read_json` — via the shared helper
-`src/silver/bulk_insert.py::bulk_insert(con, table, schema, rows)` — rather than looping
-`con.executemany("INSERT … VALUES …")`.
+stage their rows into DuckDB as **JSON** ingested by its vectorized reader — via the shared
+helper `src/silver/bulk_insert.py::bulk_insert(con, table, schema, rows)` — rather than
+looping `con.executemany("INSERT … VALUES …")`. The JSON is handed over as a *bound
+parameter*, not a temp file; see the temp-file retirement below.
 
 **Why (the bug this fixed).** These catalogs are large — EPSS is a score for *every* CVE
 (~345k rows), and the CPE dictionary serving catalog is ~277k rows rewritten in full on
@@ -164,6 +164,39 @@ from `""`, so a Python `None` round-trips to true SQL `NULL` with no sentinel, a
 containing commas/quotes/newlines need no escaping. `write_epss` additionally filters to
 known CVEs with a SQL semi-join against the `cve` partitions rather than pulling ~345k ids
 into a Python set.
+
+### The temp NDJSON file is retired: rows travel as a bound payload (July 2026)
+
+**Decision.** The bulk JSON load stays; the **temporary file** it used to go through is gone.
+`src/silver/json_bind.py` serialises a batch to one JSON array and passes it as a single
+*bound parameter*, which DuckDB expands via `from_json` over the explicit per-column
+structure. Both NDJSON writers use it: `bulk_insert` (chunked at `CHUNK_ROWS`, so a 278k-row
+dictionary never has to be held whole) and the silver partition writer, whose only output
+file is now the Parquet itself.
+
+**Why (the bug this fixed).** A temp NDJSON file is pipeline data sitting on disk in a format
+on-access virus scanners inspect **as script**. On 2026-07-26 Windows Defender matched its
+JavaScript-obfuscation heuristic (`VirTool:JS/Anomelesz.A`) against
+`data/silver/cve/month=2026-06/.tmp-*.ndjson` and quarantined it *between* the write and
+DuckDB's open, failing the run with `IOException: … the file contains a virus or potentially
+unwanted software`. It was a false positive: 25 of that partition's 8,001 CVE descriptions
+quote an XSS proof-of-concept, which is exactly what the heuristic looks for. The partition
+Parquet survived intact — the temp-sibling + `os.replace` contract held — but the stage died.
+
+**Why not a path exclusion.** An exclusion fixes one machine. The pipeline is run on more
+than one, and the failure is *content*-triggered: any month whose CVE text happens to quote a
+payload can trip it, on any host with any on-access scanner. Writing no intermediate removes
+the class of failure rather than suppressing one instance of it.
+
+**Cost.** Measured ~19k rows/s versus ~23k for the temp-file path at dictionary scale (278k
+rows: 14.7 s vs 11.8 s) and 0.36 s for a real 8,001-row month partition — same order, still
+orders of magnitude above `executemany`'s ~33 rows/s, and output is byte-identical. Peak
+memory is one chunk's payload, so the bounded-memory property above is preserved.
+
+**Also fixed.** `_write_partition` leaked its temp Parquet whenever the write raised (the
+`finally` only removed the NDJSON), so the quarantined run left a zero-byte `.tmp-*.parquet`
+orphan in the partition directory. Cleanup now covers the Parquet too, and tolerates an
+already-absent file so a cleanup error can never mask the error that actually broke the run.
 
 ---
 
@@ -414,6 +447,7 @@ git-ignored artifacts are always one command away from being regenerated.
 | 9 | Retry + circuit-breaker + cursor on every network stage | Survive NVD's flakiness/outages without losing or double-counting |
 | 9b | Bulk-snapshot writes via NDJSON `read_json`, not `executemany` | Row-by-row insert was ~33 rows/s → EPSS write 3.2 h; JSON preserves NULL (no sentinel), ~33 s |
 | 9c | Per-stage run lock (exit 3 if already running) | Idempotency covers re-runs, not concurrent double-runs; prevent 429 storms + write races |
+| 9d | Bulk JSON reaches DuckDB as a **bound payload**, never a temp file on disk | Row 9b's temp NDJSON was pipeline data on disk in a format on-access virus scanners read as *script*. Defender's JS-obfuscation heuristic quarantined `silver/cve/month=2026-06/.tmp-*.ndjson` between the write and DuckDB's open and failed the run — a false positive on the 25-of-8,001 CVE descriptions that quote an XSS proof-of-concept. A path exclusion fixes one machine, and the trigger is *content*: any month's text can trip it on any host with any scanner, so the intermediate is removed instead of the alarm suppressed. Costs ~19k vs ~23k rows/s (byte-identical output), still far above `executemany`'s ~33; chunking keeps peak memory at one payload |
 | 10 | Append-only runs ledger | Operational freshness/coverage as queryable, immutable history |
 | 11 | Validate against JSON schema before any write | Fail closed at the trust boundary |
 | 12 | Git-ignore everything rebuildable | Small, fast repo; artifacts regenerate on command |
