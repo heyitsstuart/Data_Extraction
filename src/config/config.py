@@ -45,3 +45,18 @@ LOCK_DIR = os.path.join(
 )
 API_URL = os.getenv("NVD_API_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0")
 API_KEY = os.getenv("NVD_API_KEY", "")
+
+# /search admission control (issue 181). Search is the one endpoint whose CPU cost is not
+# proportional to its output, so its bound is on concurrent work rather than on rows or on
+# any property of the query. Sized off the host's cores, deliberately: the per-query
+# timings that a query-shaped bound would need vary ~2x run to run, while "do not run more
+# CPU-bound searches at once than this box has cores to spare" needs no such measurement.
+# Half the cores leaves the other half for the cheap endpoints and the daily pipeline that
+# shares the box (issue 174). Env-configurable so the deployment can tune it against real
+# traffic without a code change, mirroring SERVE_RETAIN.
+SEARCH_CONCURRENCY = int(os.getenv("SEARCH_CONCURRENCY", str(max(1, (os.cpu_count() or 4) // 2))))
+# How long a search waits for a slot before it is shed. Non-zero because two searches
+# overlapping briefly is ordinary traffic, not overload, and shedding those would make the
+# endpoint flaky under normal use; bounded because a caller waiting behind a full queue is
+# better told to retry than left holding a connection.
+SEARCH_ADMISSION_WAIT = float(os.getenv("SEARCH_ADMISSION_WAIT", "1.0"))
