@@ -153,7 +153,8 @@ holds no run-lock and writes no ledger row (it is a reader, not a stage); it can
 stopped, and re-started freely. `GET /health` returns the snapshot id, build time, and data
 high-water marks (`503` until the first publish). The endpoint surface: `/cves` (filterable,
 keyset-paginated list) and `/cves/{id}` off the catalog mart; `/search` (full-text over
-descriptions, via the snapshot's FTS index); one endpoint per aggregate mart under
+descriptions, via the snapshot's FTS index; **at most `SEARCH_CONCURRENCY` searches run at
+once**, further ones shed with a retryable `503` — issue 181, see below); one endpoint per aggregate mart under
 `/aggregates/{severity-trends|weaknesses|remediation|vendors|methodology|exploitability}`
 plus `/aggregates/cwe-top-25` (a ranking over `weakness_mart` for a requested year — no
 extra table); the signal endpoints `/kev/deadlines` (the KEV worklist ranked
@@ -199,6 +200,44 @@ of `/cves` and `/search` have a Parquet to pull instead, at R2's zero egress. **
 issue 176:** this does not change snapshot size (the bytes were always written) — it moves
 the *downloadable* bundle after the CSV drop from ~31 MB to ~88 MB, since the catalog's
 57.31 MB Parquet is now part of it.
+
+**Bounding `/search` — on concurrency, not on the query** (issue 181, map #141). Search is
+the one endpoint whose cost is not proportional to its output: ranking costs ~0.5–1.5 s of
+CPU regardless of `?limit=` (measured **1.05 s at `limit=1`, 1.21 s at `limit=200`**),
+because the cost is BM25 over the matched postings, not the rows served. Varying `q` also
+gives every request its own cache key, so the edge caching in issue 177 cannot absorb it the
+way it absorbs the parameterless aggregates.
+
+*Making the query cheaper was tried first and does not work.* Measured against snapshot
+`20260724T184528Z-fb8a001a` (352,491 CVEs): the FTS prefilter issue 181 proposed gains
+**nothing** (0.8–1.2×) because `match_bm25` already restricts its computation to the
+postings of the query's own terms — it does *not* score every row, despite what the
+unfiltered-looking SQL suggests. Ranking at the index and fetching wide rows only for the
+survivors gains **1.2–1.7×**, and every hand-rolled variant that went further **diverged
+from DuckDB's own results**, because it must re-implement the tokenizer, Porter stemmer and
+571-entry stopword list. Conjunctive matching returns **zero rows** for ordinary queries like
+`heap-based buffer overflow in the linux kernel network driver`.
+
+*Bounding the query itself was rejected on the measurements.* No property of a query
+separates legitimate from hostile: a plausible 6-term analyst query (`authentication bypass
+allows unauthenticated attacker to gain admin`) out-costs an 8-term pathological one, and
+raw postings mispredict too (310,377 postings cost more than 618,284). Worse, the same query
+timed **3.75 s and 1.83 s on two runs** — any threshold would have been tuned to noise.
+
+So the bound is on the **resource**: at most `SEARCH_CONCURRENCY` searches run at once
+(default **half the host's cores**, leaving the rest for the cheap endpoints and the daily
+pipeline that shares the box), each waiting up to `SEARCH_ADMISSION_WAIT` seconds for a slot
+— a brief overlap is ordinary traffic, not overload — before being shed with a `503`
+carrying `{"status": "search_busy"}` and a `Retry-After`. It is distinct from the
+no-snapshot `503`, which has no `Retry-After` because it does not clear on its own. Sizing
+off cores rather than off timings is the point: it needs no measurement that varies run to
+run. Measured on the real snapshot, 12 concurrent searches at capacity 2 → **2 served at
+normal latency, 10 shed in ≤0.38 s**; the same burst unbounded made **every** caller wait
+**5.06 s**. The bound is deliberately in-process rather than an edge rule, by the same
+argument issue 174 used for the cache header — a contract living only in vendor config is
+invisible to the repo and lost on any move off that vendor — and per-process is the right
+grain under that decision's scaling path, since replicas are independent readers of an
+immutable snapshot with nothing to coordinate.
 
 **Bounding `/products/lookup`** (issue 178, map #141). A public, unauthenticated API cannot
 rely on a frontend guard, and `product_lookup_mart`'s grain — `(vendor, product, cve_id,

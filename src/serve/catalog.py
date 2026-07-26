@@ -176,6 +176,24 @@ def get_cve(request: Request, cve_id: str):
     return rows[0]
 
 
+# How long a shed caller is told to wait. Searches take on the order of a second, so the
+# congestion this sheds clears in about that long — a larger figure would push clients away
+# for far longer than the condition lasts.
+_RETRY_AFTER_SECONDS = 2
+
+
+def _search_busy():
+    """The 503 for a search shed at capacity — retryable, and labelled so a client knows it.
+
+    Shares the status code with :func:`no_snapshot` because both mean "not now", but carries
+    a distinct ``status`` and a ``Retry-After``: this one clears on its own in a moment,
+    while the other does not clear until a snapshot exists. A client that cannot tell them
+    apart would either retry forever or give up too early.
+    """
+    return JSONResponse({"status": "search_busy"}, status_code=503,
+                        headers={"Retry-After": str(_RETRY_AFTER_SECONDS)})
+
+
 @router.get("/search")
 def search_cves(
     request: Request,
@@ -195,20 +213,31 @@ def search_cves(
     if not q.strip():
         return {"items": []}
 
-    # Score every row against the query, keep the matches (non-NULL score), and order by
-    # relevance (cve_id breaks ties deterministically). The score is computed in a subquery
-    # and EXCLUDEd from the output so search rows carry exactly the mart's columns — the same
-    # shape and serialization as the list/detail endpoints.
+    # Rank the query's matches and return the best `limit` of them. The score is computed in
+    # a subquery and EXCLUDEd from the output so search rows carry exactly the mart's columns
+    # — the same shape and serialization as the list/detail endpoints.
+    #
+    # This query is as cheap as it gets, which is why the endpoint is bounded below rather
+    # than optimized here: `match_bm25` already confines its work to the postings of the
+    # query's own terms, so the prefilter issue 181 proposed gains nothing, and ranking at
+    # the index to fetch wide rows only for the survivors gains ~1.2-1.7x at the cost of
+    # re-implementing DuckDB's tokenizer/stemmer/stopwords (which measurably diverged).
     sql = (
         f"SELECT * EXCLUDE (__score) FROM ("
         f"  SELECT *, {FTS_SCHEMA}.match_bm25({_MART}.cve_id, ?) AS __score FROM {_MART}"
         f") WHERE __score IS NOT NULL ORDER BY __score DESC, cve_id LIMIT ?"
     )
-    try:
-        return {"items": query(snapshot, sql, [q, limit])}
-    except duckdb.Error as exc:
-        # match_bm25 needs the FTS extension loaded (done at snapshot open). If the serving
-        # host couldn't load it, degrade to a clear 503 rather than a 500 — a query miss
-        # returns [], but a missing capability is not a miss.
-        logger.warning("serve: search unavailable (%s)", exc)
-        return JSONResponse({"status": "search_unavailable"}, status_code=503)
+    # Bound the concurrent work, not the query (issue 181). Ranking costs ~0.5-1.5s of CPU
+    # whatever `limit` says, and varying `q` gives every request its own cache key, so this
+    # is where a public caller could otherwise spend the box's CPU without limit.
+    with request.app.state.search_admission.admit() as admitted:
+        if not admitted:
+            return _search_busy()
+        try:
+            return {"items": query(snapshot, sql, [q, limit])}
+        except duckdb.Error as exc:
+            # match_bm25 needs the FTS extension loaded (done at snapshot open). If the
+            # serving host couldn't load it, degrade to a clear 503 rather than a 500 — a
+            # query miss returns [], but a missing capability is not a miss.
+            logger.warning("serve: search unavailable (%s)", exc)
+            return JSONResponse({"status": "search_unavailable"}, status_code=503)

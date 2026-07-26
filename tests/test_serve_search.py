@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from src.load.run_load import run_from_silver
 from src.publish.snapshot import publish_snapshot
+from src.serve.admission import Admission
 from src.serve.app import create_app
 from src.silver.cpe_dictionary import write_cpe_dictionary
 from src.silver.cwe_catalog import write_cwe_catalog
@@ -122,3 +123,64 @@ def test_search_carries_snapshot_etag(client):
 def test_search_503_until_a_snapshot_is_published(tmp_path):
     with TestClient(create_app(str(tmp_path / "empty"))) as c:
         assert c.get("/search", params={"q": "anything"}).status_code == 503
+
+
+# --- admission control (issue 181) ----------------------------------------------------
+
+def test_search_sheds_load_with_a_retryable_503_when_every_slot_is_busy(serve_root):
+    """Over capacity, search refuses *visibly* rather than queueing until the box stops.
+
+    /search is the one endpoint whose cost is not proportional to its output (~0.5-1.5s of
+    CPU whatever ?limit= says), and varying `q` defeats the edge cache, so a public caller
+    can spend the origin's CPU at will. The bound is on concurrency; this asserts what a
+    caller sees when it binds.
+    """
+    admission = Admission(limit=1, wait=0)
+    app = create_app(serve_root, admission=admission)
+
+    with TestClient(app) as c:
+        # Occupy the only slot, as an in-flight search would. The endpoint runs in the
+        # threadpool, so it contends with this holder for real.
+        with admission.admit() as held:
+            assert held is True
+            r = c.get("/search", params={"q": "injection"})
+
+    assert r.status_code == 503
+    # Retryable, and says so: a bare 503 is indistinguishable from the no-snapshot 503.
+    assert r.headers["retry-after"]
+    assert int(r.headers["retry-after"]) >= 1
+    assert r.json()["status"] == "search_busy"
+
+
+def test_shed_search_is_distinguishable_from_an_unpublished_snapshot(serve_root, tmp_path):
+    """Both are 503s and a client must be able to tell them apart: one clears by retrying
+    in a moment, the other not until a snapshot exists."""
+    admission = Admission(limit=1, wait=0)
+    with TestClient(create_app(serve_root, admission=admission)) as c:
+        with admission.admit():
+            busy = c.get("/search", params={"q": "injection"})
+    with TestClient(create_app(str(tmp_path / "empty"))) as c:
+        unpublished = c.get("/search", params={"q": "injection"})
+
+    assert busy.status_code == unpublished.status_code == 503
+    assert busy.json()["status"] != unpublished.json()["status"]
+    assert "retry-after" not in unpublished.headers
+
+
+def test_search_serves_normally_while_capacity_remains(serve_root):
+    """The bound must not cost anything when the box is not busy — the ordinary case."""
+    with TestClient(create_app(serve_root, admission=Admission(limit=2, wait=0))) as c:
+        r = c.get("/search", params={"q": "injection"})
+    assert r.status_code == 200
+    assert _ids(r.json()) == ["CVE-2024-0002"]
+
+
+def test_a_shed_search_frees_its_slot_for_the_next_caller(serve_root):
+    """A refusal must not consume the capacity it was refused for, or one burst would leave
+    search permanently unavailable."""
+    admission = Admission(limit=1, wait=0)
+    with TestClient(create_app(serve_root, admission=admission)) as c:
+        with admission.admit():
+            assert c.get("/search", params={"q": "injection"}).status_code == 503
+        # Holder released; the endpoint gets the slot back.
+        assert c.get("/search", params={"q": "injection"}).status_code == 200

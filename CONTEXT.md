@@ -574,6 +574,9 @@ All output records are validated against JSON schemas before the stores are writ
 | `NVD_HARVEST_WORKERS` | `6` | Thread-pool width for the CPE-title harvest; overlaps network latency without exceeding the shared rate limit |
 | `NVD_HARVEST_FAILURE_WINDOW` | `25` | Sliding window (recent completions) for the harvest circuit breaker |
 | `NVD_HARVEST_FAILURE_RATIO` | `0.8` | Failure rate over that window at which the harvest aborts (NVD down, not flaky) |
+| `SERVE_RETAIN` | `5` | Snapshots the publish step retains; older ones are pruned (never the one `current` points at) |
+| `SEARCH_CONCURRENCY` | half the host's cores | Concurrent `/search` rankings allowed (issue 181). Search costs ~0.5–1.5 s of CPU regardless of `?limit=`, so it is bounded on concurrent work rather than on rows; sized off cores because per-query timings vary ~2× run to run |
+| `SEARCH_ADMISSION_WAIT` | `1.0` | Seconds a search waits for a slot before being shed with a `503` + `Retry-After`. Non-zero so a brief overlap — ordinary traffic — is served rather than refused |
 
 Set these in a `.env` file at the project root (loaded automatically via `python-dotenv`).
 

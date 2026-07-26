@@ -39,9 +39,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from ..config.config import SERVE_DIR
+from ..config.config import SEARCH_ADMISSION_WAIT, SEARCH_CONCURRENCY, SERVE_DIR
 from ..logging_config import get_logger
 from ..publish.snapshot import read_current, read_manifest, snapshot_dir
+from .admission import Admission
 from .aggregates import router as aggregates_router
 from .build_id import app_build_id
 from .bundle import BUNDLE_URL_PREFIX, router as bundle_router
@@ -160,11 +161,13 @@ class SnapshotHolder:
                 self._active = None
 
 
-def create_app(serve_root=SERVE_DIR):
+def create_app(serve_root=SERVE_DIR, admission=None):
     """Build the read API serving from snapshots under ``serve_root``.
 
     Takes only ``serve_root`` — the app has no path to the live warehouse by construction,
-    so it can only ever read published snapshots.
+    so it can only ever read published snapshots. ``admission`` bounds concurrent ``/search``
+    work (issue 181) and is injectable so a test can drive the shed path deterministically
+    instead of racing real requests.
     """
     holder = SnapshotHolder(serve_root)
 
@@ -177,6 +180,12 @@ def create_app(serve_root=SERVE_DIR):
     # The bundle route reads snapshot files straight off disk (never the hot-swapped handle),
     # so it needs the serving root; hang it on app state where the route can reach it.
     app.state.serve_root = serve_root
+    # Search's concurrency bound lives on app state for the same reason: one per process,
+    # reachable from the route, and replaceable in a test. Per-process is the right grain —
+    # replicas are independent readers of an immutable snapshot (issue 174), so each one
+    # protects its own CPU with nothing to coordinate.
+    app.state.search_admission = admission if admission is not None else Admission(
+        limit=SEARCH_CONCURRENCY, wait=SEARCH_ADMISSION_WAIT)
 
     @app.middleware("http")
     async def snapshot_cache_headers(request, call_next):
