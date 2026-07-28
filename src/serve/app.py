@@ -262,8 +262,11 @@ def create_app(serve_root=SERVE_DIR, admission=None):
     app.include_router(bundle_router)
     # The static dashboard pages (issue 138): plain files that discover datasets through
     # /downloads at runtime and query the bundle's Parquet in-browser — the first real
-    # consumer of the Layer-3 contract. Served here for local use; the directory is
-    # host-agnostic and can be dropped onto any static host in deployment. They keep the
+    # consumer of the Layer-3 contract. Mounted here in every environment: issue 174 chose
+    # a SINGLE ORIGIN — this process serves the JSON API and /dashboards together — and
+    # explicitly rejected a split static host, which would have bought a free CDN for ~1 MB
+    # of assets at the price of CORS on every JSON route and an `api-base` tag baked per
+    # deploy, without removing the API server. Do not move this mount off-origin. They keep the
     # `no-cache` half of the API's contract but are validated by their **content**, not by
     # the snapshot id (issue 162) — their bytes have nothing to do with which snapshot is
     # current, and pretending otherwise both served stale assets and re-sent unchanged ones.
