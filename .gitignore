@@ -68,3 +68,10 @@ data/last_run.txt
 
 # Scratch run logs
 _pipeline_run.log
+
+# Personal AI-agent tooling (local workflow aids, not part of the product).
+ralph/
+.claude/
+
+# Early NVD sample feed, superseded by the bronze tier.
+data/nvdcve-2.0-recent.json

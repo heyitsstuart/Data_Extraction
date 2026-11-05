@@ -143,13 +143,13 @@ def pipeline_svg():
     s.append(tier(*boxes["gold"], "gold", GOLD, GOLD_S, "Gold", "Star + marts",
                   "Full rebuild, one transaction.", ["crash-safe", "full rebuild"],
                   "data/warehouse.duckdb"))
-    s.append(endpoint(*boxes["cons"], "cons", "CONSUMERS", "Analysts and app", "Research SQL,", "marts"))
+    s.append(endpoint(*boxes["cons"], "cons", "SERVE", "Snapshot + API", "FastAPI read API,", "5-tab console"))
 
     ay = ym + bh / 2
     s.append(arrow(170 + 8, 216 - 8, ay, BRONZE, "sweep"))
     s.append(arrow(426 + 8, 472 - 8, ay, SILVER, "transform"))
     s.append(arrow(682 + 8, 728 - 8, ay, GOLD, "rebuild"))
-    s.append(arrow(938 + 8, 984 - 8, ay, ACCENT, "query"))
+    s.append(arrow(938 + 8, 984 - 8, ay, ACCENT, "publish"))
 
     # feeds
     fy_head = ym + bh + 40
@@ -178,7 +178,7 @@ def pipeline_svg():
     oh = 46
     s.append(f'<rect x="20" y="{oy}" width="{W-40}" height="{oh}" rx="10" fill="{PANEL}" stroke="{BORDER}"/>')
     s.append(txt(36, oy + oh / 2 + 4.5, "python -m src.pipeline", 13, ACCENT, MONO, "700"))
-    items = ["bronze → silver → gold, in sequence", "every stage → runs ledger",
+    items = ["bronze → silver → gold → publish", "every stage → runs ledger",
              'StageLock("pipeline") — no overlap', "last_run advances only after gold"]
     ix = 250
     for it in items:
@@ -225,6 +225,10 @@ entities = {
         ("reference flags", [("has_patch_ref", "", ""), ("has_exploit_ref", "", ""), ("has_vendor_advisory", "", "")]),
         ("headline CVSS", [("base_score", "", "null"), ("base_severity", "", "null"), ("attack_vector", "", "null"),
                            ("attack_complexity", "", "null"), ("privileges_required", "", "null"), ("user_interaction", "", "null")]),
+        ("secondary + effective CVSS", [("secondary_base_score", "", "null"), ("secondary_base_severity", "", "null"),
+                                        ("secondary_cvss_version", "", "null"), ("secondary_source_identifier", "", "null"),
+                                        ("secondary_scorer_count", "", ""), ("score_provenance", "", "NVD|SEC|NONE"),
+                                        ("effective_base_score", "", "null"), ("effective_base_severity", "", "null")]),
         ("KEV signals", [("is_kev", "", ""), ("kev_date_added", "", "null"), ("kev_due_date", "", "null"),
                          ("known_ransomware_use", "", "")]),
         ("EPSS signals", [("epss_score", "", "null"), ("epss_percentile", "", "null"), ("epss_score_date", "", "null")]),

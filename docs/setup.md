@@ -16,11 +16,10 @@ warehouse. For *why* the system is shaped the way it is, see
 | **NVD API key** | optional but **strongly recommended** | Without a key NVD rate-limits aggressively (~5 req/30s vs ~50 req/30s with one). Free, instant: <https://nvd.nist.gov/developers/request-an-api-key>. |
 | Disk | a few GB free | Bronze/silver/warehouse are large once bootstrapped (hundreds of MB each) and live under `data/` (git-ignored). |
 
-Runtime dependencies (installed for you by uv): `duckdb`, `jsonschema`, `python-dotenv`,
-`requests`. Dev: `pytest`.
-
-> **Note on the old README/instructions.** Anything referencing Python 3.6 or `pip install`
-> is pre-migration and out of date — use Python 3.14 + uv as below.
+Runtime dependencies (installed for you by uv): `duckdb`, `fastapi`, `jsonschema`,
+`python-dotenv`, `requests`, `uvicorn`. Dev: `pytest`, `httpx`. The console's JavaScript unit
+tests additionally need **Node.js** (`node --test tests/js/*.test.mjs`); without it, the
+pytest wrapper for them is skipped.
 
 ---
 
